@@ -1,0 +1,35 @@
+"""StickerBridge AI 2.0 development release gate; never submits stickers."""
+import json
+import argparse
+from pathlib import Path
+
+TARGET_VERSION = "2.0"
+REQUIRED = (
+    "private_zip_integrity",
+    "batch_integration_tests",
+    "official_login_restart",
+    "official_product_id_verification",
+    "duplicate_submission_guard",
+    "official_zip_acceptance",
+    "official_submission_receipts",
+    "android_end_to_end",
+    "deployment_verification",
+)
+def assess(evidence):
+    missing = [key for key in REQUIRED if not (
+        isinstance(evidence.get(key), dict)
+        and evidence[key].get("passed") is True
+        and isinstance(evidence[key].get("reference"), str)
+        and evidence[key]["reference"].strip()
+    )]
+    return {"target_version":TARGET_VERSION,"status":"development" if missing else "eligible_for_manual_release_review","missing":missing,
+            "note":"Evidence references require independent verification; this gate does not verify external receipts."}
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("evidence",type=Path)
+    a=p.parse_args()
+    result=assess(json.loads(a.evidence.read_text(encoding="utf-8")))
+    print(json.dumps(result,indent=2))
+    raise SystemExit(1 if result["missing"] else 0)
+if __name__=="__main__":
+    main()
