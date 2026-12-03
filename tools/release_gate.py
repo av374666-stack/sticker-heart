@@ -1,9 +1,9 @@
-"""StickerBridge AI 2.0 development release gate; never submits stickers."""
+"""StickerBridge AI 3.0 development release gate; never submits stickers."""
 import json
 import argparse
 from pathlib import Path
 
-TARGET_VERSION = "2.0"
+TARGET_VERSION = "3.0"
 REQUIRED = (
     "private_zip_integrity",
     "batch_integration_tests",
@@ -14,6 +14,10 @@ REQUIRED = (
     "official_submission_receipts",
     "android_end_to_end",
     "deployment_verification",
+    "official_review_status_reconciliation",
+    "authorized_sales_reporting",
+    "safe_failure_recovery",
+    "private_data_access_controls",
 )
 def assess(evidence):
     missing = [key for key in REQUIRED if not (
