@@ -1,0 +1,30 @@
+name: Creative app verification
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Verify embedded scripts and creative controls
+        run: |
+          node <<'JS'
+          const fs = require('node:fs');
+          const vm = require('node:vm');
+          const assert = require('node:assert/strict');
+          const html = fs.readFileSync('index.html','utf8');
+          const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)];
+          assert(scripts.length > 0);
+          scripts.forEach((m,i)=>new vm.Script(m[1],{filename:'inline-'+i+'.js'}));
+          for(const id of ['briefMic','briefText','referenceFiles','referenceCamera','quickMake','creativeOptions','planAccept','artStyle','voiceLanguage','mediaStyle']){
+            assert.equal([...html.matchAll(new RegExp('id=["\\\']'+id+'["\\\']','g'))].length,1,id);
+          }
+          assert(html.includes('id="creativeOptions" hidden'));
+          console.log('Static checks passed; not browser or official submission verification.');
+          JS
