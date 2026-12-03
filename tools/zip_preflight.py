@@ -1,4 +1,5 @@
 import zipfile, io, hashlib, struct
+from PIL import Image
 def validate(raw, expected):
     if expected not in (8,16,24,32,40) or len(raw)>=60000000:
         raise ValueError("size/count")
@@ -18,10 +19,15 @@ def validate(raw, expected):
             elif info.filename=="tab.png": ok=(w,h)==(96,74)
             else: ok=0<w<=370 and 0<h<=320 and w%2==0 and h%2==0
             if not ok: raise ValueError("dimensions")
+            with Image.open(io.BytesIO(data)) as im:
+                if im.format != "PNG": raise ValueError("format")
+                im.verify()
+            with Image.open(io.BytesIO(data)) as im:
+                im.load()
     return hashlib.sha256(raw).hexdigest()
 if __name__=="__main__":
     import argparse
-    p=argparse.ArgumentParser(description="Local ZIP CRC and PNG header preflight; not submission or full image decoding")
+    p=argparse.ArgumentParser(description="Local ZIP CRC and PNG header preflight; full PNG decoding; not submission")
     p.add_argument("zip")
     p.add_argument("count",type=int)
     a=p.parse_args()
