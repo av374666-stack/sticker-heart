@@ -45,3 +45,37 @@ jobs:
           path: android-bridge/**/build/reports/lint-results-debug.*
           if-no-files-found: warn
           retention-days: 7
+      - name: Require executed ZIP unit tests
+        run: |
+          python3 - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          reports=list(pathlib.Path('android-bridge/app/build/test-results/testDebugUnitTest').glob('TEST-*.xml'))
+          assert reports, 'No unit test reports'
+          roots=[ET.parse(p).getroot() for p in reports]
+          assert sum(int(r.attrib.get('tests',0)) for r in roots)>=3
+          assert all(int(r.attrib.get('failures',0))==0 and int(r.attrib.get('errors',0))==0 for r in roots)
+          PY
+      - name: Upload unit test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-unit-test-results
+          path: android-bridge/app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: error
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Android emulator launch verification
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: |
+            adb install -r android-bridge/app/build/outputs/apk/debug/app-debug.apk
+            adb shell am start -W -n tw.stickerheart.verification/.MainActivity
+            adb shell pidof tw.stickerheart.verification
+            adb shell uiautomator dump /sdcard/stickerbridge.xml
+            adb pull /sdcard/stickerbridge.xml /tmp/stickerbridge.xml
+            grep -q 'LINE 官方管理頁' /tmp/stickerbridge.xml
