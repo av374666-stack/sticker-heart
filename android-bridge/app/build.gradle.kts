@@ -17,6 +17,7 @@ android {
     }
 }
 dependencies {
+    testImplementation("junit:junit:4.13.2")
     implementation(project(":"))
     implementation("androidx.fragment:fragment:1.8.5")
     implementation("androidx.biometric:biometric:1.1.0")
