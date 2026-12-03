@@ -11,7 +11,8 @@ import androidx.biometric.BiometricManager;
 import androidx.core.content.ContextCompat;
 public class MainActivity extends FragmentActivity {
     private TextView status;
-    private boolean authorized;
+    private long authorizedUntil;
+    private static final long AUTH_WINDOW_MS=60000L;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         LinearLayout layout = new LinearLayout(this);
@@ -30,8 +31,8 @@ public class MainActivity extends FragmentActivity {
         pick.setText("授權後選擇私密 ZIP");
         layout.addView(pick);
         pick.setOnClickListener(v -> {
-            if (!authorized) { status.setText("請先完成本機授權"); return; }
-            authorized=false;
+            if (authorizedUntil==0 || android.os.SystemClock.elapsedRealtime()>=authorizedUntil) { status.setText("請先完成本機授權"); return; }
+            authorizedUntil=0;
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
             i.addCategory(Intent.CATEGORY_OPENABLE);
             i.setType("application/zip");
@@ -44,14 +45,15 @@ public class MainActivity extends FragmentActivity {
         line.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"))));
         setContentView(layout);
         button.setOnClickListener(v -> {
+            authorizedUntil=0;
             int mode = BiometricManager.Authenticators.BIOMETRIC_STRONG;
             if (BiometricManager.from(this).canAuthenticate(mode) != BiometricManager.BIOMETRIC_SUCCESS) {
                 status.setText("裝置未提供可用的強生物辨識"); return;
             }
             BiometricPrompt prompt = new BiometricPrompt(this, ContextCompat.getMainExecutor(this), new BiometricPrompt.AuthenticationCallback() {
-                @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) { authorized=true; status.setText("本機授權成功，尚未登入 LINE"); }
-                @Override public void onAuthenticationError(int code, CharSequence message) { status.setText("授權未完成：" + message); }
-                @Override public void onAuthenticationFailed() { status.setText("辨識未成功"); }
+                @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) { authorizedUntil=android.os.SystemClock.elapsedRealtime()+AUTH_WINDOW_MS; status.setText("本機授權成功，尚未登入 LINE"); }
+                @Override public void onAuthenticationError(int code, CharSequence message) { authorizedUntil=0; status.setText("授權未完成：" + message); }
+                @Override public void onAuthenticationFailed() { authorizedUntil=0; status.setText("辨識未成功"); }
             });
             prompt.authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle("本機安全驗證").setAllowedAuthenticators(mode).setNegativeButtonText("取消").build());
         });
@@ -71,12 +73,13 @@ public class MainActivity extends FragmentActivity {
                     byte[] b=new byte[8192]; long total=0; int n;
                     while((n=in.read(b))!=-1){total+=n;if(total>100L*1024*1024)throw new IOException("ZIP too large");out.write(b,0,n);}
                 }
-                ZipPolicy.validate(new FileInputStream(file));
+                try (InputStream check=new FileInputStream(file)) { ZipPolicy.validate(check); }
                 Uri uri=FileProvider.getUriForFile(this,getPackageName()+".privatezip",file);
                 runOnUiThread(() -> {
                     Intent share=new Intent(Intent.ACTION_SEND);
                     share.setType("application/zip");
                     share.putExtra(Intent.EXTRA_STREAM,uri);
+                    share.setClipData(android.content.ClipData.newRawUri("private ZIP",uri));
                     share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     status.setText("本機預檢完成；請僅選擇可信任的接收端，尚未送審");
                     startActivity(Intent.createChooser(share,"選擇可信任的私密接收端"));
