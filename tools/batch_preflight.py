@@ -7,13 +7,25 @@ from zip_preflight import validate
 
 EXPECTED = {"traffic":24,"blessing":16,"daily":8,"deity1":40,"deity2":24}
 
+def canonical_product(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        raise ValueError("Invalid product ID")
+    value = str(value)
+    if not value.isascii() or not value.isdigit() or value.startswith("0"):
+        raise ValueError("Product ID must be canonical positive ASCII digits")
+    return value
+
 def prepare(manifest, root, excluded):
+    root = root.resolve()
+    excluded = {canonical_product(value) for value in excluded}
+    if not excluded:
+        raise ValueError("Verified excluded product ID required")
     if set(manifest) != set(EXPECTED):
         raise ValueError("Exactly five pending series required")
     seen_ids, seen_hashes, result = set(), set(), []
     for series, count in EXPECTED.items():
         item = manifest[series]
-        product = str(item["product_id"])
+        product = canonical_product(item["product_id"])
         if not product.isascii() or not product.isdigit() or product in excluded or product in seen_ids:
             raise ValueError("Invalid, excluded or duplicate product ID")
         path = (root / item["zip"]).resolve()
