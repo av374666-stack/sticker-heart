@@ -15,6 +15,7 @@ public class MainActivity extends FragmentActivity {
     private static final long AUTH_WINDOW_MS=60000L;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        purgeExpiredZips();
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(32,64,32,32);
@@ -58,9 +59,22 @@ public class MainActivity extends FragmentActivity {
             prompt.authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle("本機安全驗證").setAllowedAuthenticators(mode).setNegativeButtonText("取消").build());
         });
     }
+    private void purgeExpiredZips() {
+        File dir=new File(getCacheDir(),"private-zips");
+        File[] files=dir.listFiles();
+        if(files==null)return;
+        long cutoff=System.currentTimeMillis()-24L*60*60*1000;
+        for(File f:files) {
+            if(f.isFile() && f.getName().startsWith("sticker-") && f.getName().endsWith(".zip") && f.lastModified()<cutoff) {
+                try { revokeUriPermission(FileProvider.getUriForFile(this,getPackageName()+".privatezip",f),Intent.FLAG_GRANT_READ_URI_PERMISSION); } catch(Exception ignored) {}
+                f.delete();
+            }
+        }
+    }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
         if(request!=42 || result!=RESULT_OK || data==null || data.getData()==null) return;
+        purgeExpiredZips();
         Uri input=data.getData();
         new Thread(() -> {
             File file=null;
