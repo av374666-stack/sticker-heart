@@ -12,6 +12,10 @@ class AuthorizedHandoff(private val activity: FragmentActivity) {
     private val worker = Executors.newSingleThreadExecutor()
     private var busy = false
 
+    fun startStatic(imported: PrivateZipBridge.Imported, count: Int, status: (String) -> Unit) {
+        start(imported, { file -> StaticZipValidator.validate(file, count) }, status)
+    }
+
     // Invoke on the main thread; validate is supplied by the native ZIP validator.
     fun start(imported: PrivateZipBridge.Imported, validate: (java.io.File) -> Boolean,
               status: (String) -> Unit) {
