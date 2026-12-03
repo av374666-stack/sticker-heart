@@ -30,3 +30,18 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle --no-daemon -p android-bridge assembleDebug lintDebug testDebugUnitTest
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stickerbridge-debug-apk
+          path: android-bridge/**/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload lint reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-lint-reports
+          path: android-bridge/**/build/reports/lint-results-debug.*
+          if-no-files-found: warn
+          retention-days: 7
