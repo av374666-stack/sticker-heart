@@ -1,0 +1,47 @@
+"""Offline batch validation. No network, upload or submission."""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+from zip_preflight import validate
+
+EXPECTED = {"traffic":24,"blessing":16,"daily":8,"deity1":40,"deity2":24}
+
+def prepare(manifest, root, excluded):
+    if set(manifest) != set(EXPECTED):
+        raise ValueError("Exactly five pending series required")
+    seen_ids, seen_hashes, result = set(), set(), []
+    for series, count in EXPECTED.items():
+        item = manifest[series]
+        product = str(item["product_id"])
+        if not product.isascii() or not product.isdigit() or product in excluded or product in seen_ids:
+            raise ValueError("Invalid, excluded or duplicate product ID")
+        path = (root / item["zip"]).resolve()
+        if not path.is_relative_to(root) or path.suffix.lower() != ".zip":
+            raise ValueError("ZIP must be inside private input folder")
+        with path.open("rb") as f:
+            raw = f.read(60000001)
+        if len(raw)>60000000:
+            raise ValueError("ZIP too large")
+        digest = hashlib.sha256(raw).hexdigest()
+        if validate(raw,count)!=digest or digest in seen_hashes:
+            raise ValueError("Invalid or duplicate ZIP")
+        seen_ids.add(product)
+        seen_hashes.add(digest)
+        result.append({"series":series,"count":count,"product_id":product,"sha256":digest,"state":"preflight_only"})
+    return result
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("manifest",type=Path)
+    p.add_argument("--private-root",type=Path,required=True)
+    p.add_argument("--exclude-product",action="append",required=True)
+    a=p.parse_args()
+    root=a.private_root.resolve()
+    repo=Path(__file__).resolve().parents[1]
+    if root.is_relative_to(repo) or a.manifest.resolve().is_relative_to(repo):
+        p.error("Keep private ZIPs and manifest outside public repository")
+    print(json.dumps(prepare(json.loads(a.manifest.read_text(encoding="utf-8")),root,set(a.exclude_product)),indent=2))
+
+if __name__=="__main__":
+    main()
