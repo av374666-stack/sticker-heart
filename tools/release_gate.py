@@ -18,6 +18,12 @@ REQUIRED = (
     "authorized_sales_reporting",
     "safe_failure_recovery",
     "private_data_access_controls",
+    "official_media_spec_verification",
+    "animated_media_validation",
+    "sound_media_validation",
+    "original_audio_rights_and_preview",
+    "media_packaging_static_regression",
+    "ai_generation_provenance",
 )
 def assess(evidence):
     missing = [key for key in REQUIRED if not (
