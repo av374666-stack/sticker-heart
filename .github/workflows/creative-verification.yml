@@ -28,3 +28,27 @@ jobs:
           assert(html.includes('id="creativeOptions" hidden'));
           console.log('Static checks passed; not browser or official submission verification.');
           JS
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify batch safety and release gate
+        run: |
+          python -m compileall -q tools/batch_bridge.py tools/batch_preflight.py tools/release_gate.py
+          cd tools
+          python -m unittest -v test_batch_safety test_release_gate
+      - name: Install local browser test dependencies
+        run: |
+          python -m pip install playwright
+          python -m playwright install --with-deps chromium
+      - name: Verify synthetic ZIP browser handoff (no external upload)
+        run: |
+          python - <<'PY'
+          import io, zipfile
+          with zipfile.ZipFile('/tmp/synthetic-batch.zip', 'w') as outer:
+              for i in range(5):
+                  buf = io.BytesIO()
+                  with zipfile.ZipFile(buf, 'w') as inner:
+                      inner.writestr('fixture.txt', f'Synthetic fixture {i}')
+                  outer.writestr(f'fixture-{i}.zip', buf.getvalue())
+          PY
+          python tools/test_browser_handoff.py /tmp/synthetic-batch.zip
