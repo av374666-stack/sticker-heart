@@ -202,3 +202,41 @@ jobs:
               assert page.locator("#originalPreview").get_attribute("src").startswith("blob:")
               browser.close()
           PY
+
+      - name: Verify creative transcript merge replace and discard
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={"width":360,"height":800})
+              page.on("dialog",lambda d:d.accept())
+              page.add_init_script("""window.SpeechRecognition=class {
+                start(){window.reviewSpeech=this;}
+                stop(){this.onend?.();}
+                abort(){this.onend?.();}
+              };""")
+              page.goto(Path("index.html").resolve().as_uri())
+              page.locator("#guideStart").click()
+              page.locator("#guideMute").click()
+              answer=page.locator("#guideAnswer")
+              answer.fill("奇虎南下！Bad ㄋㄟ！")
+              def recognize():
+                  page.locator("#guideMic").click()
+                  page.evaluate("window.reviewSpeech.onresult({results:[[{transcript:'ありがとう'}]]});window.reviewSpeech.onend()")
+                  assert page.locator("#guideTranscriptReview").is_visible()
+              recognize()
+              assert answer.input_value()=="奇虎南下！Bad ㄋㄟ！"
+              page.locator("#guideNext").click()
+              assert page.locator("#guideTranscriptReview").is_visible()
+              page.locator("#guideTranscriptMerge").click()
+              assert answer.input_value()=="奇虎南下！Bad ㄋㄟ！ ありがとう"
+              recognize()
+              page.locator("#guideTranscriptDiscard").click()
+              assert answer.input_value()=="奇虎南下！Bad ㄋㄟ！ ありがとう"
+              recognize()
+              page.locator("#guideTranscriptReplace").click()
+              assert answer.input_value()=="ありがとう"
+              browser.close()
+          PY
