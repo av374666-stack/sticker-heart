@@ -26,6 +26,9 @@ REQUIRED = (
     "ai_generation_provenance",
 )
 def assess(evidence):
+    # Malformed manifests must fail closed rather than crash the release check.
+    if not isinstance(evidence, dict):
+        evidence = {}
     missing = [key for key in REQUIRED if not (
         isinstance(evidence.get(key), dict)
         and evidence[key].get("passed") is True
