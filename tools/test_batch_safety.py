@@ -1,4 +1,7 @@
 import unittest
+import io, zipfile
+from PIL import Image
+from zip_preflight import validate
 from pathlib import Path
 from batch_preflight import canonical_product, prepare
 from batch_bridge import official
@@ -9,6 +12,26 @@ class BatchSafetyTests(unittest.TestCase):
         for url in ("http://creator.line.me/my/123/edit", "https://creator.line.me.evil.example/my/123/edit", "https://creator.line.me@evil.example/my/123/edit", "https://creator.line.me/my/1234/edit", "https://creator.line.me/my/edit?product=123"):
             with self.subTest(url=url):
                 self.assertFalse(official(url, "123"))
+    def test_static_zip_rejects_animated_png(self):
+        def png(size, animated=False):
+            buf=io.BytesIO()
+            im=Image.new("RGBA",size,(255,0,0,255))
+            if animated:
+                im.save(buf,format="PNG",save_all=True,append_images=[Image.new("RGBA",size,(0,0,255,255))],duration=100,loop=0)
+            else:
+                im.save(buf,format="PNG")
+            return buf.getvalue()
+        def archive(animated):
+            buf=io.BytesIO()
+            with zipfile.ZipFile(buf,"w") as z:
+                z.writestr("main.png",png((240,240)))
+                z.writestr("tab.png",png((96,74)))
+                for i in range(1,9):
+                    z.writestr(f"{i:02}.png",png((100,100),animated and i==1))
+            return buf.getvalue()
+        self.assertEqual(len(validate(archive(False),8)),64)
+        with self.assertRaisesRegex(ValueError,"static PNG required"):
+            validate(archive(True),8)
     def test_canonical(self):
         self.assertEqual(canonical_product(123), "123")
         self.assertEqual(canonical_product("123"), "123")
