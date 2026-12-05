@@ -32,6 +32,17 @@ class BatchSafetyTests(unittest.TestCase):
         self.assertEqual(len(validate(archive(False),8)),64)
         with self.assertRaisesRegex(ValueError,"static PNG required"):
             validate(archive(True),8)
+    def test_private_paths_reject_absolute_and_parent_traversal(self):
+        from tempfile import TemporaryDirectory
+        from batch_preflight import EXPECTED
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            for invalid in (str(root / "private.zip"), "../private.zip", "nested/../private.zip"):
+                manifest = {key: {"zip": "valid.zip", "product_id": str(i+100)}
+                            for i, key in enumerate(EXPECTED)}
+                manifest["traffic"]["zip"] = invalid
+                with self.subTest(path=invalid), self.assertRaisesRegex(ValueError, "relative"):
+                    prepare(manifest, root, {"999"})
     def test_canonical(self):
         self.assertEqual(canonical_product(123), "123")
         self.assertEqual(canonical_product("123"), "123")
