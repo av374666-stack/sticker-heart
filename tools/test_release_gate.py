@@ -1,7 +1,23 @@
 import unittest
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from release_gate import assess, REQUIRED
 
 class ReleaseGateTests(unittest.TestCase):
+    def test_unreadable_evidence_cli(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/"evidence.json"
+            for payload in (None, b'{broken', b'\xff'):
+                with self.subTest(payload=payload):
+                    if payload is not None:
+                        path.write_bytes(payload)
+                    result=subprocess.run([sys.executable, str(Path(__file__).with_name("release_gate.py")), str(path)], capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 1)
+                    self.assertEqual(set(json.loads(result.stdout)["missing"]), set(REQUIRED))
+                    self.assertEqual(result.stderr, "")
     def test_empty(self):
         self.assertEqual(set(assess({})["missing"]),set(REQUIRED))
     def test_malformed_manifest_fails_closed(self):
