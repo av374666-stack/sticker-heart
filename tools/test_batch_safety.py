@@ -1,8 +1,14 @@
 import unittest
 from pathlib import Path
 from batch_preflight import canonical_product, prepare
+from batch_bridge import official
 
 class BatchSafetyTests(unittest.TestCase):
+    def test_official_draft_url(self):
+        self.assertTrue(official("https://creator.line.me/my/123/edit", "123"))
+        for url in ("http://creator.line.me/my/123/edit", "https://creator.line.me.evil.example/my/123/edit", "https://creator.line.me@evil.example/my/123/edit", "https://creator.line.me/my/1234/edit", "https://creator.line.me/my/edit?product=123"):
+            with self.subTest(url=url):
+                self.assertFalse(official(url, "123"))
     def test_canonical(self):
         self.assertEqual(canonical_product(123), "123")
         self.assertEqual(canonical_product("123"), "123")
