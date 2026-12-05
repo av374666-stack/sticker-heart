@@ -6,8 +6,18 @@ from batch_preflight import prepare
 from playwright.sync_api import sync_playwright
 
 def official(url, product):
-    u=urlsplit(url)
-    return u.scheme=="https" and u.netloc=="creator.line.me" and product in u.path.split("/")
+    # Reject ambiguous paths before browser URL normalization.
+    if not isinstance(url, str) or not isinstance(product, str) or any(ord(c) <= 32 or ord(c) == 127 for c in url):
+        return False
+    try:
+        u = urlsplit(url)
+    except ValueError:
+        return False
+    parts = u.path.split("/")
+    return (u.scheme == "https" and u.netloc == "creator.line.me"
+            and product.isascii() and product.isdigit() and not product.startswith("0")
+            and product in parts and not any(p in (".", "..") for p in parts)
+            and "%" not in u.path and "\\" not in u.path)
 
 def main():
     p=argparse.ArgumentParser()
