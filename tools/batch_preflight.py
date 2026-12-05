@@ -20,11 +20,13 @@ def prepare(manifest, root, excluded):
     excluded = {canonical_product(value) for value in excluded}
     if not excluded:
         raise ValueError("Verified excluded product ID required")
-    if set(manifest) != set(EXPECTED):
+    if not isinstance(manifest, dict) or set(manifest) != set(EXPECTED):
         raise ValueError("Exactly five pending series required")
     seen_ids, seen_hashes, result = set(), set(), []
     for series, count in EXPECTED.items():
         item = manifest[series]
+        if not isinstance(item, dict) or not isinstance(item.get("zip"), str) or not item["zip"].strip() or "product_id" not in item:
+            raise ValueError("Invalid series manifest entry")
         product = canonical_product(item["product_id"])
         if not product.isascii() or not product.isdigit() or product in excluded or product in seen_ids:
             raise ValueError("Invalid, excluded or duplicate product ID")
@@ -53,7 +55,11 @@ def main():
     repo=Path(__file__).resolve().parents[1]
     if root.is_relative_to(repo) or a.manifest.resolve().is_relative_to(repo):
         p.error("Keep private ZIPs and manifest outside public repository")
-    print(json.dumps(prepare(json.loads(a.manifest.read_text(encoding="utf-8")),root,set(a.exclude_product)),indent=2))
+    try:
+        result = prepare(json.loads(a.manifest.read_text(encoding="utf-8")), root, set(a.exclude_product))
+    except (OSError, UnicodeError, ValueError, TypeError, KeyError):
+        p.exit(1, "Private batch preflight failed; check manifest, product IDs and ZIP integrity. No submission performed.\n")
+    print(json.dumps(result, indent=2))
 
 if __name__=="__main__":
     main()
