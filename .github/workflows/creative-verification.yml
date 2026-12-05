@@ -53,3 +53,38 @@ jobs:
                   outer.writestr(f'fixture-{i}.zip', buf.getvalue())
           PY
           python tools/test_browser_handoff.py /tmp/synthetic-batch.zip
+
+      - name: Verify concierge mobile dialogue and private image handoff
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          import io
+          from PIL import Image
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={"width":360,"height":800}, is_mobile=True, has_touch=True)
+              page.goto(Path("index.html").resolve().as_uri())
+              page.locator("#guideStart").click()
+              assert page.locator("#voiceGuide").is_visible()
+              page.locator("#guideMute").click()
+              page.locator("#guideAnswer").fill("奇虎南下")
+              page.locator("#guideStart").click()
+              assert page.locator("#guideAnswer").input_value() == "奇虎南下"
+              page.locator("#guideNext").click()
+              page.locator("#guideAnswer").fill("國風漫畫")
+              page.locator("#guideNext").click()
+              page.locator("#guideMedia summary").click()
+              buf = io.BytesIO()
+              Image.new("RGB",(32,32),"white").save(buf,format="PNG")
+              page.locator("#referenceFiles").set_input_files({"name":"synthetic.png","mimeType":"image/png","buffer":buf.getvalue()})
+              page.wait_for_function("window.getCreativeReferences().length === 1")
+              page.wait_for_function("document.querySelector('#guideRefs').textContent.includes('1 張')")
+              page.locator("#guideAnswer").fill("趣味配音")
+              page.locator("#guideNext").click()
+              assert page.locator("#voiceGuide").is_hidden()
+              assert page.locator("#creativeOptions").is_visible()
+              assert page.locator("#briefText").input_value() == "奇虎南下\n國風漫畫\n趣味配音"
+              assert page.evaluate("window.getCreativeReferences().length") == 1
+              browser.close()
+          PY
