@@ -41,7 +41,11 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("evidence",type=Path)
     a=p.parse_args()
-    result=assess(json.loads(a.evidence.read_text(encoding="utf-8")))
+    try:
+        evidence=json.loads(a.evidence.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, ValueError):
+        evidence=None
+    result=assess(evidence)
     print(json.dumps(result,indent=2))
     raise SystemExit(1 if result["missing"] else 0)
 if __name__=="__main__":
