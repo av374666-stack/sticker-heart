@@ -4,6 +4,8 @@ on:
     paths:
       - 'android-bridge/**'
       - '.github/workflows/android-bridge.yml'
+      - 'index.html'
+      - 'tools/creative_engine_contract.py'
   workflow_dispatch:
 permissions:
   contents: read
