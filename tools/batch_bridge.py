@@ -60,6 +60,8 @@ def main():
                         raise RuntimeError("Private ZIP exceeds size limit")
                     if hashlib.sha256(raw).hexdigest()!=digest:
                         raise RuntimeError("ZIP changed after preflight")
+                    if not official(page.url, product) or field.count() != 1:
+                        raise RuntimeError("Official draft changed during confirmation; stopping batch")
                     with db:
                         db.execute("INSERT INTO handoff VALUES (?, ?, 'pending_verification')",(product,digest))
                     field.set_input_files({"name":Path(item["zip"]).name,"mimeType":"application/zip","buffer":raw})
