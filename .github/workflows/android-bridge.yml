@@ -56,6 +56,8 @@ jobs:
           roots=[ET.parse(p).getroot() for p in reports]
           assert sum(int(r.attrib.get('tests',0)) for r in roots)>=3
           assert all(int(r.attrib.get('failures',0))==0 and int(r.attrib.get('errors',0))==0 for r in roots)
+          assert sum(int(r.attrib.get('tests',0))-int(r.attrib.get('skipped',0)) for r in roots)>=3, 'Fewer than three executed tests'
+          assert all(int(r.attrib.get('skipped',0))==0 for r in roots), 'Skipped tests cannot satisfy release evidence'
           PY
       - name: Upload unit test evidence
         if: always()
