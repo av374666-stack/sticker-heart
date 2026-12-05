@@ -18,7 +18,11 @@ class Evidence:
     production: bool = False
 
 def verified(e: Evidence) -> bool:
-    if e.capability not in CAPABILITIES or not e.production:
+    if not isinstance(e, Evidence) or e.production is not True:
+        return False
+    if not all(isinstance(v, str) for v in (e.capability, e.provider, e.artifact_id, e.verified_at, e.source_url)):
+        return False
+    if e.capability not in CAPABILITIES:
         return False
     if not e.provider.strip() or not e.artifact_id.strip():
         return False
@@ -33,4 +37,4 @@ def verified(e: Evidence) -> bool:
 
 def release_status(evidence):
     # Metadata is a prerequisite, not independent proof of provider execution.
-    return {c: any(e.capability == c and verified(e) for e in evidence) for c in CAPABILITIES}
+    return {c: any(verified(e) and e.capability == c for e in evidence) for c in CAPABILITIES}
