@@ -10,6 +10,10 @@ on:
       - 'tools/batch_bridge.py'
       - 'tools/batch_preflight.py'
       - 'tools/release_gate.py'
+      - 'tools/test_release_gate.py'
+      - 'tools/zip_preflight.py'
+      - 'tools/test_browser_handoff.py'
+      - 'tools/desktop_bridge.py'
   workflow_dispatch:
 permissions:
   contents: read
