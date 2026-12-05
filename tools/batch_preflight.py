@@ -30,7 +30,10 @@ def prepare(manifest, root, excluded):
         product = canonical_product(item["product_id"])
         if not product.isascii() or not product.isdigit() or product in excluded or product in seen_ids:
             raise ValueError("Invalid, excluded or duplicate product ID")
-        path = (root / item["zip"]).resolve()
+        relative = Path(item["zip"])
+        if relative.is_absolute() or ".." in relative.parts:
+            raise ValueError("ZIP path must be relative to private input folder")
+        path = (root / relative).resolve()
         if not path.is_relative_to(root) or path.suffix.lower() != ".zip":
             raise ValueError("ZIP must be inside private input folder")
         with path.open("rb") as f:
