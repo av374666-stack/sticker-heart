@@ -6,6 +6,10 @@ on:
       - '.github/workflows/android-bridge.yml'
       - 'index.html'
       - 'tools/creative_engine_contract.py'
+      - 'tools/test_batch_safety.py'
+      - 'tools/batch_bridge.py'
+      - 'tools/batch_preflight.py'
+      - 'tools/release_gate.py'
   workflow_dispatch:
 permissions:
   contents: read
