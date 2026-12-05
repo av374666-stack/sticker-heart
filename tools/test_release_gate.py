@@ -4,6 +4,12 @@ from release_gate import assess, REQUIRED
 class ReleaseGateTests(unittest.TestCase):
     def test_empty(self):
         self.assertEqual(set(assess({})["missing"]),set(REQUIRED))
+    def test_malformed_manifest_fails_closed(self):
+        for evidence in (None, [], [1], True, 42, 'invalid'):
+            with self.subTest(evidence=evidence):
+                result=assess(evidence)
+                self.assertEqual(result['status'], 'development')
+                self.assertEqual(set(result['missing']), set(REQUIRED))
     def test_each_required(self):
         evidence={k:{"passed":True,"reference":"synthetic-test-only"} for k in REQUIRED}
         for key in REQUIRED:
