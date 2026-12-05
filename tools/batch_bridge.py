@@ -50,8 +50,14 @@ def main():
                         raise RuntimeError("ZIP field not uniquely identified")
                     if input("Confirm unsubmitted draft "+product+" by typing its ID: ")!=product:
                         raise RuntimeError("Cancelled")
-                    with (root/item["zip"]).resolve().open("rb") as f:
+                    # Recheck containment after the interactive login/confirmation wait.
+                    source = (root / item["zip"]).resolve()
+                    if not source.is_relative_to(root) or source.suffix.lower() != ".zip":
+                        raise RuntimeError("Private ZIP location changed; stopping batch")
+                    with source.open("rb") as f:
                         raw=f.read(60000001)
+                    if len(raw) > 60000000:
+                        raise RuntimeError("Private ZIP exceeds size limit")
                     if hashlib.sha256(raw).hexdigest()!=digest:
                         raise RuntimeError("ZIP changed after preflight")
                     with db:
