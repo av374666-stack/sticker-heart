@@ -12,6 +12,16 @@ class BatchSafetyTests(unittest.TestCase):
         for url in ("http://creator.line.me/my/123/edit", "https://creator.line.me.evil.example/my/123/edit", "https://creator.line.me@evil.example/my/123/edit", "https://creator.line.me/my/1234/edit", "https://creator.line.me/my/edit?product=123"):
             with self.subTest(url=url):
                 self.assertFalse(official(url, "123"))
+    def test_ambiguous_official_paths(self):
+        for url in ("https://creator.line.me/my/123/../456/edit",
+                    "https://creator.line.me/my/123/%2e%2e/456/edit",
+                    "https://creator.line.me/my/123/./edit",
+                    "https://creator.line.me/my/123/\\\\../456/edit",
+                    "https://creator.line.me/my/123/ed\nit",
+                    "https://[invalid", None):
+            with self.subTest(url=url):
+                self.assertFalse(official(url, "123"))
+        self.assertFalse(official("https://creator.line.me/my/0123/edit", "0123"))
     def test_static_zip_rejects_animated_png(self):
         def png(size, animated=False):
             buf=io.BytesIO()
