@@ -24,6 +24,8 @@ def validate(raw, expected):
                 im.verify()
             with Image.open(io.BytesIO(data)) as im:
                 im.load()
+                if im.size != (w,h) or getattr(im, 'n_frames', 1) != 1:
+                    raise ValueError("static PNG required")
     return hashlib.sha256(raw).hexdigest()
 if __name__=="__main__":
     import argparse
