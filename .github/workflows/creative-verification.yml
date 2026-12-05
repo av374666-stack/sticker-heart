@@ -115,6 +115,23 @@ jobs:
               with page.expect_download() as download:
                   page.locator("#originalSave").click()
               assert download.value.path().stat().st_size > 0
+              page.locator("#originalRemember").click()
+              page.wait_for_function("document.querySelector('#originalStatus').textContent.includes('已保存於本機案件')")
+              page.reload()
+              page.locator("#guideStart").click()
+              page.locator("#guideMute").click()
+              page.locator("#guideOriginal summary").click()
+              page.locator("#originalRestore").click()
+              page.wait_for_function("document.querySelector('#originalStatus').textContent.includes('已恢復')")
+              assert page.locator("#guideAnswer").input_value() == "歹東西！Bad ㄋㄟ！ありがとう"
+              assert audio.get_attribute("src").startswith("blob:")
+              with page.expect_download() as restored:
+                  page.locator("#originalSave").click()
+              assert restored.value.path().read_bytes() == download.value.path().read_bytes()
+              page.locator("#originalForget").click()
+              page.wait_for_function("document.querySelector('#originalStatus').textContent.includes('已刪除保存案件')")
+              page.locator("#originalRestore").click()
+              page.wait_for_function("document.querySelector('#originalStatus').textContent.includes('沒有已保存原音案件')")
               page.locator("#originalErase").click()
               assert audio.is_hidden()
               assert page.locator("#guideAnswer").input_value() == "歹東西！Bad ㄋㄟ！ありがとう"
