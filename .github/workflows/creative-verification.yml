@@ -177,7 +177,11 @@ jobs:
           with sync_playwright() as p:
               browser = p.chromium.launch(args=["--use-fake-device-for-media-stream","--use-fake-ui-for-media-stream"])
               page = browser.new_page(viewport={"width":360,"height":800})
-              page.on("dialog",lambda d:d.accept())
+              dialogs = []
+              def consent(d):
+                  dialogs.append(d.message)
+                  d.accept()
+              page.on("dialog",consent)
               page.add_init_script("""window.SpeechRecognition=class {
                 start(){window.dualSpeech=this;}
                 stop(){this.onend?.();}
@@ -189,6 +193,7 @@ jobs:
               page.locator("#guideAnswer").fill("歹東西！Bad ㄋㄟ！")
               page.locator("#guideDualVoice").click()
               page.wait_for_function("window.dualSpeech && !document.querySelector('#originalStop').disabled")
+              assert len(dialogs) == 1, dialogs
               page.evaluate("window.dualSpeech.onerror({error:'audio-capture'});window.dualSpeech.onend()")
               assert page.locator("#guideAnswer").input_value() == "歹東西！Bad ㄋㄟ！"
               page.wait_for_timeout(1200)
