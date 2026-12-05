@@ -137,3 +137,34 @@ jobs:
               assert page.locator("#guideAnswer").input_value() == "歹東西！Bad ㄋㄟ！ありがとう"
               browser.close()
           PY
+
+      - name: Verify multilingual recognition routing and fallback
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              browser = p.chromium.launch()
+              page = browser.new_page(viewport={"width":360,"height":800})
+              page.on("dialog",lambda d:d.accept())
+              page.add_init_script("""window.SpeechRecognition = class {
+                start(){window.testSpeech=this;window.testLocale=this.lang;}
+                stop(){this.onend?.();}
+                abort(){this.onend?.();}
+              };""")
+              page.goto(Path("index.html").resolve().as_uri())
+              page.locator("#guideStart").click()
+              page.locator("#guideMute").click()
+              page.locator("details").filter(has=page.locator("#guideSpeechLocale")).last.locator("summary").click()
+              for locale in ["nan-TW","hak-TW","ja-JP","en-US","ko-KR","vi-VN","id-ID","zh-TW"]:
+                  page.locator("#guideSpeechLocale").select_option(locale)
+                  page.locator("#guideMic").click()
+                  assert page.evaluate("window.testLocale") == locale
+                  page.evaluate("window.testSpeech.onresult({results:[[{transcript:'歹東西！Bad ㄋㄟ！ありがとう'}]]});window.testSpeech.onend()")
+                  assert page.locator("#guideAnswer").input_value() == "歹東西！Bad ㄋㄟ！ありがとう"
+              page.locator("#guideMic").click()
+              page.evaluate("window.testSpeech.onerror({error:'language-not-supported'});window.testSpeech.onend()")
+              assert "未受支援" in page.locator("#guideVoiceStatus").inner_text()
+              assert page.locator("#guideAnswer").input_value() == "歹東西！Bad ㄋㄟ！ありがとう"
+              browser.close()
+          PY
