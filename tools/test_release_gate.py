@@ -42,5 +42,17 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertEqual(result["status"],"eligible_for_manual_release_review")
         self.assertEqual(result["missing"],[])
 
+class CreativeEvidenceTests(unittest.TestCase):
+    def test_provider_metadata_rejects_invalid_claims(self):
+        from creative_engine_contract import Evidence, verified
+        from dataclasses import replace
+        from datetime import datetime, timezone
+        valid = Evidence("generative_imagination", "provider-example", "test-artifact", datetime.now(timezone.utc).isoformat(), "https://example.org/evidence", True)
+        self.assertTrue(verified(valid))  # Format only, not actual provider proof.
+        for changes in ({"production": 1}, {"production": "true"}, {"provider": None}, {"artifact_id": 123}, {"source_url": []}, {"provider": "mock-provider"}, {"verified_at": "invalid"}, {"source_url": "http://example.org"}, {"source_url": "https://user:pass@example.org"}):
+            with self.subTest(changes=changes):
+                self.assertFalse(verified(replace(valid, **changes)))
+        self.assertFalse(verified({"production": True}))
+
 if __name__=="__main__":
     unittest.main()
