@@ -27,6 +27,13 @@ def prepare(manifest, root, excluded):
         item = manifest[series]
         if not isinstance(item, dict) or not isinstance(item.get("zip"), str) or not item["zip"].strip() or "product_id" not in item:
             raise ValueError("Invalid series manifest entry")
+        # Reject known published series by title as a second guard, independent of ID.
+        title = item.get("title", "")
+        if not isinstance(title, str):
+            raise ValueError("Invalid series title")
+        normalized = "".join(c for c in title.casefold() if c.isalnum())
+        if "軍人日常篇" in normalized or "militarylife" in normalized:
+            raise ValueError("Published Military Life series must not be submitted again")
         product = canonical_product(item["product_id"])
         if not product.isascii() or not product.isdigit() or product in excluded or product in seen_ids:
             raise ValueError("Invalid, excluded or duplicate product ID")
