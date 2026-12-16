@@ -13,11 +13,11 @@ public class LocalSigningTest {
         try(FileOutputStream f=ctx.openFileOutput("expected-fixture-pin.txt",Context.MODE_PRIVATE)){f.write(id.pin().getBytes(java.nio.charset.StandardCharsets.US_ASCII));}
     }
     @Test public void signSameRecoverableIdentityTwice()throws Exception{Context ctx=InstrumentationRegistry.getInstrumentation().getTargetContext();KeyVault vault=new KeyVault(ctx);assertFalse(vault.exists());assertTrue(vault.hasDraft());
-        String expected;try(InputStream in=ctx.openFileInput("expected-fixture-pin.txt")){expected=new String(KeyVault.readLimited(in,128),java.nio.charset.StandardCharsets.US_ASCII);}
-        KeyVault.Draft pending=vault.readDraft();assertEquals(expected,pending.identity.pin());
+        String expectedPin;try(InputStream in=ctx.openFileInput("expected-fixture-pin.txt")){expectedPin=new String(KeyVault.readLimited(in,128),java.nio.charset.StandardCharsets.US_ASCII);}
+        KeyVault.Draft pending=vault.readDraft();assertEquals(expectedPin,pending.identity.pin());
         byte[] corrupted=pending.backup.clone();corrupted[corrupted.length-1]^=1;try{vault.activateDraft(corrupted);fail();}catch(SecurityException expectedRejection){}
         assertFalse(vault.exists());assertTrue(vault.hasDraft());
-        vault.activateDraft(pending.backup);assertTrue(vault.exists());assertFalse(vault.hasDraft());assertEquals(expected,vault.load().pin());
+        vault.activateDraft(pending.backup);assertTrue(vault.exists());assertFalse(vault.hasDraft());assertEquals(expectedPin,vault.load().pin());
         try{vault.saveNew(pending.identity);fail();}catch(IllegalStateException expectedRejection){}
         long v=Long.parseLong(InstrumentationRegistry.getArguments().getString("fixtureVersion"));for(int i=0;i<2;i++){File in=new File(ctx.getFilesDir(),"fixture"+i+".apk"),out=new File(ctx.getCacheDir(),"signed"+i+".apk");assertTrue(in.isFile());try{ReleaseSigner.sign(ctx,in,out,"0".repeat(64),v+i,vault.load());fail();}catch(SecurityException expected){}ReleaseSigner.sign(ctx,in,out,ReleaseSigner.sha(in),v+i,vault.load());assertTrue(out.isFile());assertTrue(out.length()>0);}
         // Test-only: sign the external bridge instrumentation under the same
