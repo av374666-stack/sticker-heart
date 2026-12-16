@@ -64,6 +64,7 @@ jobs:
           roots=[ET.parse(p).getroot() for p in reports]
           assert sum(int(r.attrib.get('tests',0)) for r in roots)>=4
           assert any('ApprovedZipProviderTest' in r.attrib.get('name','') for r in roots), 'Missing approved ZIP policy tests'
+          assert any('AssistFeedbackTest' in r.attrib.get('name','') for r in roots), 'Missing local feedback tests'
           assert any('FormAssistPolicyTest' in r.attrib.get('name','') for r in roots), 'Missing local form-assist policy tests'
           assert all(int(r.attrib.get('failures',0))==0 and int(r.attrib.get('errors',0))==0 for r in roots)
           assert sum(int(r.attrib.get('tests',0))-int(r.attrib.get('skipped',0)) for r in roots)>=3, 'Fewer than three executed tests'
@@ -94,6 +95,7 @@ jobs:
             adb pull /sdcard/stickerbridge.xml /tmp/stickerbridge.xml
             grep -q 'LINE 官方管理頁' /tmp/stickerbridge.xml
             grep -q '本機填表／上傳輔助' /tmp/stickerbridge.xml
+            grep -q '核准 ZIP 0/4' /tmp/stickerbridge.xml
             adb shell dumpsys package tw.stickerheart.verification | grep -q 'LocalFormAssistService'
             adb shell dumpsys package tw.stickerheart.verification | grep -q 'tw.stickerheart.verification.approved'
 

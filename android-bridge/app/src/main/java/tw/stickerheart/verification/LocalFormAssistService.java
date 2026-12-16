@@ -19,19 +19,34 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile boolean upload;
     private static volatile int stage;
     private static volatile long pickerDeadline;
+    private static final AssistFeedback feedback=new AssistFeedback();
+    static synchronized AssistFeedback.Step result(){
+        long now=SystemClock.elapsedRealtime();
+        if(FormAssistPolicy.validPack(pending) && (now>=expires || (stage==1 && now>=pickerDeadline)))
+            finish(AssistFeedback.Step.EXPIRED);
+        return feedback.snapshot(now);
+    }
+    private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
+    private static synchronized void finish(AssistFeedback.Step step){
+        feedback.finish(step,SystemClock.elapsedRealtime());
+        pending=-1;expires=0;stage=0;pickerDeadline=0;
+    }
     private boolean busy;
     private boolean truncated;
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
-        pending=pack;upload=uploadMode;stage=0;expires=SystemClock.elapsedRealtime()+WINDOW;
+        long now=SystemClock.elapsedRealtime();
+        pending=pack;upload=uploadMode;stage=0;pickerDeadline=0;expires=now+WINDOW;
+        feedback.start(now,WINDOW);
     }
-    static synchronized void disarm(){pending=-1;expires=0;stage=0;pickerDeadline=0;}
+    static synchronized void disarm(){finish(AssistFeedback.Step.CANCELLED);}
     @Override public void onInterrupt(){disarm();}
     @Override public void onDestroy(){disarm();super.onDestroy();}
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         int pack=pending;
         if(busy||!FormAssistPolicy.validPack(pack))return;
-        if(SystemClock.elapsedRealtime()>=expires){disarm();return;}
+        if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
+        if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         CharSequence pkg=event.getPackageName();
         if(pkg==null)return;
         String name=pkg.toString();
@@ -43,12 +58,17 @@ public final class LocalFormAssistService extends AccessibilityService {
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
             root=getRootInActiveWindow();
-            if(root==null||!name.contentEquals(root.getPackageName()))return;
+            if(root==null)return;
+            if(!name.contentEquals(root.getPackageName())){root.recycle();finish(AssistFeedback.Step.UNSAFE);return;}
             truncated=false;
             collect(root,nodes,0);
-            if(truncated||nodes.size()>=700)return;
+            if(truncated||nodes.size()>=700){finish(AssistFeedback.Step.UNSAFE);return;}
             if(docs){pick(nodes,pack);return;}
-            if(stage==1)return;
+            if(stage==1){
+                if(SystemClock.elapsedRealtime()>=pickerDeadline)finish(AssistFeedback.Step.EXPIRED);
+                else note(AssistFeedback.Step.PICKER);
+                return;
+            }
             String address=uniqueIdText(nodes,"com.android.chrome:id/url_bar");
             boolean secure=false;
             for(AccessibilityNodeInfo n:nodes) {
@@ -56,9 +76,9 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(("com.android.chrome:id/security_button".equals(id)||"com.android.chrome:id/location_bar_status_icon".equals(id))
                     &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
             }
-            if(!FormAssistPolicy.official(address,secure))return;
+            if(!FormAssistPolicy.official(address,secure)){note(AssistFeedback.Step.ORIGIN);return;}
             if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
-        } catch(RuntimeException ignored) { disarm(); }
+        } catch(RuntimeException ignored) { finish(AssistFeedback.Step.UNSAFE); }
         finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     private void collect(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,int depth){
@@ -97,24 +117,30 @@ public final class LocalFormAssistService extends AccessibilityService {
         return value(n.getText());
     }
     private void fill(List<AccessibilityNodeInfo> nodes,int pack){
-        if(!(has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details")))return;
+        if(!(has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details"))){note(AssistFeedback.Step.PAGE);return;}
         String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
         AccessibilityNodeInfo[] fields=new AccessibilityNodeInfo[3];
         for(int i=0;i<3;i++){
             fields[i]=field(nodes,i);
-            if(fields[i]==null||!FormAssistPolicy.mayFill(current(fields[i]),values[i]))return;
-            for(int j=0;j<i;j++)if(fields[i].equals(fields[j]))return;
+            if(fields[i]==null){note(AssistFeedback.Step.FIELDS);return;}
+            if(!FormAssistPolicy.mayFill(current(fields[i]),values[i])){finish(AssistFeedback.Step.OCCUPIED);return;}
+            for(int j=0;j<i;j++)if(fields[i].equals(fields[j])){note(AssistFeedback.Step.FIELDS);return;}
         }
         // All fields must be unambiguous before the first write. Never click Save or terms.
-        disarm();
+        if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
+        // Revoke the armed action before any write; queued events must not repeat it.
+        pending=-1;
         int done=0;
         for(int i=0;i<3;i++){
+            if(SystemClock.elapsedRealtime()>=expires)break;
             if(values[i].equals(current(fields[i]))){done++;continue;}
             Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,values[i]);
             if(!fields[i].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b))break;
             done++;
         }
-        Toast.makeText(this,done==3?"已請求填入三欄；請核對，尚未儲存或送審":"部分欄位未填入；已停止，尚未送審",Toast.LENGTH_LONG).show();
+        AssistFeedback.Step outcome=done==3?AssistFeedback.Step.FILL_REQUESTED:AssistFeedback.Step.PARTIAL;
+        finish(outcome);
+        Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
     }
     private static AccessibilityNodeInfo uniqueClick(List<AccessibilityNodeInfo> nodes,String a,String b){
         AccessibilityNodeInfo result=null;
@@ -135,14 +161,18 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void launchPicker(List<AccessibilityNodeInfo> nodes,int pack){
         String title=FormAssistPolicy.TITLES[pack], count=Integer.toString(FormAssistPolicy.COUNTS[pack]);
         String status=has(nodes,"編輯中")?"編輯中":has(nodes,"Editing")?"Editing":"";
-        if(!(has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"))||!has(nodes,title)||!has(nodes,count+"張")||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")||!approved(this,pack))return;
+        if(!(has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"))){note(AssistFeedback.Step.PAGE);return;}
+        if(!has(nodes,title)||!has(nodes,count+"張")||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")){note(AssistFeedback.Step.DRAFT);return;}
+        if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         AccessibilityNodeInfo button=uniqueClick(nodes,"上傳壓縮檔","Upload ZIP File");
-        if(button==null)return;
+        if(button==null){note(AssistFeedback.Step.UPLOAD_BUTTON);return;}
         stage=1;pickerDeadline=SystemClock.elapsedRealtime()+45000;
-        if(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK))disarm();
+        note(AssistFeedback.Step.PICKER);
+        if(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
     }
     private void pick(List<AccessibilityNodeInfo> nodes,int pack){
-        if(SystemClock.elapsedRealtime()>=pickerDeadline||!approved(this,pack)){disarm();return;}
+        if(SystemClock.elapsedRealtime()>=pickerDeadline){finish(AssistFeedback.Step.EXPIRED);return;}
+        if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         // A matching file name alone is insufficient: require the provider as the system toolbar title.
         boolean rootVerified=false;
         for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.ROOT)){
@@ -154,13 +184,16 @@ public final class LocalFormAssistService extends AccessibilityService {
                 }
             }finally{if(parent!=null)parent.recycle();}
         }
-        if(!rootVerified)return;
+        if(!rootVerified){note(AssistFeedback.Step.PICKER_ROOT);return;}
         String file=FormAssistPolicy.FILES[pack];
         if(!FormAssistPolicy.pickerAllowed(pack,FormAssistPolicy.ROOT,file))return;
         AccessibilityNodeInfo button=uniqueClick(nodes,file,file);
-        if(button==null)return;
-        disarm();
-        if(button.performAction(AccessibilityNodeInfo.ACTION_CLICK))
-            Toast.makeText(this,"已請求選取指定 ZIP；尚未核驗官方上傳或送審",Toast.LENGTH_LONG).show();
+        if(button==null){note(AssistFeedback.Step.PICKER_FILE);return;}
+        // The selector is a request to Android, never proof of an upload or submission.
+        pending=-1;
+        boolean clicked=button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        AssistFeedback.Step outcome=clicked?AssistFeedback.Step.FILE_REQUESTED:AssistFeedback.Step.ACTION_FAILED;
+        finish(outcome);
+        Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
     }
 }
