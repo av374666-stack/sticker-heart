@@ -269,3 +269,7 @@ jobs:
               assert page.evaluate("async()=>Array.from(new Uint8Array(await window.getCaseOriginalAudio().arrayBuffer()))")==[1,2,3]
               browser.close()
           PY
+
+      - name: Verify real local multi-track audio export and reject invalid output
+        run: python tools/test_local_audio_mix.py
+
