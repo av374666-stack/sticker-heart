@@ -31,6 +31,11 @@ public class MainActivity extends FragmentActivity {
         smart.setText("一鍵準備剩餘四套");
         smart.setOnClickListener(v -> { if (!checking) startAuthorization(true); });
         layout.addView(smart);
+        Button assist=new Button(this);
+        assist.setTextSize(28);
+        assist.setText("本機填表／上傳輔助（測試）");
+        assist.setOnClickListener(v->{if(!checking) showAssist();});
+        layout.addView(assist);
         Button button = new Button(this);
         button.setTextSize(28);
         button.setText("本機安全授權");
@@ -54,6 +59,7 @@ public class MainActivity extends FragmentActivity {
         layout.addView(clear);
         clear.setOnClickListener(v -> {
             if (checking) return;
+            LocalFormAssistService.disarm();
             ApprovedZipProvider.clear(this);
             ApprovedZipProvider.refresh(this);
             status.setText("已撤除交接副本；原始 ZIP 不變");
@@ -102,6 +108,34 @@ public class MainActivity extends FragmentActivity {
         i.setType("application/zip");
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         startActivityForResult(i,onlyPendingFour ? 44 : 42);
+    }
+    private void showAssist() {
+        LocalFormAssistService.disarm();
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("本機固定規則輔助")
+            .setMessage("須由您自行啟用 Android 無障礙服務。僅在 Chrome LINE 官方頁及指定系統選檔畫面執行已選系列；不讀取密碼、不傳送畫面、不自動儲存、同意條款或送審。啟動後五分鐘內有效，未辨識到正確欄位即停止。")
+            .setNeutralButton("啟用設定",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+            .setNegativeButton("取消",null)
+            .setPositiveButton("選擇待送審系列",(d,w)->new android.app.AlertDialog.Builder(this)
+                .setTitle("選擇一套（已確認不重複建立）")
+                .setItems(FormAssistPolicy.SERIES,(dialog,pack)->{
+                    if(!LocalFormAssistService.approved(this,pack)){status.setText("請先完成四套本機授權與 ZIP 準備");return;}
+                    new android.app.AlertDialog.Builder(this).setTitle(FormAssistPolicy.SERIES[pack])
+                        .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容及官方商品。")
+                        .setNegativeButton("取消",null)
+                        .setNeutralButton("輔助選取 ZIP",(x,y)->{LocalFormAssistService.arm(pack,true);resumeChrome();})
+                        .setPositiveButton("輔助填入空白資料",(x,y)->{LocalFormAssistService.arm(pack,false);resumeChrome();})
+                        .show();
+                }).show()).show();
+    }
+    private void resumeChrome() {
+        Intent existing=getPackageManager().getLaunchIntentForPackage("com.android.chrome");
+        if(existing==null) {
+            LocalFormAssistService.disarm();
+            status.setText("本機輔助目前僅支援 Chrome；未修改任何官方資料");
+            return;
+        }
+        startActivity(existing);
     }
     private void openLine() {
         try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"))); }
