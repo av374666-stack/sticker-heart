@@ -1,0 +1,48 @@
+package tw.stickerheart.verification;
+
+import java.net.URI;
+import java.util.Locale;
+
+/** Deterministic, local-only rules; never interprets arbitrary website instructions. */
+final class FormAssistPolicy {
+    static final String CHROME = "com.android.chrome";
+    static final String ROOT = "StickerBridge 私密 ZIP";
+    static final String[] SERIES = {"宗教祭祀篇","生活篇","神明一篇","神明二篇"};
+    static final String[] TITLES = {"Sticker Heart - Religious Traditions","Sticker Heart - Everyday Life","Sticker Heart - Deities 1","Sticker Heart - Deities 2"};
+    static final String[] DESCRIPTIONS = {"Respectful stickers inspired by religious traditions.","Fun stickers inspired by everyday life.","Artistic fantasy stickers inspired by deities.","More artistic fantasy stickers inspired by deities."};
+    static final int[] COUNTS = {16,8,40,24};
+    static final String COPYRIGHT = "© Sticker Heart";
+    static final String[] FILES = {"LINE_2-Religion-16.zip","LINE_3-Daily-8.zip","LINE_4-Deity1-40.zip","LINE_5-Deity2-24.zip"};
+    private FormAssistPolicy() {}
+    static boolean official(String address, boolean secureIndicator) {
+        if(address==null || address.isEmpty() || address.indexOf('\\')>=0 || address.indexOf('%')>=0) return false;
+        for(int i=0;i<address.length();i++) if(address.charAt(i)<=32 || address.charAt(i)==127) return false;
+        try {
+            URI u=URI.create(address.contains("://")?address:(secureIndicator?"https://"+address:""));
+            return "https".equals(u.getScheme()) && "creator.line.me".equals(u.getHost())
+                && u.getRawUserInfo()==null && u.getPort()==-1 && u.getPath()!=null;
+        } catch(Exception e) { return false; }
+    }
+    static boolean validPack(int pack) {return pack>=0 && pack<4;}
+    static boolean matchField(String name, int field) {
+        if(name==null) return false;
+        String label=name.trim().toLowerCase(Locale.ROOT);
+        switch(field) {
+            case 0:return label.equals("標題")||label.equals("title")||label.equals("貼圖名稱");
+            case 1:return label.equals("貼圖說明")||label.equals("description")||label.equals("sticker description");
+            case 2:return label.equals("版權")||label.equals("copyright");
+            default:return false;
+        }
+    }
+    static boolean mayFill(String current,String desired) {
+        return current!=null&&(current.isEmpty()||current.equals(desired));
+    }
+    static boolean uploadAllowed(int pack, String title, String status, String count) {
+        return validPack(pack)&&TITLES[pack].equals(title)
+            &&("編輯中".equals(status)||"Editing".equals(status))
+            &&(Integer.toString(COUNTS[pack]).equals(count)|| (COUNTS[pack]+"張").equals(count));
+    }
+    static boolean pickerAllowed(int pack,String root,String file) {
+        return validPack(pack)&&ROOT.equals(root)&&FILES[pack].equals(file);
+    }
+}
