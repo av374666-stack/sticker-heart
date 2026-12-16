@@ -13,6 +13,7 @@ public class MainActivity extends FragmentActivity {
     private TextView status;
     private TextView assistReadiness;
     private PendingSourceStore pendingSources;
+    private SaleCheckpoint checkpoint;
     private long authorizedUntil;
     private boolean checking;
     private boolean autoPick;
@@ -44,6 +45,7 @@ public class MainActivity extends FragmentActivity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         pendingSources=new PendingSourceStore(this);
+        checkpoint=new SaleCheckpoint(this);
         purgeExpiredZips();
         ApprovedZipProvider.purgeExpired(this);
         LinearLayout layout = new LinearLayout(this);
@@ -182,7 +184,8 @@ public class MainActivity extends FragmentActivity {
         int ready=0;
         for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))ready++;
         assistReadiness.setText("本機輔助 "+assistState().message+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
-            +LocalFormAssistService.result().message);
+            +LocalFormAssistService.result().message
+            +(checkpoint.selected()>=0?"\n續接系列："+FormAssistPolicy.SERIES[checkpoint.selected()]+(checkpoint.uncertain(checkpoint.selected())?"（上傳結果待核對）":""):""));
     }
     private void startAssist(int pack,boolean uploadMode){startAssist(pack,uploadMode,false);}
     private void startAssist(int pack,boolean uploadMode,boolean smartMode){
@@ -193,6 +196,12 @@ public class MainActivity extends FragmentActivity {
         if(!LocalFormAssistService.approved(this,pack)){
             status.setText("指定 ZIP 核准已失效；未操作官方頁");
             refreshAssistReadiness();return;
+        }
+        if((smartMode||uploadMode)&&checkpoint.uncertain(pack)){
+            status.setText("此套上傳結果待核對，未重複操作");refreshAssistReadiness();return;
+        }
+        if(smartMode&&!checkpoint.select(pack)){
+            status.setText("無法安全保存續接紀錄；未操作官方頁");return;
         }
         if(smartMode)LocalFormAssistService.armSmart(pack);else LocalFormAssistService.arm(pack,uploadMode);
         refreshAssistReadiness();
@@ -226,21 +235,54 @@ public class MainActivity extends FragmentActivity {
                 .show();
             return;
         }
+        if(smartMode&&checkpoint.selected()>=0&&LocalFormAssistService.approved(this,checkpoint.selected())){
+            int pack=checkpoint.selected();
+            if(checkpoint.uncertain(pack)){
+                new android.app.AlertDialog.Builder(this).setTitle("上傳結果等待核對")
+                    .setMessage(FormAssistPolicy.SERIES[pack]+" 曾請求選取 ZIP，尚未核驗實際上傳。不得自動重送。請在 LINE 官方頁核對。")
+                    .setPositiveButton("核對官方頁",(d,w)->openLine())
+                    .setNeutralButton("選擇其他系列",(d,w)->choosePack(true))
+                    .setNegativeButton("取消",null).show();
+            }else{
+                confirmPack(pack,true,true);
+            }
+            return;
+        }
+        choosePack(smartMode);
+    }
+    private void choosePack(boolean smartMode){
         new android.app.AlertDialog.Builder(this)
-                .setTitle("選擇待送審系列（請核對未重複建立）")
-                .setItems(FormAssistPolicy.SERIES,(dialog,pack)->{
-                    if(!LocalFormAssistService.approved(this,pack)){status.setText("請先完成四套本機授權與 ZIP 準備");return;}
-                    android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this).setTitle(FormAssistPolicy.SERIES[pack])
-                        .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助可開啟新增貼圖表單，但不會儲存、接受條款或送審。")
-                        .setNegativeButton("取消",null);
-                    if(smartMode){
-                        confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));
-                    }else{
-                        confirm.setNeutralButton("輔助選取 ZIP",(x,y)->startAssist(pack,true))
-                            .setPositiveButton("輔助填入空白資料",(x,y)->startAssist(pack,false));
-                    }
-                    confirm.show();
+            .setTitle("選擇待送審系列（請核對未重複建立）")
+            .setItems(FormAssistPolicy.SERIES,(dialog,pack)->confirmPack(pack,smartMode,false))
+            .setNegativeButton("取消",null).show();
+    }
+    private void confirmPack(int pack,boolean smartMode,boolean resumed){
+        if(!LocalFormAssistService.approved(this,pack)){
+            status.setText("指定 ZIP 核准已失效；未操作官方頁");return;
+        }
+        if(checkpoint.uncertain(pack)){
+            // No repeat without the owner's explicit check of the official upload page.
+            new android.app.AlertDialog.Builder(this)
+                .setTitle(FormAssistPolicy.SERIES[pack]+"｜上傳結果待核對")
+                .setMessage("請先在 LINE 官方頁確認指定草稿。只有您已確認此套尚未上傳、也未送審，才可重啟上傳輔助。")
+                .setPositiveButton("開啟官方頁",(d,w)->openLine())
+                .setNeutralButton("確認尚未上傳",(d,w)->{
+                    if(checkpoint.ownerVerifiedNoUpload(pack))confirmPack(pack,smartMode,false);
                 }).setNegativeButton("取消",null).show();
+            return;
+        }
+        android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this)
+            .setTitle((resumed?"接續｜":"")+FormAssistPolicy.SERIES[pack])
+            .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助不會儲存、接受條款或送審。")
+            .setNegativeButton("取消",null);
+        if(smartMode){
+            confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));
+            if(resumed)confirm.setNeutralButton("選擇其他系列",(x,y)->choosePack(true));
+        }else{
+            confirm.setNeutralButton("輔助選取 ZIP",(x,y)->startAssist(pack,true))
+                .setPositiveButton("輔助填入空白資料",(x,y)->startAssist(pack,false));
+        }
+        confirm.show();
     }
     private void resumeChrome() {
         Intent existing=getPackageManager().getLaunchIntentForPackage("com.android.chrome");
