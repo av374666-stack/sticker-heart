@@ -5,6 +5,7 @@ on:
       - 'android-local-signer/**'
       - 'android-bridge/**'
       - '.github/workflows/android-device-signing.yml'
+      - '.github/scripts/android-device-signing-emulator.sh'
   workflow_dispatch:
 permissions:
   contents: read
@@ -79,48 +80,7 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: |
-            set -euo pipefail
-            D="$RUNNER_TEMP/local-signer"
-            V="${{ steps.build.outputs.version }}"
-            adb install android-local-signer/app/build/outputs/apk/debug/app-debug.apk
-            adb install android-local-signer/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            adb shell run-as tw.stickerheart.localsigner mkdir -p files
-            adb shell -T "run-as tw.stickerheart.localsigner sh -c 'cat > files/fixture0.apk'" < "$D/fixture0.apk"
-            adb shell -T "run-as tw.stickerheart.localsigner sh -c 'cat > files/fixture1.apk'" < "$D/fixture1.apk"
-            adb shell -T "run-as tw.stickerheart.localsigner sh -c 'cat > files/bridge-fixture-test.apk'" < "$D/bridge-fixture-test.apk"
-            adb shell am instrument -w -e fixtureVersion "$V" tw.stickerheart.localsigner.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/test.txt"
-            grep -q 'OK (2 tests)' "$D/test.txt"
-            for i in 0 1; do
-              adb exec-out run-as tw.stickerheart.localsigner cat "cache/signed$i.apk" > "$D/signed$i.apk"
-              "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$D/signed$i.apk" > "$D/cert$i.txt"
-              grep -q 'Verified using v2 scheme.*true' "$D/cert$i.txt"
-              grep 'Signer #1 certificate SHA-256 digest:' "$D/cert$i.txt" > "$D/pin$i.txt"
-            done
-            cmp "$D/pin0.txt" "$D/pin1.txt"
-            adb exec-out run-as tw.stickerheart.localsigner cat cache/bridge-fixture-signed-test.apk > "$D/bridge-fixture-signed-test.apk"
-            "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$D/bridge-fixture-signed-test.apk" > "$D/test-cert.txt"
-            grep 'Signer #1 certificate SHA-256 digest:' "$D/test-cert.txt" > "$D/test-pin.txt"
-            cmp "$D/pin0.txt" "$D/test-pin.txt"
-            adb install "$D/legacy.apk"
-            adb shell "run-as tw.stickerheart.verification sh -c 'mkdir -p files; echo legacy-data > files/local-signing-marker'"
-            adb install "$D/signed0.apk"
-            adb install "$D/bridge-fixture-signed-test.apk"
-            adb shell am instrument -w -e class 'tw.stickerheart.verification.StableUpgradeTest#writeBeforeUpdate' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/before.txt"
-            grep -q 'OK (1 test)' "$D/before.txt"
-            adb shell dumpsys package tw.stickerheart.verification.stable | grep -q "versionCode=$V"
-            adb install -r "$D/signed1.apk"
-            adb shell am instrument -w -e class 'tw.stickerheart.verification.StableUpgradeTest#readAfterUpdate' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/after.txt"
-            grep -q 'OK (1 test)' "$D/after.txt"
-            adb shell dumpsys package tw.stickerheart.verification.stable | grep -q "versionCode=$((V+1))"
-            adb shell run-as tw.stickerheart.verification cat files/local-signing-marker | grep -q legacy-data
-            adb shell am start -W -n tw.stickerheart.verification.stable/tw.stickerheart.verification.MainActivity
-            # Only the test custodian is removed on this disposable CI emulator.
-            adb uninstall tw.stickerheart.localsigner
-            adb install deliver/StickerBridge_Secure_Updater_bootstrap.apk
-            adb shell am start -W -n tw.stickerheart.localsigner/.MainActivity
-            adb shell uiautomator dump /sdcard/custodian.xml
-            adb exec-out cat /sdcard/custodian.xml | grep -q '建立固定簽章' 
+          script: bash .github/scripts/android-device-signing-emulator.sh "${{ steps.build.outputs.version }}"
       - name: Publish only unsigned source and bootstrap, no fixture key or signed fixture
         uses: actions/upload-artifact@v4
         with:
