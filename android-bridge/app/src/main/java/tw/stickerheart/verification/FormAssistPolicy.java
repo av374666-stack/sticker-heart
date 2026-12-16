@@ -33,6 +33,16 @@ final class FormAssistPolicy {
                 && u.getRawUserInfo()==null && u.getPort()==-1 && u.getPath()!=null;
         } catch(Exception e) { return false; }
     }
+    enum Navigation { WAIT, NEW, STICKER_TYPE, EXISTING }
+    // These transitions only open a form; no Save, purchase, terms, or submission action.
+    // A matching visible draft always wins over navigation. A blank new form still requires owner review.
+    static Navigation navigation(boolean manager,boolean typeChooser,boolean existing,boolean details,boolean stickers,int stage){
+        if(details||stickers||manager==typeChooser)return Navigation.WAIT;
+        if(existing)return Navigation.EXISTING;
+        if(manager&&stage==0)return Navigation.NEW;
+        if(typeChooser&&stage==1)return Navigation.STICKER_TYPE;
+        return Navigation.WAIT;
+    }
     enum SmartAction { WAIT, FILL, UPLOAD }
     /** Only one unambiguous official editing screen may trigger an action. */
     static SmartAction smartAction(boolean details,boolean stickers,boolean fillRequested) {
