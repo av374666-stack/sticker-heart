@@ -43,6 +43,9 @@ final class FormAssistPolicy {
         if(typeChooser&&stage==1)return Navigation.STICKER_TYPE;
         return Navigation.WAIT;
     }
+    static boolean draftCardAllowed(int titleMatches,int editingMatches,int editActions,boolean otherSeries){
+        return titleMatches==1&&editingMatches==1&&editActions==1&&!otherSeries;
+    }
     enum SmartAction { WAIT, FILL, UPLOAD }
     /** Only one unambiguous official editing screen may trigger an action. */
     static SmartAction smartAction(boolean details,boolean stickers,boolean fillRequested) {

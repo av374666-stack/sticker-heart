@@ -150,7 +150,10 @@ public final class LocalFormAssistService extends AccessibilityService {
                 boolean stickers=has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers");
                 if(stage==0&&!details&&!stickers&&navigate(nodes,pack))return;
                 FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(details,stickers,stage==2);
-                if(next==FormAssistPolicy.SmartAction.FILL)fill(nodes,pack);
+                if(next==FormAssistPolicy.SmartAction.FILL){
+                    if(navigationStage==3&&!has(nodes,FormAssistPolicy.TITLES[pack])){note(AssistFeedback.Step.DRAFT);return;}
+                    fill(nodes,pack);
+                }
                 else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(nodes,pack);
                 else if(stage!=2)note(AssistFeedback.Step.PAGE);
             }else if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
@@ -162,7 +165,19 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean type=has(nodes,"選擇商品類型")||has(nodes,"Select item type");
         boolean existing=has(nodes,FormAssistPolicy.TITLES[pack])||has(nodes,FormAssistPolicy.SERIES[pack]);
         FormAssistPolicy.Navigation action=FormAssistPolicy.navigation(manager,type,existing,false,false,navigationStage);
-        if(action==FormAssistPolicy.Navigation.EXISTING){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
+        if(action==FormAssistPolicy.Navigation.EXISTING){
+            if(navigationStage!=0||!manager||type){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
+            AccessibilityNodeInfo edit=uniqueDraftEdit(nodes,pack);
+            if(edit==null){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
+            try{
+                if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
+                if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
+                navigationStage=3;
+                note(AssistFeedback.Step.EXISTING_REQUESTED);
+                if(!edit.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+            }finally{edit.recycle();}
+            return true;
+        }
         if(action==FormAssistPolicy.Navigation.WAIT){
             if(navigationStage>0){note(AssistFeedback.Step.NAV_WAIT);return true;}
             return false;
@@ -176,6 +191,49 @@ public final class LocalFormAssistService extends AccessibilityService {
         navigationStage=action==FormAssistPolicy.Navigation.NEW?1:2;
         note(action==FormAssistPolicy.Navigation.NEW?AssistFeedback.Step.NEW_REQUESTED:AssistFeedback.Step.TYPE_REQUESTED);
         if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+        return true;
+    }
+    /** Match a single title and a unique Edit action inside its own small card.
+     * Never pick an Edit button from the management page globally. */
+    private AccessibilityNodeInfo uniqueDraftEdit(List<AccessibilityNodeInfo> nodes,int pack){
+        AccessibilityNodeInfo title=null;
+        for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.TITLES[pack])){
+            if(title!=null)return null;
+            title=n;
+        }
+        if(title==null)return null;
+        AccessibilityNodeInfo scope=title.getParent();
+        try{
+        for(int level=0;scope!=null&&level<3;level++){
+            ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+            try{
+                if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return null;
+                int titles=0,editing=0,edits=0;
+                boolean other=false;
+                AccessibilityNodeInfo target=null;
+                for(AccessibilityNodeInfo n:local){
+                    if(exact(n,FormAssistPolicy.TITLES[pack]))titles++;
+                    if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
+                    if(n.isClickable()&&(exact(n,"編輯")||exact(n,"Edit"))){edits++;target=n;}
+                    for(int i=0;i<FormAssistPolicy.TITLES.length;i++)
+                        if(i!=pack&&(exact(n,FormAssistPolicy.TITLES[i])||exact(n,FormAssistPolicy.SERIES[i])))other=true;
+                    if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇"))other=true;
+                }
+                if(FormAssistPolicy.draftCardAllowed(titles,editing,edits,other)&&target!=null)
+                    return AccessibilityNodeInfo.obtain(target);
+                if(other||titles>1||editing>1||edits>1)return null;
+            }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+            AccessibilityNodeInfo parent=scope.getParent();
+            scope.recycle();scope=parent;
+        }
+        return null;
+        }finally{if(scope!=null)scope.recycle();}
+    }
+    private boolean collectCard(AccessibilityNodeInfo n,List<AccessibilityNodeInfo> out,int depth){
+        if(n==null)return false;
+        if(depth>6||out.size()>=48){n.recycle();return false;}
+        out.add(n);
+        for(int i=0;i<n.getChildCount();i++)if(!collectCard(n.getChild(i),out,depth+1))return false;
         return true;
     }
     private void collect(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,int depth){
@@ -265,6 +323,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         return count==1;
     }
     private void launchPicker(List<AccessibilityNodeInfo> nodes,int pack){
+        if(new SaleCheckpoint(this).uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
         String title=FormAssistPolicy.TITLES[pack], count=Integer.toString(FormAssistPolicy.COUNTS[pack]);
         String status=has(nodes,"編輯中")?"編輯中":has(nodes,"Editing")?"Editing":"";
         if(!(has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"))){note(AssistFeedback.Step.PAGE);return;}
@@ -295,6 +354,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!FormAssistPolicy.pickerAllowed(pack,getPackageName(),FormAssistPolicy.root(getPackageName()),file))return;
         AccessibilityNodeInfo button=uniqueClick(nodes,file,file);
         if(button==null){note(AssistFeedback.Step.PICKER_FILE);return;}
+        // Persist ambiguity before dispatch so process death cannot trigger a repeat.
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        if(checkpoint.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
+        if(!checkpoint.beforeFileRequest(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
         // The selector is a request to Android, never proof of an upload or submission.
         pending=-1;
         boolean clicked=button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
