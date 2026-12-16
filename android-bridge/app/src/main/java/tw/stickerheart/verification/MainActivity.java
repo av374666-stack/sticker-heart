@@ -12,10 +12,12 @@ import androidx.core.content.ContextCompat;
 public class MainActivity extends FragmentActivity {
     private TextView status;
     private long authorizedUntil;
+    private boolean checking;
     private static final long AUTH_WINDOW_MS=60000L;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         purgeExpiredZips();
+        ApprovedZipProvider.purgeExpired(this);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setPadding(32,64,32,32);
@@ -25,13 +27,14 @@ public class MainActivity extends FragmentActivity {
         layout.addView(status);
         Button button = new Button(this);
         button.setTextSize(28);
-        button.setText("本機生物辨識");
+        button.setText("本機安全授權");
         layout.addView(button);
         Button pick = new Button(this);
         pick.setTextSize(28);
         pick.setText("授權後選擇五套私密 ZIP");
         layout.addView(pick);
         pick.setOnClickListener(v -> {
+            if (checking) return;
             if (authorizedUntil==0 || android.os.SystemClock.elapsedRealtime()>=authorizedUntil) { status.setText("請先完成本機授權"); return; }
             authorizedUntil=0;
             Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -44,13 +47,30 @@ public class MainActivity extends FragmentActivity {
         line.setTextSize(28);
         line.setText("LINE 官方管理頁");
         layout.addView(line);
-        line.setOnClickListener(v -> startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"))));
-        setContentView(layout);
+        Button clear=new Button(this);
+        clear.setTextSize(28);
+        clear.setText("清除已核准交接 ZIP");
+        layout.addView(clear);
+        clear.setOnClickListener(v -> {
+            if (checking) return;
+            ApprovedZipProvider.clear(this);
+            ApprovedZipProvider.refresh(this);
+            status.setText("已撤除交接副本；原始 ZIP 不變");
+        });
+        line.setOnClickListener(v -> openLine());
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(layout);
+        setContentView(scroll);
         button.setOnClickListener(v -> {
             authorizedUntil=0;
             int mode = BiometricManager.Authenticators.BIOMETRIC_STRONG;
             if (BiometricManager.from(this).canAuthenticate(mode) != BiometricManager.BIOMETRIC_SUCCESS) {
-                status.setText("裝置未提供可用的強生物辨識"); return;
+                android.app.KeyguardManager keyguard=(android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+                if(keyguard!=null && keyguard.isDeviceSecure()){
+                    Intent credential=keyguard.createConfirmDeviceCredentialIntent("本機安全驗證","僅授權本機素材，不代表 LINE 登入");
+                    if(credential!=null){startActivityForResult(credential,43);return;}
+                }
+                status.setText("裝置未提供可用的本機安全授權"); return;
             }
             BiometricPrompt prompt = new BiometricPrompt(this, ContextCompat.getMainExecutor(this), new BiometricPrompt.AuthenticationCallback() {
                 @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) { authorizedUntil=android.os.SystemClock.elapsedRealtime()+AUTH_WINDOW_MS; status.setText("本機授權成功，尚未登入 LINE"); }
@@ -59,6 +79,20 @@ public class MainActivity extends FragmentActivity {
             });
             prompt.authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle("本機安全驗證").setAllowedAuthenticators(mode).setNegativeButtonText("取消").build());
         });
+    }
+    private void openLine() {
+        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"))); }
+        catch (android.content.ActivityNotFoundException e) { status.setText("找不到可開啟 LINE 官方網站的瀏覽器"); }
+    }
+    private String displayName(Uri uri, int index) {
+        String name=null;
+        try(android.database.Cursor c=getContentResolver().query(uri,new String[]{android.provider.OpenableColumns.DISPLAY_NAME},null,null,null)){
+            if(c!=null && c.moveToFirst()) name=c.getString(0);
+        }
+        if(name==null) name="ZIP-"+index;
+        name=name.replaceFirst("(?i)\\.zip$","").replaceAll("[^A-Za-z0-9_-]","_");
+        if(name.length()>50) name=name.substring(0,50);
+        return index+"-"+name;
     }
     private void purgeExpiredZips() {
         File dir=new File(getCacheDir(),"private-zips");
@@ -74,6 +108,11 @@ public class MainActivity extends FragmentActivity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==43){
+            authorizedUntil=result==RESULT_OK ? android.os.SystemClock.elapsedRealtime()+AUTH_WINDOW_MS : 0;
+            status.setText(result==RESULT_OK ? "本機授權成功，尚未登入 LINE" : "授權未完成");
+            return;
+        }
         if(request!=42 || result!=RESULT_OK || data==null) return;
         java.util.ArrayList<Uri> inputs=new java.util.ArrayList<>();
         android.content.ClipData clips=data.getClipData();
@@ -87,16 +126,19 @@ public class MainActivity extends FragmentActivity {
             status.setText("請選擇一個 ZIP 或五套不同 ZIP"); return;
         }
         purgeExpiredZips();
+        checking=true;
         status.setText("正在本機檢查私密 ZIP");
         new Thread(() -> {
             java.util.ArrayList<File> files=new java.util.ArrayList<>();
-            java.util.ArrayList<Uri> uris=new java.util.ArrayList<>();
+            java.util.ArrayList<String> names=new java.util.ArrayList<>();
+            java.util.ArrayList<Integer> counts=new java.util.ArrayList<>();
             try {
                 File dir=new File(getCacheDir(),"private-zips");
                 if(!dir.exists() && !dir.mkdirs()) throw new IOException("Cache unavailable");
                 long batchTotal=0;
                 java.util.HashSet<String> hashes=new java.util.HashSet<>();
                 for(Uri input:inputs) {
+                    if(!"content".equals(input.getScheme())) throw new IOException("Invalid source");
                     File file=File.createTempFile("sticker-", ".zip",dir);
                     files.add(file);
                     java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
@@ -105,39 +147,55 @@ public class MainActivity extends FragmentActivity {
                         byte[] b=new byte[8192]; long total=0; int n;
                         while((n=in.read(b))!=-1){
                             total+=n; batchTotal+=n;
-                            if(total>100L*1024*1024 || batchTotal>250L*1024*1024) throw new IOException("ZIP too large");
+                            if(total>=60000000L || batchTotal>250L*1024*1024) throw new IOException("ZIP too large");
                             digest.update(b,0,n); out.write(b,0,n);
                         }
                     }
                     if(!hashes.add(android.util.Base64.encodeToString(digest.digest(),android.util.Base64.NO_WRAP))) throw new IOException("Duplicate ZIP");
                     try(InputStream check=new FileInputStream(file)){ZipPolicy.validate(check);}
-                    uris.add(FileProvider.getUriForFile(this,getPackageName()+".privatezip",file));
+                    int count=0;
+                    for(int candidate:new int[]{8,16,24,32,40}) {
+                        if(tw.stickerheart.StaticZipValidator.INSTANCE.validate(file,candidate)){ count=candidate;break; }
+                    }
+                    if(count==0) throw new IOException("Static sticker ZIP invalid");
+                    counts.add(count); names.add(displayName(input,files.size())+"-"+count);
+
+                }
+                if(inputs.size()==5){
+                    java.util.Collections.sort(counts);
+                    if(!counts.equals(java.util.Arrays.asList(8,16,24,24,40))) throw new IOException("Batch counts mismatch");
                 }
                 runOnUiThread(() -> {
-                    if(isFinishing() || isDestroyed()){for(File f:files)f.delete();return;}
+                    if(isFinishing() || isDestroyed()){for(File f:files)f.delete();checking=false;return;}
                     new android.app.AlertDialog.Builder(this)
-                        .setTitle("私密交接確認")
-                        .setMessage("已完成 "+uris.size()+" 個 ZIP 安全預檢。尚未核對商品身分或送審；請僅選擇可信任接收端。")
-                        .setNegativeButton("取消",(d,w)->{for(File f:files)f.delete();status.setText("已取消交接");})
-                        .setOnCancelListener(d->{for(File f:files)f.delete();status.setText("已取消交接");})
-                        .setPositiveButton("確認交接",(d,w)->{
-                            Intent share=new Intent(uris.size()==1?Intent.ACTION_SEND:Intent.ACTION_SEND_MULTIPLE);
-                            share.setType("application/zip");
-                            if(uris.size()==1)share.putExtra(Intent.EXTRA_STREAM,uris.get(0));
-                            else share.putParcelableArrayListExtra(Intent.EXTRA_STREAM,uris);
-                            android.content.ClipData clip=android.content.ClipData.newRawUri("private ZIP",uris.get(0));
-                            for(int i=1;i<uris.size();i++)clip.addItem(new android.content.ClipData.Item(uris.get(i)));
-                            share.setClipData(clip);
-                            share.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                            try{startActivity(Intent.createChooser(share,"選擇可信任的私密接收端"));
-                                status.setText("已開啟私密交接；尚未送審");
-                            }catch(Exception e){for(File f:files)f.delete();status.setText("沒有可用接收端");}
+                        .setTitle("LINE 私密交接確認")
+                        .setMessage("已預檢 "+files.size()+" 個 ZIP。僅核准在 Android 系統文件選取器中選取，15 分鐘內有效。開啟官方管理頁後，在既有未送審商品的上傳欄位選擇 StickerBridge 私密 ZIP；請核對商品，不含已販售軍人日常篇。尚未送審。")
+                        .setNegativeButton("取消",(d,w)->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
+                        .setOnCancelListener(d->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
+                        .setPositiveButton("開啟 LINE 官方頁",(d,w)->{
+                            try{
+                                ApprovedZipProvider.clear(this);
+                                File approved=ApprovedZipProvider.directory(this);
+                                if(!approved.exists() && !approved.mkdirs())throw new IOException();
+                                for(int i=0;i<files.size();i++){
+                                    File target=new File(approved,java.util.UUID.randomUUID().toString().replace("-","")+"-"+names.get(i)+".zip");
+                                    if(!files.get(i).renameTo(target) || !target.setLastModified(System.currentTimeMillis()))throw new IOException();
+                                }
+                                ApprovedZipProvider.refresh(this);
+                                status.setText("私密 ZIP 已核准交接；尚未上傳或送審");
+                                openLine();
+                            }catch(Exception e){
+                                ApprovedZipProvider.clear(this);
+                                for(File f:files)f.delete();
+                                status.setText("交接準備失敗；未送審");
+                            }finally{checking=false;}
                         }).show();
                 });
             } catch(Exception e) {
                 for(File f:files)f.delete();
-                runOnUiThread(() -> status.setText("批次 ZIP 未通過安全檢查，未交接任何檔案"));
+                runOnUiThread(() -> {checking=false;status.setText("批次 ZIP 未通過安全檢查，未交接任何檔案");});
             }
         }).start();
     }
 }
+
