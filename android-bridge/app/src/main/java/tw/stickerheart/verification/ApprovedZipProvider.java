@@ -51,7 +51,7 @@ public final class ApprovedZipProvider extends DocumentsProvider {
         purgeExpired(getContext());
         MatrixCursor c = new MatrixCursor(projection == null ? ROOTS : projection);
         c.newRow().add(Root.COLUMN_ROOT_ID,ROOT).add(Root.COLUMN_DOCUMENT_ID,ROOT)
-                .add(Root.COLUMN_TITLE,"StickerBridge 私密 ZIP").add(Root.COLUMN_FLAGS,Root.FLAG_LOCAL_ONLY)
+                .add(Root.COLUMN_TITLE,FormAssistPolicy.root(getContext().getPackageName())).add(Root.COLUMN_FLAGS,Root.FLAG_LOCAL_ONLY)
                 .add(Root.COLUMN_MIME_TYPES,"application/zip");
         return c;
     }

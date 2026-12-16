@@ -1,0 +1,65 @@
+name: Stable Android signed delivery
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android-bridge/**'
+      - '.github/workflows/android-stable-release.yml'
+      - 'tools/stickerbridge_stable_signing.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: stickerbridge-stable-main
+  cancel-in-progress: false
+jobs:
+  readiness:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/main'
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require both the secret and public certificate pin
+        id: gate
+        env:
+          HAS_SIGNING_SECRET: ${{ secrets.STICKERBRIDGE_SIGNING_BUNDLE != '' }}
+        run: |
+          if grep -Eq '^[a-fA-F0-9]{64}$' android-bridge/signing/stable-cert.sha256 && [ "$HAS_SIGNING_SECRET" = "true" ]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo 'BLOCKED — fixed signing is not provisioned; no production APK will be built or uploaded.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+  sign:
+    needs: readiness
+    if: github.ref == 'refs/heads/main' && needs.readiness.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build stable APK and verify certificate, version and identity
+        env:
+          STICKERBRIDGE_SIGNING_BUNDLE: ${{ secrets.STICKERBRIDGE_SIGNING_BUNDLE }}
+        run: python3 tools/stickerbridge_stable_signing.py
+      - name: Publish verified signed APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: stickerbridge-stable-signed-apk
+          path: android-bridge/stable-output/
+          if-no-files-found: error
+          retention-days: 30

@@ -12,12 +12,14 @@ import androidx.core.content.ContextCompat;
 public class MainActivity extends FragmentActivity {
     private TextView status;
     private TextView assistReadiness;
+    private PendingSourceStore pendingSources;
     private long authorizedUntil;
     private boolean checking;
     private boolean autoPick;
     private static final long AUTH_WINDOW_MS=60000L;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        pendingSources=new PendingSourceStore(this);
         purgeExpiredZips();
         ApprovedZipProvider.purgeExpired(this);
         LinearLayout layout = new LinearLayout(this);
@@ -25,7 +27,7 @@ public class MainActivity extends FragmentActivity {
         layout.setPadding(32,64,32,32);
         status = new TextView(this);
         status.setTextSize(28);
-        status.setText("StickerBridge 3.0｜安全販售測試版\n交通篇已送審；剩餘四套 88 張");
+        status.setText("StickerBridge 3.0｜"+(FormAssistPolicy.STABLE_PACKAGE.equals(getPackageName())?"固定更新版":"安全販售測試版")+"\n交通篇已送審；剩餘四套 88 張");
         layout.addView(status);
         Button smart = new Button(this);
         smart.setTextSize(28);
@@ -60,14 +62,15 @@ public class MainActivity extends FragmentActivity {
         layout.addView(line);
         Button clear=new Button(this);
         clear.setTextSize(28);
-        clear.setText("清除已核准交接 ZIP");
+        clear.setText("清除交接 ZIP／解除記住來源");
         layout.addView(clear);
         clear.setOnClickListener(v -> {
             if (checking) return;
             LocalFormAssistService.disarm();
             ApprovedZipProvider.clear(this);
+            pendingSources.forget();
             ApprovedZipProvider.refresh(this);
-            status.setText("已撤除交接副本；原始 ZIP 不變");
+            status.setText("已撤除交接副本及記住來源；原始 ZIP 不變");
             refreshAssistReadiness();
         });
         line.setOnClickListener(v -> openLine());
@@ -106,14 +109,20 @@ public class MainActivity extends FragmentActivity {
     }
     private void launchPicker(boolean onlyPendingFour) {
         authorizedUntil=0;
-        if(onlyPendingFour) {
-            ApprovedZipProvider.clear(this);
-            ApprovedZipProvider.refresh(this);
-            refreshAssistReadiness();
+        if(onlyPendingFour){
+            java.util.List<PendingSourceStore.Ref> refs=pendingSources.ready();
+            if(refs.size()==4){
+                java.util.ArrayList<Uri> inputs=new java.util.ArrayList<>();
+                java.util.HashMap<Uri,String> expected=new java.util.HashMap<>();
+                for(PendingSourceStore.Ref ref:refs){inputs.add(ref.uri);expected.put(ref.uri,ref.sha256);}
+                validateBatch(inputs,true,expected,false);
+                return;
+            }
         }
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
         i.setType("application/zip");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         startActivityForResult(i,onlyPendingFour ? 44 : 42);
     }
@@ -138,7 +147,7 @@ public class MainActivity extends FragmentActivity {
         if(assistReadiness==null)return;
         int ready=0;
         for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))ready++;
-        assistReadiness.setText("本機輔助 "+(assistEnabled()?"已啟用":"未啟用")+"｜核准 ZIP "+ready+"/4\n"
+        assistReadiness.setText("本機輔助 "+(assistEnabled()?"已啟用":"未啟用")+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
             +LocalFormAssistService.result().message);
     }
     private void startAssist(int pack,boolean uploadMode){
@@ -238,6 +247,13 @@ public class MainActivity extends FragmentActivity {
             }
         } else if(data.getData()!=null) inputs.add(data.getData());
         final boolean four=request==44;
+        boolean mayRemember=four && (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0;
+        validateBatch(inputs,four,java.util.Collections.emptyMap(),mayRemember);
+    }
+    private void validateBatch(java.util.ArrayList<Uri> inputs,boolean four,
+            java.util.Map<Uri,String> expected,boolean mayRemember){
+        if(checking)return;
+        final boolean reused=!expected.isEmpty();
         if((four && inputs.size()!=4) || (!four && inputs.size()!=1 && inputs.size()!=5)) {
             status.setText(four ? "請只選 LINE_2.zip 至 LINE_5.zip（四套）" : "請選擇一個 ZIP 或五套不同 ZIP"); return;
         }
@@ -248,6 +264,7 @@ public class MainActivity extends FragmentActivity {
             java.util.ArrayList<File> files=new java.util.ArrayList<>();
             java.util.ArrayList<String> names=new java.util.ArrayList<>();
             java.util.ArrayList<Integer> counts=new java.util.ArrayList<>();
+            java.util.ArrayList<PendingSourceStore.Ref> refs=new java.util.ArrayList<>();
             try {
                 File dir=new File(getCacheDir(),"private-zips");
                 if(!dir.exists() && !dir.mkdirs()) throw new IOException("Cache unavailable");
@@ -268,7 +285,11 @@ public class MainActivity extends FragmentActivity {
                             digest.update(b,0,n); out.write(b,0,n);
                         }
                     }
-                    if(!hashes.add(android.util.Base64.encodeToString(digest.digest(),android.util.Base64.NO_WRAP))) throw new IOException("Duplicate ZIP");
+                    StringBuilder hex=new StringBuilder(64);
+                    for(byte b:digest.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
+                    String hash=hex.toString();
+                    if(!hashes.add(hash))throw new IOException("Duplicate ZIP");
+                    if(reused && !hash.equals(expected.get(input)))throw new IOException("Source has changed");
                     try(InputStream check=new FileInputStream(file)){ZipPolicy.validate(check);}
                     int count=0;
                     for(int candidate:new int[]{8,16,24,32,40}) {
@@ -280,6 +301,7 @@ public class MainActivity extends FragmentActivity {
                         String label=PendingSaleBatch.label(original,count);
                         if(!pendingNames.add(original)) throw new IOException("Duplicate series");
                         names.add(label);
+                        refs.add(new PendingSourceStore.Ref(input,hash));
                     } else {
                         names.add(displayName(original,files.size())+"-"+count);
                     }
@@ -295,7 +317,7 @@ public class MainActivity extends FragmentActivity {
                     if(isFinishing() || isDestroyed()){for(File f:files)f.delete();checking=false;return;}
                     new android.app.AlertDialog.Builder(this)
                         .setTitle("LINE 私密交接確認")
-                        .setMessage(four ? "四套88張已預檢。LINE_1 交通篇已送審，不重送；軍人日常篇亦排除。LINE_2 宗教16、LINE_3 生活8、LINE_4 神明一40、LINE_5 神明二24。請核對素材與官方待送審商品，售價目標 NT$42 起。交接15分鐘有效；仍需官方上傳及本人確認，尚未送審。" : "已預檢 "+files.size()+" 個 ZIP。僅核准在 Android 系統文件選取器中選取，15 分鐘內有效。開啟官方管理頁後，在既有未送審商品的上傳欄位選擇 StickerBridge 私密 ZIP；請核對商品，不含已販售軍人日常篇。尚未送審。")
+                        .setMessage(four ? "四套88張已預檢。LINE_1 交通篇已送審，不重送；軍人日常篇亦排除。LINE_2 宗教16、LINE_3 生活8、LINE_4 神明一40、LINE_5 神明二24。請核對素材與官方待送審商品，售價目標 NT$42 起。交接15分鐘有效；仍需官方上傳及本人確認，尚未送審。"+(mayRemember?"確認後將記住四個唯讀來源；下次授權重新檢查，不必重新選檔。":"") : "已預檢 "+files.size()+" 個 ZIP。僅核准在 Android 系統文件選取器中選取，15 分鐘內有效。開啟官方管理頁後，在既有未送審商品的上傳欄位選擇 StickerBridge 私密 ZIP；請核對商品，不含已販售軍人日常篇。尚未送審。")
                         .setNegativeButton("取消",(d,w)->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
                         .setOnCancelListener(d->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
                         .setPositiveButton("開啟 LINE 官方頁",(d,w)->{
@@ -308,8 +330,9 @@ public class MainActivity extends FragmentActivity {
                                     if(!files.get(i).renameTo(target) || !target.setLastModified(System.currentTimeMillis()))throw new IOException();
                                 }
                                 ApprovedZipProvider.refresh(this);
+                                boolean remembered=reused || (four && mayRemember && pendingSources.remember(refs));
                                 refreshAssistReadiness();
-                                status.setText(four ? "剩餘四套已核准交接；尚未正式送審" : "私密 ZIP 已核准交接；尚未上傳或送審");
+                                status.setText(four ? "剩餘四套已核准交接；尚未正式送審"+(remembered?"\n已記住唯讀原始來源":"\n本次交接有效；未保存來源授權") : "私密 ZIP 已核准交接；尚未上傳或送審");
                                 openLine();
                             }catch(Exception e){
                                 ApprovedZipProvider.clear(this);
@@ -321,7 +344,11 @@ public class MainActivity extends FragmentActivity {
                 });
             } catch(Exception e) {
                 for(File f:files)f.delete();
-                runOnUiThread(() -> {checking=false;status.setText("批次 ZIP 未通過安全檢查，未交接任何檔案");});
+                runOnUiThread(() -> {
+                    checking=false;
+                    if(reused){pendingSources.forget();refreshAssistReadiness();}
+                    status.setText(reused?"原始來源已變更或無法讀取；原檔不變，再按一次準備重新選檔":"批次 ZIP 未通過安全檢查，未交接任何檔案");
+                });
             }
         }).start();
     }

@@ -175,7 +175,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         // A matching file name alone is insufficient: require the provider as the system toolbar title.
         boolean rootVerified=false;
-        for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.ROOT)){
+        for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.root(getPackageName()))){
             AccessibilityNodeInfo parent=n.getParent();
             try{
                 if(parent!=null){
@@ -186,7 +186,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         if(!rootVerified){note(AssistFeedback.Step.PICKER_ROOT);return;}
         String file=FormAssistPolicy.FILES[pack];
-        if(!FormAssistPolicy.pickerAllowed(pack,FormAssistPolicy.ROOT,file))return;
+        if(!FormAssistPolicy.pickerAllowed(pack,getPackageName(),FormAssistPolicy.root(getPackageName()),file))return;
         AccessibilityNodeInfo button=uniqueClick(nodes,file,file);
         if(button==null){note(AssistFeedback.Step.PICKER_FILE);return;}
         // The selector is a request to Android, never proof of an upload or submission.
