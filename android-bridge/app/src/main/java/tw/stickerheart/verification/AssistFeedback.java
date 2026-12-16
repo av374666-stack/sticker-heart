@@ -1,0 +1,50 @@
+package tw.stickerheart.verification;
+
+/** Local, ephemeral rule outcome only. Never stores page text, IDs, credentials or images. */
+final class AssistFeedback {
+    enum Step {
+        IDLE("尚未啟動本機輔助"),
+        WAITING("已啟動，等待 Chrome 官方頁"),
+        ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
+        PAGE("未辨識指定貼圖編輯畫面；未操作"),
+        FIELDS("找不到三個唯一可填欄位；未操作"),
+        OCCUPIED("欄位已有不同資料；已保留原內容"),
+        DRAFT("未確認指定套組、編輯中或張數；未操作"),
+        UPLOAD_BUTTON("未辨識唯一 ZIP 上傳按鍵；未操作"),
+        PICKER("等待 Android 系統選檔畫面"),
+        PICKER_ROOT("請在系統選檔畫面進入 StickerBridge 私密 ZIP"),
+        PICKER_FILE("未辨識唯一的指定核准 ZIP；未選取"),
+        ZIP_EXPIRED("核准 ZIP 不再有效；未操作"),
+        EXPIRED("本機輔助已逾時；未繼續操作"),
+        FILL_REQUESTED("已請求填入三欄；請核對，尚未儲存或送審"),
+        PARTIAL("部分填入請求未成功；已停止，尚未送審"),
+        FILE_REQUESTED("已請求選取指定 ZIP；尚未核驗上傳或送審"),
+        ACTION_FAILED("系統未接受操作；已停止"),
+        UNSAFE("畫面無法安全辨識；已停止"),
+        CANCELLED("已停止本機輔助");
+        final String message;
+        Step(String message) { this.message=message; }
+    }
+    private Step step=Step.IDLE;
+    private long deadline;
+    private boolean active;
+    synchronized void start(long now,long duration) {
+        if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
+        deadline=now+duration; active=true; step=Step.WAITING;
+    }
+    synchronized void note(Step next,long now) {
+        expire(now);
+        if(active)step=next;
+    }
+    synchronized void finish(Step next,long now) {
+        expire(now);
+        if(active){active=false;step=next;}
+    }
+    synchronized Step snapshot(long now) {
+        expire(now);
+        return step;
+    }
+    private void expire(long now) {
+        if(active && now>=deadline){active=false;step=Step.EXPIRED;}
+    }
+}

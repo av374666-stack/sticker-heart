@@ -11,6 +11,7 @@ import androidx.biometric.BiometricManager;
 import androidx.core.content.ContextCompat;
 public class MainActivity extends FragmentActivity {
     private TextView status;
+    private TextView assistReadiness;
     private long authorizedUntil;
     private boolean checking;
     private boolean autoPick;
@@ -36,6 +37,10 @@ public class MainActivity extends FragmentActivity {
         assist.setText("本機填表／上傳輔助（測試）");
         assist.setOnClickListener(v->{if(!checking) showAssist();});
         layout.addView(assist);
+        assistReadiness=new TextView(this);
+        assistReadiness.setTextSize(20);
+        layout.addView(assistReadiness);
+        refreshAssistReadiness();
         Button button = new Button(this);
         button.setTextSize(28);
         button.setText("本機安全授權");
@@ -63,6 +68,7 @@ public class MainActivity extends FragmentActivity {
             ApprovedZipProvider.clear(this);
             ApprovedZipProvider.refresh(this);
             status.setText("已撤除交接副本；原始 ZIP 不變");
+            refreshAssistReadiness();
         });
         line.setOnClickListener(v -> openLine());
         ScrollView scroll=new ScrollView(this);
@@ -71,6 +77,7 @@ public class MainActivity extends FragmentActivity {
         button.setOnClickListener(v -> { if (!checking) startAuthorization(false); });
     }
     private void startAuthorization(boolean automatic) {
+            LocalFormAssistService.disarm();
             authorizedUntil=0;
             autoPick=automatic;
             int mode = BiometricManager.Authenticators.BIOMETRIC_STRONG;
@@ -102,6 +109,7 @@ public class MainActivity extends FragmentActivity {
         if(onlyPendingFour) {
             ApprovedZipProvider.clear(this);
             ApprovedZipProvider.refresh(this);
+            refreshAssistReadiness();
         }
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -109,36 +117,83 @@ public class MainActivity extends FragmentActivity {
         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         startActivityForResult(i,onlyPendingFour ? 44 : 42);
     }
+    @Override protected void onResume(){
+        super.onResume();
+        refreshAssistReadiness();
+    }
+    private boolean assistEnabled(){
+        android.view.accessibility.AccessibilityManager manager=
+            (android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);
+        if(manager==null || !manager.isEnabled())return false;
+        for(android.accessibilityservice.AccessibilityServiceInfo info:
+                manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){
+            android.content.pm.ResolveInfo resolved=info.getResolveInfo();
+            if(resolved!=null && resolved.serviceInfo!=null &&
+                getPackageName().equals(resolved.serviceInfo.packageName) &&
+                LocalFormAssistService.class.getName().equals(resolved.serviceInfo.name))return true;
+        }
+        return false;
+    }
+    private void refreshAssistReadiness(){
+        if(assistReadiness==null)return;
+        int ready=0;
+        for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))ready++;
+        assistReadiness.setText("本機輔助 "+(assistEnabled()?"已啟用":"未啟用")+"｜核准 ZIP "+ready+"/4\n"
+            +LocalFormAssistService.result().message);
+    }
+    private void startAssist(int pack,boolean uploadMode){
+        if(!assistEnabled()){
+            status.setText("請先啟用本機輔助權限；未操作官方頁");
+            refreshAssistReadiness();return;
+        }
+        if(!LocalFormAssistService.approved(this,pack)){
+            status.setText("指定 ZIP 核准已失效；未操作官方頁");
+            refreshAssistReadiness();return;
+        }
+        LocalFormAssistService.arm(pack,uploadMode);
+        refreshAssistReadiness();
+        resumeChrome();
+    }
     private void showAssist() {
         LocalFormAssistService.disarm();
+        refreshAssistReadiness();
+        if(!assistEnabled()){
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("一次啟用本機輔助")
+                .setMessage("開啟 StickerBridge 本機填表輔助後返回本頁。僅在您啟動指定任務後，五分鐘內辨識 Chrome 官方頁及系統選檔畫面；不讀取密碼、不傳送畫面、不自動送審。")
+                .setNegativeButton("取消",null)
+                .setPositiveButton("開啟權限設定",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .show();
+            return;
+        }
         new android.app.AlertDialog.Builder(this)
-            .setTitle("本機固定規則輔助")
-            .setMessage("須由您自行啟用 Android 無障礙服務。僅在 Chrome LINE 官方頁及指定系統選檔畫面執行已選系列；不讀取密碼、不傳送畫面、不自動儲存、同意條款或送審。啟動後五分鐘內有效，未辨識到正確欄位即停止。")
-            .setNeutralButton("啟用設定",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
-            .setNegativeButton("取消",null)
-            .setPositiveButton("選擇待送審系列",(d,w)->new android.app.AlertDialog.Builder(this)
-                .setTitle("選擇一套（已確認不重複建立）")
+                .setTitle("選擇待送審系列（已核對不重複建立）")
                 .setItems(FormAssistPolicy.SERIES,(dialog,pack)->{
                     if(!LocalFormAssistService.approved(this,pack)){status.setText("請先完成四套本機授權與 ZIP 準備");return;}
                     new android.app.AlertDialog.Builder(this).setTitle(FormAssistPolicy.SERIES[pack])
-                        .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容及官方商品。")
+                        .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容及官方商品；尚不會儲存或送審。")
                         .setNegativeButton("取消",null)
-                        .setNeutralButton("輔助選取 ZIP",(x,y)->{LocalFormAssistService.arm(pack,true);resumeChrome();})
-                        .setPositiveButton("輔助填入空白資料",(x,y)->{LocalFormAssistService.arm(pack,false);resumeChrome();})
+                        .setNeutralButton("輔助選取 ZIP",(x,y)->{startAssist(pack,true);})
+                        .setPositiveButton("輔助填入空白資料",(x,y)->{startAssist(pack,false);})
                         .show();
-                }).show()).show();
+                }).setNegativeButton("取消",null).show();
     }
     private void resumeChrome() {
         Intent existing=getPackageManager().getLaunchIntentForPackage("com.android.chrome");
         if(existing==null) {
             LocalFormAssistService.disarm();
             status.setText("本機輔助目前僅支援 Chrome；未修改任何官方資料");
+            refreshAssistReadiness();
             return;
         }
         startActivity(existing);
     }
     private void openLine() {
-        try { startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"))); }
+        try {
+            Intent line=new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"));
+            if(getPackageManager().getLaunchIntentForPackage(FormAssistPolicy.CHROME)!=null)line.setPackage(FormAssistPolicy.CHROME);
+            startActivity(line);
+        }
         catch (android.content.ActivityNotFoundException e) { status.setText("找不到可開啟 LINE 官方網站的瀏覽器"); }
     }
     private String sourceName(Uri uri) {
@@ -253,10 +308,12 @@ public class MainActivity extends FragmentActivity {
                                     if(!files.get(i).renameTo(target) || !target.setLastModified(System.currentTimeMillis()))throw new IOException();
                                 }
                                 ApprovedZipProvider.refresh(this);
+                                refreshAssistReadiness();
                                 status.setText(four ? "剩餘四套已核准交接；尚未正式送審" : "私密 ZIP 已核准交接；尚未上傳或送審");
                                 openLine();
                             }catch(Exception e){
                                 ApprovedZipProvider.clear(this);
+                                refreshAssistReadiness();
                                 for(File f:files)f.delete();
                                 status.setText("交接準備失敗；未送審");
                             }finally{checking=false;}
