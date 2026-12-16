@@ -22,6 +22,7 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder;
 final class KeyVault {
     static final String ALIAS = "stickerbridge.device.signer.wrap.v1";
     static final byte[] DOMAIN = "StickerBridge recovery v1".getBytes(StandardCharsets.US_ASCII);
+    static final byte[] DRAFT_DOMAIN = "StickerBridge pending backup v1".getBytes(StandardCharsets.US_ASCII);
     static final byte[] DEVICE_DOMAIN = "StickerBridge device vault v1".getBytes(StandardCharsets.US_ASCII);
     static final int ITERATIONS = 600_000, LIMIT = 64 * 1024;
     private static final SecureRandom RNG = new SecureRandom();
@@ -30,8 +31,46 @@ final class KeyVault {
         Identity(PrivateKey k, X509Certificate c) { key=k; cert=c; }
         String pin() throws GeneralSecurityException { return hex(MessageDigest.getInstance("SHA-256").digest(cert.getEncoded())); }
     }
-    private final AtomicFile store;
-    KeyVault(Context ctx) { store = new AtomicFile(new File(ctx.getNoBackupFilesDir(), "stable-signing.vault")); }
+    private final AtomicFile store, draft;
+    KeyVault(Context ctx) {
+        store = new AtomicFile(new File(ctx.getNoBackupFilesDir(), "stable-signing.vault"));
+        draft = new AtomicFile(new File(ctx.getNoBackupFilesDir(), "pending-signing.vault"));
+    }
+    boolean hasDraft() { return draft.getBaseFile().exists() || new File(draft.getBaseFile()+".bak").exists(); }
+    static final class Draft {
+        final Identity identity; final byte[] backup;
+        Draft(Identity identity,byte[] backup){this.identity=identity;this.backup=backup;}
+    }
+    /** Persist before opening external DocumentsUI: no cleartext key or recovery password on disk. */
+    synchronized void stage(Identity id,byte[] backup)throws Exception {
+        if(exists()||hasDraft())throw new IllegalStateException("Existing or pending identity");
+        if(backup==null||backup.length<32||backup.length>LIMIT/2)throw new IOException("Invalid pending backup");
+        byte[] identity=plaintext(id), plain=null;
+        try {
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            try(DataOutputStream d=new DataOutputStream(out)){d.writeInt(identity.length);d.write(identity);d.writeInt(backup.length);d.write(backup);}
+            plain=out.toByteArray(); Cipher c=Cipher.getInstance("AES/GCM/NoPadding");
+            c.init(Cipher.ENCRYPT_MODE,deviceKey(true));c.updateAAD(DRAFT_DOMAIN);
+            byte[] encrypted=c.doFinal(plain);FileOutputStream f=null;
+            try{f=draft.startWrite();f.write(c.getIV());f.write(encrypted);draft.finishWrite(f);f=null;}
+            finally{if(f!=null)draft.failWrite(f);}
+        }finally{Arrays.fill(identity,(byte)0);if(plain!=null)Arrays.fill(plain,(byte)0);}
+    }
+    synchronized Draft readDraft()throws Exception{
+        if(exists()||!hasDraft())throw new IllegalStateException("No eligible pending identity");
+        byte[] bytes;try(InputStream in=draft.openRead()){bytes=readLimited(in,LIMIT);}
+        if(bytes.length<29)throw new GeneralSecurityException("Invalid pending vault");
+        Cipher c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,deviceKey(false),new GCMParameterSpec(128,Arrays.copyOf(bytes,12)));c.updateAAD(DRAFT_DOMAIN);
+        byte[] plain=c.doFinal(bytes,12,bytes.length-12), identity=null;
+        try(DataInputStream d=new DataInputStream(new ByteArrayInputStream(plain))){
+            identity=readField(d,LIMIT/2);byte[] backup=readField(d,LIMIT/2);if(d.read()!=-1)throw new GeneralSecurityException("Trailing pending data");return new Draft(parse(identity),backup);
+        }finally{Arrays.fill(plain,(byte)0);if(identity!=null)Arrays.fill(identity,(byte)0);}
+    }
+    synchronized void activateDraft(byte[] readback)throws Exception{
+        Draft p=readDraft(); if(!MessageDigest.isEqual(p.backup,readback))throw new SecurityException("Backup readback mismatch");
+        saveNew(p.identity); if(!p.identity.pin().equals(load().pin()))throw new GeneralSecurityException("Vault verification failed");
+        draft.delete();
+    }
     boolean exists() { return store.getBaseFile().exists() || new File(store.getBaseFile()+".bak").exists(); }
     static Identity generate() throws Exception {
         KeyPairGenerator g=KeyPairGenerator.getInstance("RSA"); g.initialize(3072,RNG); KeyPair p=g.generateKeyPair();
