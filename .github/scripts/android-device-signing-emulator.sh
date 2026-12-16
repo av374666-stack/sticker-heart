@@ -5,20 +5,23 @@ V="${1:?version code required}"
 [[ "$V" =~ ^[0-9]+$ ]]
 adb install android-local-signer/app/build/outputs/apk/debug/app-debug.apk
 adb install android-local-signer/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-adb shell run-as tw.stickerheart.localsigner mkdir -p files
-adb shell -T "run-as tw.stickerheart.localsigner sh -c 'cat > files/fixture0.apk'" < "$D/fixture0.apk"
-adb shell -T "run-as tw.stickerheart.localsigner sh -c 'cat > files/fixture1.apk'" < "$D/fixture1.apk"
-adb shell -T "run-as tw.stickerheart.localsigner sh -c 'cat > files/bridge-fixture-test.apk'" < "$D/bridge-fixture-test.apk"
-adb shell am instrument -w -e fixtureVersion "$V" tw.stickerheart.localsigner.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/test.txt"
+adb shell run-as tw.stickerheart.localsigner.rescue mkdir -p files
+adb shell -T "run-as tw.stickerheart.localsigner.rescue sh -c 'cat > files/fixture0.apk'" < "$D/fixture0.apk"
+adb shell -T "run-as tw.stickerheart.localsigner.rescue sh -c 'cat > files/fixture1.apk'" < "$D/fixture1.apk"
+adb shell -T "run-as tw.stickerheart.localsigner.rescue sh -c 'cat > files/bridge-fixture-test.apk'" < "$D/bridge-fixture-test.apk"
+adb shell am instrument -w -e class 'tw.stickerheart.localsigner.LocalSigningTest#stageBeforeExternalPickerProcessDeath' tw.stickerheart.localsigner.rescue.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/draft.txt"
+grep -q 'OK (1 test)' "$D/draft.txt"
+adb shell am force-stop tw.stickerheart.localsigner.rescue
+adb shell am instrument -w -e fixtureVersion "$V" -e class 'tw.stickerheart.localsigner.LocalSigningTest#signSameRecoverableIdentityTwice,tw.stickerheart.localsigner.LocalSigningTest#releaseFeedRejectsUntrustedOrMissingDigest' tw.stickerheart.localsigner.rescue.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/test.txt"
 grep -q 'OK (2 tests)' "$D/test.txt"
 for i in 0 1; do
-  adb exec-out run-as tw.stickerheart.localsigner cat "cache/signed$i.apk" > "$D/signed$i.apk"
+  adb exec-out run-as tw.stickerheart.localsigner.rescue cat "cache/signed$i.apk" > "$D/signed$i.apk"
   "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose --print-certs "$D/signed$i.apk" > "$D/cert$i.txt"
   grep -q 'Verified using v2 scheme.*true' "$D/cert$i.txt"
   grep 'Signer #1 certificate SHA-256 digest:' "$D/cert$i.txt" > "$D/pin$i.txt"
 done
 cmp "$D/pin0.txt" "$D/pin1.txt"
-adb exec-out run-as tw.stickerheart.localsigner cat cache/bridge-fixture-signed-test.apk > "$D/bridge-fixture-signed-test.apk"
+adb exec-out run-as tw.stickerheart.localsigner.rescue cat cache/bridge-fixture-signed-test.apk > "$D/bridge-fixture-signed-test.apk"
 "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs "$D/bridge-fixture-signed-test.apk" > "$D/test-cert.txt"
 grep 'Signer #1 certificate SHA-256 digest:' "$D/test-cert.txt" > "$D/test-pin.txt"
 cmp "$D/pin0.txt" "$D/test-pin.txt"
@@ -39,9 +42,9 @@ adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "
 grep -q legacy-data "$D/legacy-marker.txt"
 adb shell am start -W -n tw.stickerheart.verification.stable/tw.stickerheart.verification.MainActivity
 # Only the test custodian is removed on this disposable CI emulator.
-adb uninstall tw.stickerheart.localsigner
+adb uninstall tw.stickerheart.localsigner.rescue
 adb install deliver/StickerBridge_Secure_Updater_bootstrap.apk
-adb shell am start -W -n tw.stickerheart.localsigner/.MainActivity
+adb shell am start -W -n tw.stickerheart.localsigner.rescue/tw.stickerheart.localsigner.MainActivity
 adb shell uiautomator dump /sdcard/custodian.xml
 adb exec-out cat /sdcard/custodian.xml > "$D/custodian.xml"
 grep -q '建立固定簽章' "$D/custodian.xml" 

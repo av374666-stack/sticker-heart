@@ -64,7 +64,7 @@ jobs:
           unset BOOT_PASS
           "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose deliver/StickerBridge_Secure_Updater_bootstrap.apk
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging deliver/StickerBridge_Secure_Updater_bootstrap.apk > "$RUNNER_TEMP/local-signer/bootstrap.txt"
-          grep -q "package: name='tw.stickerheart.localsigner'" "$RUNNER_TEMP/local-signer/bootstrap.txt"
+          grep -q "package: name='tw.stickerheart.localsigner.rescue'" "$RUNNER_TEMP/local-signer/bootstrap.txt"
           ! grep -q '^application-debuggable' "$RUNNER_TEMP/local-signer/bootstrap.txt"
           AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
           "$AAPT" dump badging deliver/stickerbridge-unsigned.apk > "$RUNNER_TEMP/local-signer/unsigned.txt"
