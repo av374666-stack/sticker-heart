@@ -31,8 +31,13 @@ public class MainActivity extends FragmentActivity {
         layout.addView(status);
         Button smart = new Button(this);
         smart.setTextSize(28);
-        smart.setText("一鍵準備剩餘四套");
-        smart.setOnClickListener(v -> { if (!checking) startAuthorization(true); });
+        smart.setText("一鍵智慧販售");
+        smart.setOnClickListener(v -> {
+            if(checking)return;
+            boolean ready=false;
+            for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i)){ready=true;break;}
+            if(ready)showAssist(true);else startAuthorization(true);
+        });
         layout.addView(smart);
         Button assist=new Button(this);
         assist.setTextSize(28);
@@ -150,7 +155,8 @@ public class MainActivity extends FragmentActivity {
         assistReadiness.setText("本機輔助 "+(assistEnabled()?"已啟用":"未啟用")+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
             +LocalFormAssistService.result().message);
     }
-    private void startAssist(int pack,boolean uploadMode){
+    private void startAssist(int pack,boolean uploadMode){startAssist(pack,uploadMode,false);}
+    private void startAssist(int pack,boolean uploadMode,boolean smartMode){
         if(!assistEnabled()){
             status.setText("請先啟用本機輔助權限；未操作官方頁");
             refreshAssistReadiness();return;
@@ -159,11 +165,12 @@ public class MainActivity extends FragmentActivity {
             status.setText("指定 ZIP 核准已失效；未操作官方頁");
             refreshAssistReadiness();return;
         }
-        LocalFormAssistService.arm(pack,uploadMode);
+        if(smartMode)LocalFormAssistService.armSmart(pack);else LocalFormAssistService.arm(pack,uploadMode);
         refreshAssistReadiness();
         resumeChrome();
     }
-    private void showAssist() {
+    private void showAssist(){showAssist(false);}
+    private void showAssist(boolean smartMode) {
         LocalFormAssistService.disarm();
         refreshAssistReadiness();
         if(!assistEnabled()){
@@ -179,12 +186,16 @@ public class MainActivity extends FragmentActivity {
                 .setTitle("選擇待送審系列（已核對不重複建立）")
                 .setItems(FormAssistPolicy.SERIES,(dialog,pack)->{
                     if(!LocalFormAssistService.approved(this,pack)){status.setText("請先完成四套本機授權與 ZIP 準備");return;}
-                    new android.app.AlertDialog.Builder(this).setTitle(FormAssistPolicy.SERIES[pack])
+                    android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this).setTitle(FormAssistPolicy.SERIES[pack])
                         .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容及官方商品；尚不會儲存或送審。")
-                        .setNegativeButton("取消",null)
-                        .setNeutralButton("輔助選取 ZIP",(x,y)->{startAssist(pack,true);})
-                        .setPositiveButton("輔助填入空白資料",(x,y)->{startAssist(pack,false);})
-                        .show();
+                        .setNegativeButton("取消",null);
+                    if(smartMode){
+                        confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));
+                    }else{
+                        confirm.setNeutralButton("輔助選取 ZIP",(x,y)->startAssist(pack,true))
+                            .setPositiveButton("輔助填入空白資料",(x,y)->startAssist(pack,false));
+                    }
+                    confirm.show();
                 }).setNegativeButton("取消",null).show();
     }
     private void resumeChrome() {
