@@ -16,6 +16,14 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.mayFill("other existing title","new title"));
   assertTrue(FormAssistPolicy.mayFill("","new title"));
  }
+ @Test public void separateStablePickerRoot(){
+  assertEquals(FormAssistPolicy.STABLE_ROOT,FormAssistPolicy.root(FormAssistPolicy.STABLE_PACKAGE));
+  for(int i=0;i<4;i++){
+   assertTrue(FormAssistPolicy.pickerAllowed(i,FormAssistPolicy.STABLE_PACKAGE,FormAssistPolicy.STABLE_ROOT,FormAssistPolicy.FILES[i]));
+   assertFalse(FormAssistPolicy.pickerAllowed(i,FormAssistPolicy.STABLE_PACKAGE,FormAssistPolicy.ROOT,FormAssistPolicy.FILES[i]));
+   assertFalse(FormAssistPolicy.pickerAllowed(i,"tw.stickerheart.verification",FormAssistPolicy.STABLE_ROOT,FormAssistPolicy.FILES[i]));
+  }
+ }
  @Test public void exactPendingPackAndDraft(){
   for(int i=0;i<4;i++){
    assertTrue(FormAssistPolicy.uploadAllowed(i,FormAssistPolicy.TITLES[i],"編輯中",FormAssistPolicy.COUNTS[i]+"張"));

@@ -7,6 +7,9 @@ import java.util.Locale;
 final class FormAssistPolicy {
     static final String CHROME = "com.android.chrome";
     static final String ROOT = "StickerBridge 私密 ZIP";
+    static final String STABLE_ROOT = "StickerBridge 正式版 私密 ZIP";
+    static final String STABLE_PACKAGE = "tw.stickerheart.verification.stable";
+    static String root(String pkg){return STABLE_PACKAGE.equals(pkg)?STABLE_ROOT:ROOT;}
     static final String[] SERIES = {"宗教祭祀篇","生活篇","神明一篇","神明二篇"};
     static final String[] TITLES = {"Sticker Heart - Religious Traditions","Sticker Heart - Everyday Life","Sticker Heart - Deities 1","Sticker Heart - Deities 2"};
     static final String[] DESCRIPTIONS = {"Respectful stickers inspired by religious traditions.","Fun stickers inspired by everyday life.","Artistic fantasy stickers inspired by deities.","More artistic fantasy stickers inspired by deities."};
@@ -43,6 +46,9 @@ final class FormAssistPolicy {
             &&(Integer.toString(COUNTS[pack]).equals(count)|| (COUNTS[pack]+"張").equals(count));
     }
     static boolean pickerAllowed(int pack,String root,String file) {
-        return validPack(pack)&&ROOT.equals(root)&&FILES[pack].equals(file);
+        return pickerAllowed(pack,"tw.stickerheart.verification",root,file);
+    }
+    static boolean pickerAllowed(int pack,String pkg,String root,String file){
+        return validPack(pack)&&root(pkg).equals(root)&&FILES[pack].equals(file);
     }
 }
