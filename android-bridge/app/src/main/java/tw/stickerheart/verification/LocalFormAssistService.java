@@ -64,11 +64,15 @@ public final class LocalFormAssistService extends AccessibilityService {
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
             root=getRootInActiveWindow();
-            if(root==null)return;
-            if(!name.contentEquals(root.getPackageName())){root.recycle();finish(AssistFeedback.Step.UNSAFE);return;}
+            if(root==null){note(AssistFeedback.Step.WINDOW_TRANSITION);return;}
+            // Chrome can emit an event before the active window has switched. A mismatched
+            // or missing root is never traversed; wait for the next event in the same consent window.
+            if(!FormAssistPolicy.matchingWindow(name,value(root.getPackageName()),upload&&stage==1)){
+                root.recycle();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
+            }
             truncated=false;
             collect(root,nodes,0);
-            if(truncated||nodes.size()>=700){finish(AssistFeedback.Step.UNSAFE);return;}
+            if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
             if(docs){pick(nodes,pack);return;}
             if(stage==1){
                 if(SystemClock.elapsedRealtime()>=pickerDeadline)finish(AssistFeedback.Step.EXPIRED);
@@ -91,14 +95,17 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(nodes,pack);
                 else if(stage!=2)note(AssistFeedback.Step.PAGE);
             }else if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
-        } catch(RuntimeException ignored) { finish(AssistFeedback.Step.UNSAFE); }
+        } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
         finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     private void collect(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,int depth){
         if(root==null)return;
-        if(depth>24||out.size()>=700){truncated=true;root.recycle();return;}
+        if(depth>FormAssistPolicy.MAX_DEPTH||out.size()>=FormAssistPolicy.MAX_NODES){truncated=true;root.recycle();return;}
         out.add(root);
-        for(int i=0;i<root.getChildCount()&&out.size()<700;i++)collect(root.getChild(i),out,depth+1);
+        for(int i=0;i<root.getChildCount();i++){
+            if(out.size()>=FormAssistPolicy.MAX_NODES){truncated=true;break;}
+            collect(root.getChild(i),out,depth+1);
+        }
     }
     private static String value(CharSequence v){return v==null?"":v.toString();}
     private static boolean visible(AccessibilityNodeInfo n){return n.isVisibleToUser()&&n.isEnabled()&&!n.isPassword();}

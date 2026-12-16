@@ -5,6 +5,9 @@ final class AssistFeedback {
     enum Step {
         IDLE("尚未啟動本機輔助"),
         WAITING("已啟動，等待 Chrome 官方頁"),
+        WINDOW_TRANSITION("正在切換視窗，等待重新安全辨識；未操作"),
+        TREE_LIMIT("頁面內容過多或尚未完整呈現；等待安全辨識，未操作"),
+        WINDOW_ERROR("Android 視窗讀取異常；已安全停止，ZIP 來源保留"),
         ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
         FIELDS("找不到三個唯一可填欄位；未操作"),
