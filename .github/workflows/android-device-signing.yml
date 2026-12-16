@@ -11,7 +11,8 @@ permissions:
   contents: read
 concurrency:
   group: stickerbridge-device-${{ github.ref }}
-  cancel-in-progress: false
+  # Superseded branch candidates must not block repaired versions; main releases are serialized.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 jobs:
   verify:
     runs-on: ubuntu-24.04
