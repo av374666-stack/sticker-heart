@@ -36,6 +36,8 @@ jobs:
         id: build
         run: |
           set -euo pipefail
+          grep -qx 'device-owned' android-bridge/signing/stable-signing-mode
+          grep -qx 'UNPROVISIONED' android-bridge/signing/stable-cert.sha256
           V=$((200000 + GITHUB_RUN_NUMBER))
           echo "version=$V" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/local-signer" deliver

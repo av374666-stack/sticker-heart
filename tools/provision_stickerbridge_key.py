@@ -29,6 +29,9 @@ def backup_read(path, passphrase):
     return AESGCM(derive(passphrase,un64(obj["salt"]))).decrypt(un64(obj["nonce"]),un64(obj["ciphertext"]),b"StickerBridge stable signing backup v1")
 
 def gh_ready():
+    mode=ROOT/"android-bridge/signing/stable-signing-mode"
+    if not mode.is_file() or mode.read_text().strip()!="server-owned":
+        raise SystemExit("Server-owned signing is not selected; never create a competing signing identity")
     result=subprocess.run(["gh","secret","list","--repo",REPO,"--json","name"],
         stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True)
     if result.returncode:raise SystemExit("Authenticated GitHub Actions secret-write access is required; no key generated.")
@@ -80,3 +83,4 @@ def main():
         print("Keep the encrypted backup and recovery passphrase in separate private storage.")
     finally:os.umask(old_umask)
 if __name__=="__main__":main()
+
