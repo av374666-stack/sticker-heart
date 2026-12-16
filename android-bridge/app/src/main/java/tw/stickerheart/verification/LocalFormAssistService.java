@@ -32,6 +32,38 @@ public final class LocalFormAssistService extends AccessibilityService {
         feedback.finish(step,SystemClock.elapsedRealtime());
         pending=-1;expires=0;stage=0;pickerDeadline=0;
     }
+    private static volatile boolean connected;
+    @Override protected void onServiceConnected(){
+        super.onServiceConnected();
+        connected=true;
+    }
+    @Override public boolean onUnbind(android.content.Intent intent){
+        connected=false;
+        disarm();
+        return super.onUnbind(intent);
+    }
+    static AssistConnectionState connectionState(android.content.Context context){
+        String pkg=context.getPackageName(), cls=LocalFormAssistService.class.getName();
+        boolean managerMatch=false;
+        try{
+            android.view.accessibility.AccessibilityManager manager=(android.view.accessibility.AccessibilityManager)
+                context.getSystemService(android.content.Context.ACCESSIBILITY_SERVICE);
+            if(manager!=null){
+                for(android.accessibilityservice.AccessibilityServiceInfo info:
+                    manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){
+                    android.content.pm.ResolveInfo resolved=info.getResolveInfo();
+                    if(resolved!=null && resolved.serviceInfo!=null &&
+                        pkg.equals(resolved.serviceInfo.packageName) && cls.equals(resolved.serviceInfo.name))managerMatch=true;
+                }
+            }
+        }catch(RuntimeException ignored){}
+        String listed=null;
+        try{
+            listed=android.provider.Settings.Secure.getString(context.getContentResolver(),
+                android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        }catch(RuntimeException ignored){}
+        return AssistConnectionState.resolve(pkg,cls,listed,managerMatch,connected);
+    }
     private boolean busy;
     private boolean truncated;
     static synchronized void arm(int pack,boolean uploadMode) {
@@ -47,10 +79,11 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     static synchronized void disarm(){finish(AssistFeedback.Step.CANCELLED);}
     @Override public void onInterrupt(){disarm();}
-    @Override public void onDestroy(){disarm();super.onDestroy();}
+    @Override public void onDestroy(){connected=false;disarm();super.onDestroy();}
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         int pack=pending;
         if(busy||!FormAssistPolicy.validPack(pack))return;
+        if(connectionState(this)!=AssistConnectionState.READY){finish(AssistFeedback.Step.CANCELLED);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         CharSequence pkg=event.getPackageName();

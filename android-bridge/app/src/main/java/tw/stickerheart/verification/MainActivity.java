@@ -16,6 +16,30 @@ public class MainActivity extends FragmentActivity {
     private long authorizedUntil;
     private boolean checking;
     private boolean autoPick;
+    private final android.os.Handler assistHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private long refreshUntil;
+    private long resumeChoiceUntil;
+    private boolean resumeSmart;
+    private boolean foreground;
+    private final Runnable assistTick=new Runnable(){
+        @Override public void run(){
+            if(!foreground)return;
+            refreshAssistReadiness();
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(resumeChoiceUntil!=0){
+                if(now>=resumeChoiceUntil){
+                    resumeChoiceUntil=0;
+                    status.setText("Android 本機輔助尚未恢復；ZIP 及資料保留，未操作官方頁");
+                }
+                else if(assistState()==AssistConnectionState.READY){
+                    boolean smart=resumeSmart;
+                    resumeChoiceUntil=0;
+                    showAssist(smart);
+                }
+            }
+            if(now<refreshUntil || resumeChoiceUntil>now)assistHandler.postDelayed(this,500);
+        }
+    };
     private static final long AUTH_WINDOW_MS=60000L;
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -27,7 +51,7 @@ public class MainActivity extends FragmentActivity {
         layout.setPadding(32,64,32,32);
         status = new TextView(this);
         status.setTextSize(28);
-        status.setText("StickerBridge 3.0｜"+(FormAssistPolicy.STABLE_PACKAGE.equals(getPackageName())?"固定更新版":"安全販售測試版")+"\n交通篇已送審；剩餘四套 88 張");
+        status.setText("StickerBridge 3.0｜"+(FormAssistPolicy.STABLE_PACKAGE.equals(getPackageName())?"固定更新版":"安全販售測試版")+"\n版本 "+installedVersionName()+"\n交通篇已送審；剩餘四套 88 張");
         layout.addView(status);
         Button smart = new Button(this);
         smart.setTextSize(28);
@@ -71,6 +95,7 @@ public class MainActivity extends FragmentActivity {
         layout.addView(clear);
         clear.setOnClickListener(v -> {
             if (checking) return;
+            resumeChoiceUntil=0;
             LocalFormAssistService.disarm();
             ApprovedZipProvider.clear(this);
             pendingSources.forget();
@@ -78,13 +103,14 @@ public class MainActivity extends FragmentActivity {
             status.setText("已撤除交接副本及記住來源；原始 ZIP 不變");
             refreshAssistReadiness();
         });
-        line.setOnClickListener(v -> openLine());
+        line.setOnClickListener(v -> {resumeChoiceUntil=0;openLine();});
         ScrollView scroll=new ScrollView(this);
         scroll.addView(layout);
         setContentView(scroll);
         button.setOnClickListener(v -> { if (!checking) startAuthorization(false); });
     }
     private void startAuthorization(boolean automatic) {
+            resumeChoiceUntil=0;
             LocalFormAssistService.disarm();
             authorizedUntil=0;
             autoPick=automatic;
@@ -133,32 +159,35 @@ public class MainActivity extends FragmentActivity {
     }
     @Override protected void onResume(){
         super.onResume();
-        refreshAssistReadiness();
+        foreground=true;
+        refreshUntil=android.os.SystemClock.elapsedRealtime()+15000;
+        assistHandler.removeCallbacks(assistTick);
+        assistTick.run();
     }
-    private boolean assistEnabled(){
-        android.view.accessibility.AccessibilityManager manager=
-            (android.view.accessibility.AccessibilityManager)getSystemService(ACCESSIBILITY_SERVICE);
-        if(manager==null || !manager.isEnabled())return false;
-        for(android.accessibilityservice.AccessibilityServiceInfo info:
-                manager.getEnabledAccessibilityServiceList(android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_ALL_MASK)){
-            android.content.pm.ResolveInfo resolved=info.getResolveInfo();
-            if(resolved!=null && resolved.serviceInfo!=null &&
-                getPackageName().equals(resolved.serviceInfo.packageName) &&
-                LocalFormAssistService.class.getName().equals(resolved.serviceInfo.name))return true;
-        }
-        return false;
+    @Override protected void onPause(){
+        foreground=false;
+        assistHandler.removeCallbacks(assistTick);
+        super.onPause();
     }
+    private String installedVersionName(){
+        try{return getPackageManager().getPackageInfo(getPackageName(),0).versionName;}
+        catch(android.content.pm.PackageManager.NameNotFoundException ignored){return "未知";}
+    }
+    private AssistConnectionState assistState(){
+        return LocalFormAssistService.connectionState(this);
+    }
+    private boolean assistEnabled(){return assistState()==AssistConnectionState.READY;}
     private void refreshAssistReadiness(){
         if(assistReadiness==null)return;
         int ready=0;
         for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))ready++;
-        assistReadiness.setText("本機輔助 "+(assistEnabled()?"已啟用":"未啟用")+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
+        assistReadiness.setText("本機輔助 "+assistState().message+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
             +LocalFormAssistService.result().message);
     }
     private void startAssist(int pack,boolean uploadMode){startAssist(pack,uploadMode,false);}
     private void startAssist(int pack,boolean uploadMode,boolean smartMode){
         if(!assistEnabled()){
-            status.setText("請先啟用本機輔助權限；未操作官方頁");
+            status.setText("本機輔助："+assistState().message+"；未操作官方頁");
             refreshAssistReadiness();return;
         }
         if(!LocalFormAssistService.approved(this,pack)){
@@ -171,14 +200,29 @@ public class MainActivity extends FragmentActivity {
     }
     private void showAssist(){showAssist(false);}
     private void showAssist(boolean smartMode) {
+        resumeChoiceUntil=0;
         LocalFormAssistService.disarm();
         refreshAssistReadiness();
-        if(!assistEnabled()){
+        AssistConnectionState connection=assistState();
+        if(connection==AssistConnectionState.CONNECTING){
+            resumeSmart=smartMode;
+            resumeChoiceUntil=android.os.SystemClock.elapsedRealtime()+15000;
+            status.setText("本機輔助已核准，正在等待 Android 恢復連線；連線後接續選擇系列，不需重新授權");
+            assistHandler.removeCallbacks(assistTick);
+            assistHandler.post(assistTick);
+            return;
+        }
+        if(connection!=AssistConnectionState.READY){
             new android.app.AlertDialog.Builder(this)
                 .setTitle("一次啟用本機輔助")
                 .setMessage("開啟 StickerBridge 本機填表輔助後返回本頁。僅在您啟動指定任務後，五分鐘內辨識 Chrome 官方頁及系統選檔畫面；不讀取密碼、不傳送畫面、不自動送審。")
                 .setNegativeButton("取消",null)
-                .setPositiveButton("開啟權限設定",(d,w)->startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setPositiveButton("開啟權限設定",(d,w)->{
+                    // Resume only the selection dialog on return, never an armed action.
+                    resumeSmart=smartMode;
+                    resumeChoiceUntil=android.os.SystemClock.elapsedRealtime()+120000;
+                    startActivity(new Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                })
                 .show();
             return;
         }
