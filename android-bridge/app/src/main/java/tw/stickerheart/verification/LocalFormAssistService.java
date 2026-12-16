@@ -17,6 +17,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile int pending=-1;
     private static volatile long expires;
     private static volatile boolean upload;
+    private static volatile boolean smart;
     private static volatile int stage;
     private static volatile long pickerDeadline;
     private static final AssistFeedback feedback=new AssistFeedback();
@@ -36,8 +37,13 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;stage=0;pickerDeadline=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;stage=0;pickerDeadline=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
+    }
+    static synchronized void armSmart(int pack){
+        if(!FormAssistPolicy.validPack(pack))return;
+        arm(pack,true);
+        smart=true;
     }
     static synchronized void disarm(){finish(AssistFeedback.Step.CANCELLED);}
     @Override public void onInterrupt(){disarm();}
@@ -77,7 +83,14 @@ public final class LocalFormAssistService extends AccessibilityService {
                     &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
             }
             if(!FormAssistPolicy.official(address,secure)){note(AssistFeedback.Step.ORIGIN);return;}
-            if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
+            if(smart){
+                FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(
+                    has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details"),
+                    has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"),stage==2);
+                if(next==FormAssistPolicy.SmartAction.FILL)fill(nodes,pack);
+                else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(nodes,pack);
+                else if(stage!=2)note(AssistFeedback.Step.PAGE);
+            }else if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.UNSAFE); }
         finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
@@ -129,7 +142,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         // All fields must be unambiguous before the first write. Never click Save or terms.
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         // Revoke the armed action before any write; queued events must not repeat it.
-        pending=-1;
+        if(smart)stage=2;else pending=-1;
         int done=0;
         for(int i=0;i<3;i++){
             if(SystemClock.elapsedRealtime()>=expires)break;
@@ -139,7 +152,11 @@ public final class LocalFormAssistService extends AccessibilityService {
             done++;
         }
         AssistFeedback.Step outcome=done==3?AssistFeedback.Step.FILL_REQUESTED:AssistFeedback.Step.PARTIAL;
-        finish(outcome);
+        if(smart && done==3){
+            // Wait for the owner to review/save and navigate to the matching draft.
+            // No further fill is possible in this session; never click Save or submit.
+            note(outcome);
+        }else finish(outcome);
         Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
     }
     private static AccessibilityNodeInfo uniqueClick(List<AccessibilityNodeInfo> nodes,String a,String b){

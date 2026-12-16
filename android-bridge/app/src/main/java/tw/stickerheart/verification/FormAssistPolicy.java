@@ -26,6 +26,13 @@ final class FormAssistPolicy {
                 && u.getRawUserInfo()==null && u.getPort()==-1 && u.getPath()!=null;
         } catch(Exception e) { return false; }
     }
+    enum SmartAction { WAIT, FILL, UPLOAD }
+    /** Only one unambiguous official editing screen may trigger an action. */
+    static SmartAction smartAction(boolean details,boolean stickers,boolean fillRequested) {
+        if(details==stickers)return SmartAction.WAIT;
+        if(stickers)return SmartAction.UPLOAD;
+        return fillRequested?SmartAction.WAIT:SmartAction.FILL;
+    }
     static boolean validPack(int pack) {return pack>=0 && pack<4;}
     static boolean matchField(String name, int field) {
         if(name==null) return false;

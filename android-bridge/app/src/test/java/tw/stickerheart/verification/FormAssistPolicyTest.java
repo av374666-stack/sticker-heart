@@ -24,6 +24,15 @@ public class FormAssistPolicyTest {
    assertFalse(FormAssistPolicy.pickerAllowed(i,"tw.stickerheart.verification",FormAssistPolicy.STABLE_ROOT,FormAssistPolicy.FILES[i]));
   }
  }
+ @Test public void smartActionsAreUnambiguousAndDoNotRepeatFill(){
+  assertEquals(FormAssistPolicy.SmartAction.WAIT,FormAssistPolicy.smartAction(false,false,false));
+  assertEquals(FormAssistPolicy.SmartAction.WAIT,FormAssistPolicy.smartAction(true,true,false));
+  assertEquals(FormAssistPolicy.SmartAction.FILL,FormAssistPolicy.smartAction(true,false,false));
+  assertEquals(FormAssistPolicy.SmartAction.WAIT,FormAssistPolicy.smartAction(true,false,true));
+  assertEquals(FormAssistPolicy.SmartAction.UPLOAD,FormAssistPolicy.smartAction(false,true,true));
+  assertEquals(FormAssistPolicy.SmartAction.UPLOAD,FormAssistPolicy.smartAction(false,true,false));
+  assertEquals(FormAssistPolicy.SmartAction.WAIT,FormAssistPolicy.smartAction(true,true,true));
+ }
  @Test public void exactPendingPackAndDraft(){
   for(int i=0;i<4;i++){
    assertTrue(FormAssistPolicy.uploadAllowed(i,FormAssistPolicy.TITLES[i],"編輯中",FormAssistPolicy.COUNTS[i]+"張"));
