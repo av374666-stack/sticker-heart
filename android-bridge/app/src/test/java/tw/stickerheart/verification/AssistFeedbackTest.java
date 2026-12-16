@@ -18,6 +18,21 @@ public class AssistFeedbackTest {
         f.note(AssistFeedback.Step.PICKER,500);
         assertEquals(AssistFeedback.Step.FILL_REQUESTED,f.snapshot(501));
     }
+    @Test public void transientWindowsCanRecoverWithoutNewConsentOrExtendingDeadline(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,200);
+        assertEquals(AssistFeedback.Step.WINDOW_TRANSITION,f.snapshot(201));
+        f.note(AssistFeedback.Step.TREE_LIMIT,300);
+        assertEquals(AssistFeedback.Step.TREE_LIMIT,f.snapshot(301));
+        f.note(AssistFeedback.Step.ORIGIN,400);
+        assertEquals(AssistFeedback.Step.ORIGIN,f.snapshot(401));
+        f.note(AssistFeedback.Step.PAGE,500);
+        assertEquals(AssistFeedback.Step.PAGE,f.snapshot(501));
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,1090);
+        f.note(AssistFeedback.Step.FILL_REQUESTED,1100);
+        assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1101));
+    }
     @Test public void timeoutCannotBecomeSuccessAndNewConsentResets(){
         AssistFeedback f=new AssistFeedback();
         f.start(1000,300000);
@@ -35,7 +50,7 @@ public class AssistFeedbackTest {
         for(AssistFeedback.Step blocked:new AssistFeedback.Step[]{
             AssistFeedback.Step.CANCELLED,AssistFeedback.Step.ZIP_EXPIRED,
             AssistFeedback.Step.OCCUPIED,AssistFeedback.Step.UNSAFE,
-            AssistFeedback.Step.ACTION_FAILED,AssistFeedback.Step.PARTIAL}){
+            AssistFeedback.Step.ACTION_FAILED,AssistFeedback.Step.PARTIAL,AssistFeedback.Step.WINDOW_ERROR}){
             f.start(1,100);
             f.finish(blocked,2);
             f.finish(AssistFeedback.Step.FILE_REQUESTED,3);

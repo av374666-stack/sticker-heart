@@ -16,7 +16,14 @@ final class FormAssistPolicy {
     static final int[] COUNTS = {16,8,40,24};
     static final String COPYRIGHT = "© Sticker Heart";
     static final String[] FILES = {"LINE_2-Religion-16.zip","LINE_3-Daily-8.zip","LINE_4-Deity1-40.zip","LINE_5-Deity2-24.zip"};
+    // Still require a complete bounded tree: no operations against partial snapshots.
+    static final int MAX_NODES=1200, MAX_DEPTH=64;
     private FormAssistPolicy() {}
+    static boolean matchingWindow(String eventPackage,String rootPackage,boolean awaitingPicker){
+        if(eventPackage==null || !eventPackage.equals(rootPackage))return false;
+        if(CHROME.equals(eventPackage))return true;
+        return awaitingPicker&&("com.android.documentsui".equals(eventPackage)||"com.google.android.documentsui".equals(eventPackage));
+    }
     static boolean official(String address, boolean secureIndicator) {
         if(address==null || address.isEmpty() || address.indexOf('\\')>=0 || address.indexOf('%')>=0) return false;
         for(int i=0;i<address.length();i++) if(address.charAt(i)<=32 || address.charAt(i)==127) return false;

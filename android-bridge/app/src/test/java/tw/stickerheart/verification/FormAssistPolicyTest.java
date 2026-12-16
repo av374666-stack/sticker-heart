@@ -8,6 +8,19 @@ public class FormAssistPolicyTest {
   for(String url:new String[]{"http://creator.line.me","creator.line.me","https://access.line.me","https://creator.line.me.evil.example","https://creator.line.me@evil.example","https://evil.example@creator.line.me","https://creator.line.me:444","https://creator.line.me/%2e%2e"})
    assertFalse(url,FormAssistPolicy.official(url,false));
  }
+ @Test public void windowTransitionsNeverAuthorizeAnUnrelatedRoot(){
+  String chrome=FormAssistPolicy.CHROME;
+  assertTrue(FormAssistPolicy.matchingWindow(chrome,chrome,false));
+  assertFalse(FormAssistPolicy.matchingWindow(chrome,"tw.stickerheart.verification.stable",false));
+  assertFalse(FormAssistPolicy.matchingWindow(chrome,null,false));
+  assertFalse(FormAssistPolicy.matchingWindow(null,chrome,false));
+  assertFalse(FormAssistPolicy.matchingWindow("com.android.settings","com.android.settings",true));
+  for(String picker:new String[]{"com.android.documentsui","com.google.android.documentsui"}){
+   assertFalse(FormAssistPolicy.matchingWindow(picker,picker,false));
+   assertTrue(FormAssistPolicy.matchingWindow(picker,picker,true));
+   assertFalse(FormAssistPolicy.matchingWindow(chrome,picker,true));
+  }
+ }
  @Test public void explicitFieldsOnly(){
   assertTrue(FormAssistPolicy.matchField("標題",0));
   assertTrue(FormAssistPolicy.matchField("貼圖說明",1));
