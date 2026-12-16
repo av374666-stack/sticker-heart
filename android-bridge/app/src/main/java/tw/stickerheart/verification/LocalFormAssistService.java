@@ -19,6 +19,20 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile boolean upload;
     private static volatile boolean smart;
     private static volatile int stage;
+    private static volatile int navigationStage;
+    private static LocalFormAssistService liveService;
+    private final android.os.Handler scanHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable scanTick=new Runnable(){
+        @Override public void run(){
+            if(!connected||!FormAssistPolicy.validPack(pending))return;
+            scan(null);
+            if(connected&&FormAssistPolicy.validPack(pending))scanHandler.postDelayed(this,1500);
+        }
+    };
+    private void scheduleScan(){
+        scanHandler.removeCallbacks(scanTick);
+        scanHandler.postDelayed(scanTick,500);
+    }
     private static volatile long pickerDeadline;
     private static final AssistFeedback feedback=new AssistFeedback();
     static synchronized AssistFeedback.Step result(){
@@ -30,16 +44,20 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
-        pending=-1;expires=0;stage=0;pickerDeadline=0;
+        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;
+        if(liveService!=null)liveService.scanHandler.removeCallbacks(liveService.scanTick);
     }
     private static volatile boolean connected;
     @Override protected void onServiceConnected(){
         super.onServiceConnected();
         connected=true;
+        liveService=this;
     }
     @Override public boolean onUnbind(android.content.Intent intent){
         connected=false;
-        disarm();
+        scanHandler.removeCallbacks(scanTick);
+        if(liveService==this)liveService=null;
+        finish(AssistFeedback.Step.CONNECTION_LOST);
         return super.onUnbind(intent);
     }
     static AssistConnectionState connectionState(android.content.Context context){
@@ -69,8 +87,9 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;stage=0;pickerDeadline=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
+        if(liveService!=null)liveService.scheduleScan();
     }
     static synchronized void armSmart(int pack){
         if(!FormAssistPolicy.validPack(pack))return;
@@ -78,20 +97,25 @@ public final class LocalFormAssistService extends AccessibilityService {
         smart=true;
     }
     static synchronized void disarm(){finish(AssistFeedback.Step.CANCELLED);}
-    @Override public void onInterrupt(){disarm();}
-    @Override public void onDestroy(){connected=false;disarm();super.onDestroy();}
+    @Override public void onInterrupt(){finish(AssistFeedback.Step.INTERRUPTED);}
+    @Override public void onDestroy(){
+        connected=false;
+        scanHandler.removeCallbacks(scanTick);
+        if(liveService==this)liveService=null;
+        finish(AssistFeedback.Step.CONNECTION_LOST);
+        super.onDestroy();
+    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
+        if(event.getPackageName()!=null)scan(event.getPackageName().toString());
+    }
+    /** Fresh active-window reads only. Polling never fabricates an event or extends consent. */
+    private void scan(String eventPackage) {
         int pack=pending;
         if(busy||!FormAssistPolicy.validPack(pack))return;
-        if(connectionState(this)!=AssistConnectionState.READY){finish(AssistFeedback.Step.CANCELLED);return;}
+        if(connectionState(this)!=AssistConnectionState.READY){finish(AssistFeedback.Step.CONNECTION_LOST);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
-        CharSequence pkg=event.getPackageName();
-        if(pkg==null)return;
-        String name=pkg.toString();
-        boolean chrome=FormAssistPolicy.CHROME.equals(name);
-        boolean docs="com.google.android.documentsui".equals(name)||"com.android.documentsui".equals(name);
-        if(!chrome&&!(docs&&upload&&stage==1))return;
+        if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
         busy=true;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
@@ -100,13 +124,14 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(root==null){note(AssistFeedback.Step.WINDOW_TRANSITION);return;}
             // Chrome can emit an event before the active window has switched. A mismatched
             // or missing root is never traversed; wait for the next event in the same consent window.
-            if(!FormAssistPolicy.matchingWindow(name,value(root.getPackageName()),upload&&stage==1)){
+            String name=value(root.getPackageName());
+            if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,upload&&stage==1)){
                 root.recycle();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
             }
             truncated=false;
             collect(root,nodes,0);
             if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
-            if(docs){pick(nodes,pack);return;}
+            if(!FormAssistPolicy.CHROME.equals(name)){pick(nodes,pack);return;}
             if(stage==1){
                 if(SystemClock.elapsedRealtime()>=pickerDeadline)finish(AssistFeedback.Step.EXPIRED);
                 else note(AssistFeedback.Step.PICKER);
@@ -121,9 +146,10 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             if(!FormAssistPolicy.official(address,secure)){note(AssistFeedback.Step.ORIGIN);return;}
             if(smart){
-                FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(
-                    has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details"),
-                    has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"),stage==2);
+                boolean details=has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details");
+                boolean stickers=has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers");
+                if(stage==0&&!details&&!stickers&&navigate(nodes,pack))return;
+                FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(details,stickers,stage==2);
                 if(next==FormAssistPolicy.SmartAction.FILL)fill(nodes,pack);
                 else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(nodes,pack);
                 else if(stage!=2)note(AssistFeedback.Step.PAGE);
@@ -131,13 +157,36 @@ public final class LocalFormAssistService extends AccessibilityService {
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
         finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
+    private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
+        boolean manager=has(nodes,"項目管理")||has(nodes,"Manage Items");
+        boolean type=has(nodes,"選擇商品類型")||has(nodes,"Select item type");
+        boolean existing=has(nodes,FormAssistPolicy.TITLES[pack])||has(nodes,FormAssistPolicy.SERIES[pack]);
+        FormAssistPolicy.Navigation action=FormAssistPolicy.navigation(manager,type,existing,false,false,navigationStage);
+        if(action==FormAssistPolicy.Navigation.EXISTING){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
+        if(action==FormAssistPolicy.Navigation.WAIT){
+            if(navigationStage>0){note(AssistFeedback.Step.NAV_WAIT);return true;}
+            return false;
+        }
+        // Exact unique actionable node only. No parent guessing or coordinates.
+        AccessibilityNodeInfo target=action==FormAssistPolicy.Navigation.NEW
+            ?uniqueClick(nodes,"新增","New"):uniqueClick(nodes,"貼圖","Stickers");
+        if(target==null){note(AssistFeedback.Step.NEW_BUTTON);return true;}
+        if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
+        if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
+        navigationStage=action==FormAssistPolicy.Navigation.NEW?1:2;
+        note(action==FormAssistPolicy.Navigation.NEW?AssistFeedback.Step.NEW_REQUESTED:AssistFeedback.Step.TYPE_REQUESTED);
+        if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+        return true;
+    }
     private void collect(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,int depth){
         if(root==null)return;
         if(depth>FormAssistPolicy.MAX_DEPTH||out.size()>=FormAssistPolicy.MAX_NODES){truncated=true;root.recycle();return;}
         out.add(root);
         for(int i=0;i<root.getChildCount();i++){
             if(out.size()>=FormAssistPolicy.MAX_NODES){truncated=true;break;}
-            collect(root.getChild(i),out,depth+1);
+            AccessibilityNodeInfo child=root.getChild(i);
+            if(child==null){truncated=true;continue;}
+            collect(child,out,depth+1);
         }
     }
     private static String value(CharSequence v){return v==null?"":v.toString();}

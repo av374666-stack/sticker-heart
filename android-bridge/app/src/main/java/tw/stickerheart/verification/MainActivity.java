@@ -58,8 +58,8 @@ public class MainActivity extends FragmentActivity {
         smart.setText("一鍵智慧販售");
         smart.setOnClickListener(v -> {
             if(checking)return;
-            boolean ready=false;
-            for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i)){ready=true;break;}
+            boolean ready=true;
+            for(int i=0;i<4;i++)if(!LocalFormAssistService.approved(this,i)){ready=false;break;}
             if(ready)showAssist(true);else startAuthorization(true);
         });
         layout.addView(smart);
@@ -227,11 +227,11 @@ public class MainActivity extends FragmentActivity {
             return;
         }
         new android.app.AlertDialog.Builder(this)
-                .setTitle("選擇待送審系列（已核對不重複建立）")
+                .setTitle("選擇待送審系列（請核對未重複建立）")
                 .setItems(FormAssistPolicy.SERIES,(dialog,pack)->{
                     if(!LocalFormAssistService.approved(this,pack)){status.setText("請先完成四套本機授權與 ZIP 準備");return;}
                     android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this).setTitle(FormAssistPolicy.SERIES[pack])
-                        .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容及官方商品；尚不會儲存或送審。")
+                        .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助可開啟新增貼圖表單，但不會儲存、接受條款或送審。")
                         .setNegativeButton("取消",null);
                     if(smartMode){
                         confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));
@@ -375,7 +375,7 @@ public class MainActivity extends FragmentActivity {
                         .setMessage(four ? "四套88張已預檢。LINE_1 交通篇已送審，不重送；軍人日常篇亦排除。LINE_2 宗教16、LINE_3 生活8、LINE_4 神明一40、LINE_5 神明二24。請核對素材與官方待送審商品，售價目標 NT$42 起。交接15分鐘有效；仍需官方上傳及本人確認，尚未送審。"+(mayRemember?"確認後將記住四個唯讀來源；下次授權重新檢查，不必重新選檔。":"") : "已預檢 "+files.size()+" 個 ZIP。僅核准在 Android 系統文件選取器中選取，15 分鐘內有效。開啟官方管理頁後，在既有未送審商品的上傳欄位選擇 StickerBridge 私密 ZIP；請核對商品，不含已販售軍人日常篇。尚未送審。")
                         .setNegativeButton("取消",(d,w)->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
                         .setOnCancelListener(d->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
-                        .setPositiveButton("開啟 LINE 官方頁",(d,w)->{
+                        .setPositiveButton(four?"確認並接續智慧販售":"開啟 LINE 官方頁",(d,w)->{
                             try{
                                 ApprovedZipProvider.clear(this);
                                 File approved=ApprovedZipProvider.directory(this);
@@ -388,7 +388,7 @@ public class MainActivity extends FragmentActivity {
                                 boolean remembered=reused || (four && mayRemember && pendingSources.remember(refs));
                                 refreshAssistReadiness();
                                 status.setText(four ? "剩餘四套已核准交接；尚未正式送審"+(remembered?"\n已記住唯讀原始來源":"\n本次交接有效；未保存來源授權") : "私密 ZIP 已核准交接；尚未上傳或送審");
-                                openLine();
+                                if(four)showAssist(true);else openLine();
                             }catch(Exception e){
                                 ApprovedZipProvider.clear(this);
                                 refreshAssistReadiness();
