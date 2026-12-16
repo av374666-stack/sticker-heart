@@ -39,6 +39,10 @@ public class MainActivity extends FragmentActivity {
         assist.setText("本機填表／上傳輔助（測試）");
         assist.setOnClickListener(v->{if(!checking) showAssist();});
         layout.addView(assist);
+        Button line=new Button(this);
+        line.setTextSize(28);
+        line.setText("LINE 官方管理頁");
+        layout.addView(line);
         assistReadiness=new TextView(this);
         assistReadiness.setTextSize(20);
         layout.addView(assistReadiness);
@@ -56,10 +60,6 @@ public class MainActivity extends FragmentActivity {
             if (authorizedUntil==0 || android.os.SystemClock.elapsedRealtime()>=authorizedUntil) { status.setText("請先完成本機授權"); return; }
             launchPicker(false);
         });
-        Button line=new Button(this);
-        line.setTextSize(28);
-        line.setText("LINE 官方管理頁");
-        layout.addView(line);
         Button clear=new Button(this);
         clear.setTextSize(28);
         clear.setText("清除交接 ZIP／解除記住來源");
