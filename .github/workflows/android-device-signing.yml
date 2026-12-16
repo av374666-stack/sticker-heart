@@ -1,0 +1,115 @@
+name: Android device-owned signing and delivery
+on:
+  push:
+    paths:
+      - 'android-local-signer/**'
+      - 'android-bridge/**'
+      - '.github/workflows/android-device-signing.yml'
+      - '.github/scripts/android-device-signing-emulator.sh'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: stickerbridge-device-${{ github.ref }}
+  # Superseded branch candidates must not block repaired versions; main releases are serialized.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build real unsigned non-debuggable releases and separate bootstrap
+        id: build
+        run: |
+          set -euo pipefail
+          grep -qx 'device-owned' android-bridge/signing/stable-signing-mode
+          grep -qx 'UNPROVISIONED' android-bridge/signing/stable-cert.sha256
+          V=$((200000 + GITHUB_RUN_NUMBER))
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          mkdir -p "$RUNNER_TEMP/local-signer" deliver
+          STICKERBRIDGE_VERSION_CODE="$V" gradle --no-daemon -p android-bridge assembleRelease assembleDebug assembleReleaseAndroidTest
+          cp android-bridge/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/local-signer/fixture0.apk"
+          cp "$RUNNER_TEMP/local-signer/fixture0.apk" deliver/stickerbridge-unsigned.apk
+          cp android-bridge/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/local-signer/legacy.apk"
+          fixture_test="$(find android-bridge/app/build/outputs/apk/androidTest/release -name '*.apk' -print -quit)"
+          test -n "$fixture_test"
+          cp "$fixture_test" "$RUNNER_TEMP/local-signer/bridge-fixture-test.apk"
+          STICKERBRIDGE_VERSION_CODE="$((V+1))" gradle --no-daemon -p android-bridge assembleRelease
+          cp android-bridge/app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/local-signer/fixture1.apk"
+          gradle --no-daemon -p android-local-signer assembleDebug assembleDebugAndroidTest assembleRelease
+          # The delivered custodian must be non-debuggable. This separate, disposable
+          # bootstrap certificate does not sign the stable app or leave the runner.
+          umask 077
+          export BOOT_PASS="$(openssl rand -hex 32)"
+          echo "::add-mask::$BOOT_PASS"
+          keytool -genkeypair -alias bootstrap -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=StickerBridge Local Signer Bootstrap" -storetype PKCS12 -keystore "$RUNNER_TEMP/local-signer/bootstrap.p12" -storepass:env BOOT_PASS -keypass:env BOOT_PASS >/dev/null 2>&1
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" sign --ks "$RUNNER_TEMP/local-signer/bootstrap.p12" --ks-pass env:BOOT_PASS --key-pass env:BOOT_PASS --ks-key-alias bootstrap --out deliver/StickerBridge_Secure_Updater_bootstrap.apk android-local-signer/app/build/outputs/apk/release/app-release-unsigned.apk
+          rm -f "$RUNNER_TEMP/local-signer/bootstrap.p12"
+          unset BOOT_PASS
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose deliver/StickerBridge_Secure_Updater_bootstrap.apk
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging deliver/StickerBridge_Secure_Updater_bootstrap.apk > "$RUNNER_TEMP/local-signer/bootstrap.txt"
+          grep -q "package: name='tw.stickerheart.localsigner'" "$RUNNER_TEMP/local-signer/bootstrap.txt"
+          ! grep -q '^application-debuggable' "$RUNNER_TEMP/local-signer/bootstrap.txt"
+          AAPT="$ANDROID_HOME/build-tools/35.0.0/aapt"
+          "$AAPT" dump badging deliver/stickerbridge-unsigned.apk > "$RUNNER_TEMP/local-signer/unsigned.txt"
+          grep -q "package: name='tw.stickerheart.verification.stable' versionCode='$V'" "$RUNNER_TEMP/local-signer/unsigned.txt"
+          ! grep -q '^application-debuggable' "$RUNNER_TEMP/local-signer/unsigned.txt"
+          ! "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify deliver/stickerbridge-unsigned.apk
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Sign on Android, restore backup, and install two versions under one identity
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          script: bash .github/scripts/android-device-signing-emulator.sh "${{ steps.build.outputs.version }}"
+      - name: Publish only unsigned source and bootstrap, no fixture key or signed fixture
+        uses: actions/upload-artifact@v4
+        with:
+          name: stickerbridge-device-delivery-${{ steps.build.outputs.version }}
+          path: deliver/
+          if-no-files-found: error
+          retention-days: 30
+      - name: Remove signed fixtures
+        if: always()
+        run: rm -rf "$RUNNER_TEMP/local-signer"
+  publish_unsigned:
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: stickerbridge-device-delivery-${{ needs.verify.outputs.version }}
+          path: deliver
+      - name: Publish unsigned source to the exact repository only after tests
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.verify.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY" = 'av374666-stack/sticker-heart'
+          TAG="stickerbridge-device-$V"
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo 'Existing immutable-by-policy release; no overwrite'; exit 0; fi
+          gh release create "$TAG" deliver/stickerbridge-unsigned.apk deliver/StickerBridge_Secure_Updater_bootstrap.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "StickerBridge device signing source $V" --notes 'Verified unsigned source for local device signing. Bootstrap is a separate installer, not the permanent signed app. Do not install the unsigned APK directly. No private signing material is present.' --latest=false

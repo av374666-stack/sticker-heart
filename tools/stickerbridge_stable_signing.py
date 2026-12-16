@@ -43,6 +43,8 @@ def verify_apk(apk, sdk_tools, expected_pin, expected_version):
 def main():
     if os.environ.get("GITHUB_REF")!="refs/heads/main":
         raise SystemExit("Stable signing is restricted to main")
+    if (ROOT/"android-bridge/signing/stable-signing-mode").read_text().strip()!="server-owned":
+        raise SystemExit("Server-owned signing is not selected; never rotate a device-owned identity")
     expected=pin_value()
     # One monotonically increasing release stream; run retries retain the same code.
     version=1000+int(os.environ["GITHUB_RUN_NUMBER"])
@@ -79,3 +81,4 @@ def main():
         (output/"release-evidence.json").write_text(json.dumps(evidence,indent=2)+"\n")
         print("Verified pinned certificate, package, version, non-debuggable APK and SHA-256.")
 if __name__=="__main__":main()
+

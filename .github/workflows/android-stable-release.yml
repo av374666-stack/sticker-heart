@@ -27,11 +27,11 @@ jobs:
         env:
           HAS_SIGNING_SECRET: ${{ secrets.STICKERBRIDGE_SIGNING_BUNDLE != '' }}
         run: |
-          if grep -Eq '^[a-fA-F0-9]{64}$' android-bridge/signing/stable-cert.sha256 && [ "$HAS_SIGNING_SECRET" = "true" ]; then
+          if grep -qx 'server-owned' android-bridge/signing/stable-signing-mode && grep -Eq '^[a-fA-F0-9]{64}$' android-bridge/signing/stable-cert.sha256 && [ "$HAS_SIGNING_SECRET" = "true" ]; then
             echo 'ready=true' >> "$GITHUB_OUTPUT"
           else
             echo 'ready=false' >> "$GITHUB_OUTPUT"
-            echo 'BLOCKED — fixed signing is not provisioned; no production APK will be built or uploaded.' >> "$GITHUB_STEP_SUMMARY"
+            echo 'BLOCKED — server-owned signing is not selected or provisioned; no centrally signed APK will be built or uploaded.' >> "$GITHUB_STEP_SUMMARY"
           fi
   sign:
     needs: readiness
@@ -63,3 +63,4 @@ jobs:
           path: android-bridge/stable-output/
           if-no-files-found: error
           retention-days: 30
+
