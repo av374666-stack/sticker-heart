@@ -156,7 +156,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(reviewObserved(nodes,pack)){
                     if(new SaleCheckpoint(this).observeReview(pack))finish(AssistFeedback.Step.REVIEW_OBSERVED);
                     else finish(AssistFeedback.Step.CHECKPOINT_ERROR);
-                }else note(AssistFeedback.Step.REVIEW_WAIT);
+                }else note(new SaleCheckpoint(this).uncertain(pack)?AssistFeedback.Step.FILE_REVIEW_WAIT:AssistFeedback.Step.REVIEW_WAIT);
                 return;
             }
             if(smart){
@@ -409,11 +409,22 @@ public final class LocalFormAssistService extends AccessibilityService {
         SaleCheckpoint checkpoint=new SaleCheckpoint(this);
         if(checkpoint.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
         if(!checkpoint.beforeFileRequest(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
-        // The selector is a request to Android, never proof of an upload or submission.
-        pending=-1;
+        // Disable all write and picker actions before dispatch. The busy guard also
+        // prevents reentrant accessibility callbacks from observing an intermediate state.
+        // The persistent uncertainty bit remains set even if Android rejects the click.
+        boolean follow=smart;
+        verifyOnly=true; smart=false; upload=false; stage=0; navigationStage=0; pickerDeadline=0;
         boolean clicked=button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
-        AssistFeedback.Step outcome=clicked?AssistFeedback.Step.FILE_REQUESTED:AssistFeedback.Step.ACTION_FAILED;
-        finish(outcome);
-        Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
+        if(FormAssistPolicy.followReviewAfterPicker(follow,clicked,SystemClock.elapsedRealtime(),expires)){
+            // Same original consent deadline, same series, Chrome only. No click or replay
+            // can be reached from verifyOnly; observing review still requires the exact card.
+            note(AssistFeedback.Step.FILE_REVIEW_WAIT);
+            scheduleScan();
+            Toast.makeText(this,AssistFeedback.Step.FILE_REVIEW_WAIT.message,Toast.LENGTH_LONG).show();
+        }else{
+            AssistFeedback.Step outcome=clicked?AssistFeedback.Step.FILE_REQUESTED:AssistFeedback.Step.ACTION_FAILED;
+            finish(outcome);
+            Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
+        }
     }
 }

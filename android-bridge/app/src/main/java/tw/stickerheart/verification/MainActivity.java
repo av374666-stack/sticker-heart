@@ -297,7 +297,7 @@ public class MainActivity extends FragmentActivity {
         }
         android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this)
             .setTitle((resumed?"接續｜":"")+FormAssistPolicy.SERIES[pack])
-            .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助不會儲存、接受條款或送審。")
+            .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助不會儲存、接受條款或送審。智慧模式選取 ZIP 後，在原授權期限內只唯讀核對指定商品，不會再選檔。")
             .setNegativeButton("取消",null);
         if(smartMode){
             confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));

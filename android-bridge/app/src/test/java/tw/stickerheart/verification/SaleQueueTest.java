@@ -10,6 +10,14 @@ public class SaleQueueTest {
   assertEquals(-1,SaleCheckpoint.next(0,1,1,0));
   assertEquals(1,SaleCheckpoint.next(-1,2,0,0));
  }
+ @Test public void pickerDispatchCanOnlyContinueReadOnlyWithinOriginalSmartConsent(){
+  assertTrue(FormAssistPolicy.followReviewAfterPicker(true,true,100,200));
+  assertFalse(FormAssistPolicy.followReviewAfterPicker(false,true,100,200));
+  assertFalse(FormAssistPolicy.followReviewAfterPicker(true,false,100,200));
+  assertFalse(FormAssistPolicy.followReviewAfterPicker(true,true,200,200));
+  assertFalse(FormAssistPolicy.followReviewAfterPicker(true,true,201,200));
+  assertFalse(FormAssistPolicy.followReviewAfterPicker(true,true,-1,200));
+ }
  @Test public void exactReviewStatusIsNotEditingOrAReceipt(){
   assertTrue(FormAssistPolicy.reviewLabel("審查中"));
   assertFalse(FormAssistPolicy.reviewLabel("編輯中"));
