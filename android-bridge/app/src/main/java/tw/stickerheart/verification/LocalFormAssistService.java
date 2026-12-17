@@ -117,6 +117,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         note(AssistFeedback.Step.QUEUE_REVIEW_WAIT);
         return true;
     }
+    static synchronized void browserLaunchFailed(){finish(AssistFeedback.Step.BROWSER_LAUNCH_FAILED);}
     static synchronized void disarm(){finish(AssistFeedback.Step.CANCELLED);}
     @Override public void onInterrupt(){finish(AssistFeedback.Step.INTERRUPTED);}
     @Override public void onDestroy(){

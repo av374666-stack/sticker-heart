@@ -192,7 +192,7 @@ public class MainActivity extends FragmentActivity {
         if(!assistEnabled()){status.setText("本機輔助未連線；無法唯讀核對");return;}
         LocalFormAssistService.armReview(pack);
         refreshAssistReadiness();
-        openLine();
+        openLine(true);
     }
     private void offerQueueReview(boolean offerPrepare){
         int requested=checkpoint.reviewTargets();
@@ -205,7 +205,7 @@ public class MainActivity extends FragmentActivity {
             .setPositiveButton("開始唯讀核對",(d,w)->{
                 if(!assistEnabled()){status.setText("本機輔助未連線；未操作官方頁");return;}
                 if(!LocalFormAssistService.armReviewQueue(this,requested)){refreshAssistReadiness();return;}
-                refreshAssistReadiness();openLine();
+                refreshAssistReadiness();openLine(true);
             })
             .setNegativeButton("取消",null);
         if(offerPrepare)dialog.setNeutralButton("準備其他待處理系列",(d,w)->startAuthorization(true));
@@ -240,7 +240,7 @@ public class MainActivity extends FragmentActivity {
         }
         if(smartMode)LocalFormAssistService.armSmart(pack);else LocalFormAssistService.arm(pack,uploadMode);
         refreshAssistReadiness();
-        if(newSeries)openLine();else resumeChrome();
+        if(newSeries)openLine(true);else resumeChrome();
     }
     private void showAssist(){showAssist(false);}
     private void showAssist(boolean smartMode) {
@@ -331,23 +331,34 @@ public class MainActivity extends FragmentActivity {
         }
         confirm.show();
     }
-    private void resumeChrome() {
-        Intent existing=getPackageManager().getLaunchIntentForPackage("com.android.chrome");
-        if(existing==null) {
-            LocalFormAssistService.disarm();
-            status.setText("本機輔助目前僅支援 Chrome；未修改任何官方資料");
-            refreshAssistReadiness();
-            return;
-        }
-        startActivity(existing);
-    }
-    private void openLine() {
-        try {
+    private void resumeChrome(){launchOfficial(true,true);}
+    private void openLine(){openLine(false);}
+    private void openLine(boolean armed){launchOfficial(armed,false);}
+    private void launchOfficial(boolean armed,boolean resume){
+        // Manual entry must never inherit a previously armed write or upload.
+        if(!armed)LocalFormAssistService.disarm();
+        try{
+            Intent existing=getPackageManager().getLaunchIntentForPackage(FormAssistPolicy.CHROME);
+            FormAssistPolicy.BrowserRoute route=FormAssistPolicy.browserRoute(existing!=null,armed,resume);
+            if(route==FormAssistPolicy.BrowserRoute.BLOCK){
+                LocalFormAssistService.browserLaunchFailed();
+                status.setText("本機輔助僅支援 Chrome；已停止，未操作官方資料");
+                refreshAssistReadiness();return;
+            }
+            if(route==FormAssistPolicy.BrowserRoute.RESUME_CHROME){startActivity(existing);return;}
             Intent line=new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"));
-            if(getPackageManager().getLaunchIntentForPackage(FormAssistPolicy.CHROME)!=null)line.setPackage(FormAssistPolicy.CHROME);
+            if(route==FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL){
+                line.setPackage(FormAssistPolicy.CHROME);
+                // Android's browser intent requests reuse of the calling app's own tab.
+                // Browsers may ignore the hint; never close other tabs or bypass origin checks.
+                line.putExtra(android.provider.Browser.EXTRA_APPLICATION_ID,getPackageName());
+            }
             startActivity(line);
+        }catch(android.content.ActivityNotFoundException|SecurityException e){
+            if(armed)LocalFormAssistService.browserLaunchFailed();
+            status.setText("無法開啟 LINE 官方網站；未繼續操作，原資料保留");
+            refreshAssistReadiness();
         }
-        catch (android.content.ActivityNotFoundException e) { status.setText("找不到可開啟 LINE 官方網站的瀏覽器"); }
     }
     private String sourceName(Uri uri) {
         String name=null;
