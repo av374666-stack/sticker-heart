@@ -15,6 +15,10 @@ final class SaleCheckpoint {
     int observedMask(){return prefs.getInt("observed_review",0)&15;}
     boolean uncertain(int pack){return uncertain(uncertainMask(),pack);}
     boolean observed(int pack){return uncertain(observedMask(),pack);}
+    int reviewTargets(){return reviewTargets(15,uncertainMask(),observedMask());}
+    // Restrict a fresh read-only queue to explicitly requested, still unresolved packs.
+    static int reviewTargets(int requested,int uncertain,int observed){return requested&uncertain&~observed&15;}
+    static int firstTarget(int mask){for(int i=0;i<4;i++)if((mask&(1<<i))!=0)return i;return -1;}
     int next(int approvedMask){return next(selected(),approvedMask,uncertainMask(),observedMask());}
     static int next(int selected,int approved,int uncertain,int observed){
         int eligible=approved&~(uncertain|observed)&15;

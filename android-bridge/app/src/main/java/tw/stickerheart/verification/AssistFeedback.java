@@ -17,6 +17,8 @@ final class AssistFeedback {
         EXISTING_REQUESTED("已請求開啟唯一匹配的編輯中草稿；未儲存或送審"),
         UPLOAD_UNCERTAIN("先前 ZIP 選取結果尚未核對；已停止防止重複上傳"),
         FILE_REVIEW_WAIT("已請求選取 ZIP；唯讀等待官方審查狀態，尚未核驗上傳或送審"),
+        QUEUE_REVIEW_WAIT("集中唯讀核對待確認系列；未辨識者仍禁止重複上傳"),
+        QUEUE_REVIEW_DONE("已核對本次待確認商品的明確審查狀態；不是官方回執"),
         REVIEW_WAIT("唯讀核對：等待指定商品的明確審查中狀態"),
         REVIEW_OBSERVED("已辨識指定商品顯示審查中；非官方回執，禁止重送"),
         CHECKPOINT_ERROR("無法保存安全續接紀錄；未操作"),

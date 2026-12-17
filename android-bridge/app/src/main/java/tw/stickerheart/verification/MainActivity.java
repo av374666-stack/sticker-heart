@@ -61,7 +61,7 @@ public class MainActivity extends FragmentActivity {
         smart.setOnClickListener(v -> {
             if(checking)return;
             int remaining=15&~(checkpoint.uncertainMask()|checkpoint.observedMask());
-            if(remaining==0||checkpoint.next(approvedMask())>=0)showAssist(true);else startAuthorization(true);
+            if(remaining==0||checkpoint.next(approvedMask())>=0||checkpoint.reviewTargets()!=0)showAssist(true);else startAuthorization(true);
         });
         layout.addView(smart);
         Button assist=new Button(this);
@@ -194,6 +194,24 @@ public class MainActivity extends FragmentActivity {
         refreshAssistReadiness();
         openLine();
     }
+    private void offerQueueReview(boolean offerPrepare){
+        int requested=checkpoint.reviewTargets();
+        if(requested==0){choosePack(true);return;}
+        StringBuilder names=new StringBuilder();
+        for(int i=0;i<4;i++)if((requested&(1<<i))!=0)names.append("\n").append(FormAssistPolicy.SERIES[i]);
+        android.app.AlertDialog.Builder dialog=new android.app.AlertDialog.Builder(this)
+            .setTitle("集中核對待確認系列")
+            .setMessage("僅讀取官方管理頁下列商品的明確審查狀態，不選檔、不修改、不送審，不需要重新核准 ZIP。"+names+queueSummary())
+            .setPositiveButton("開始唯讀核對",(d,w)->{
+                if(!assistEnabled()){status.setText("本機輔助未連線；未操作官方頁");return;}
+                if(!LocalFormAssistService.armReviewQueue(this,requested)){refreshAssistReadiness();return;}
+                refreshAssistReadiness();openLine();
+            })
+            .setNegativeButton("取消",null);
+        if(offerPrepare)dialog.setNeutralButton("準備其他待處理系列",(d,w)->startAuthorization(true));
+        else dialog.setNeutralButton("選擇其他系列",(d,w)->choosePack(true));
+        dialog.show();
+    }
     private void refreshAssistReadiness(){
         if(assistReadiness==null)return;
         int ready=0;
@@ -259,6 +277,10 @@ public class MainActivity extends FragmentActivity {
                 confirmPack(next,true,true);
                 return;
             }
+            if(checkpoint.reviewTargets()!=0){
+                offerQueueReview((15&~(checkpoint.uncertainMask()|checkpoint.observedMask()))!=0);
+                return;
+            }
             new android.app.AlertDialog.Builder(this).setTitle("四套進度核對")
                 .setMessage("無可直接續接的已核准系列。曾請求 ZIP 的商品需核對官方狀態；曾辨識審查中的商品不再操作。"+queueSummary())
                 .setPositiveButton("核對或選擇系列",(x,y)->choosePack(true))
@@ -301,7 +323,8 @@ public class MainActivity extends FragmentActivity {
             .setNegativeButton("取消",null);
         if(smartMode){
             confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));
-            if(resumed)confirm.setNeutralButton("選擇其他系列",(x,y)->choosePack(true));
+            if(resumed)confirm.setNeutralButton(checkpoint.reviewTargets()!=0?"核對待確認系列":"選擇其他系列",
+                (x,y)->{if(checkpoint.reviewTargets()!=0)offerQueueReview(false);else choosePack(true);});
         }else{
             confirm.setNeutralButton("輔助選取 ZIP",(x,y)->startAssist(pack,true))
                 .setPositiveButton("輔助填入空白資料",(x,y)->startAssist(pack,false));

@@ -19,6 +19,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile boolean upload;
     private static volatile boolean smart;
     private static volatile boolean verifyOnly;
+    private static volatile int reviewQueue;
     private static volatile int stage;
     private static volatile int navigationStage;
     private static LocalFormAssistService liveService;
@@ -45,7 +46,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
-        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;
+        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;reviewQueue=0;
         if(liveService!=null)liveService.scanHandler.removeCallbacks(liveService.scanTick);
     }
     private static volatile boolean connected;
@@ -88,7 +89,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
         if(liveService!=null)liveService.scheduleScan();
     }
@@ -102,6 +103,15 @@ public final class LocalFormAssistService extends AccessibilityService {
         arm(pack,false);
         verifyOnly=true;
         note(AssistFeedback.Step.REVIEW_WAIT);
+    }
+    static synchronized boolean armReviewQueue(android.content.Context ctx,int requested){
+        int mask=new SaleCheckpoint(ctx).reviewTargets()&requested;
+        int first=SaleCheckpoint.firstTarget(mask);
+        if(first<0)return false;
+        arm(first,false);
+        verifyOnly=true;reviewQueue=mask;
+        note(AssistFeedback.Step.QUEUE_REVIEW_WAIT);
+        return true;
     }
     static synchronized void disarm(){finish(AssistFeedback.Step.CANCELLED);}
     @Override public void onInterrupt(){finish(AssistFeedback.Step.INTERRUPTED);}
@@ -153,6 +163,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             if(!FormAssistPolicy.official(address,secure)){note(AssistFeedback.Step.ORIGIN);return;}
             if(verifyOnly){
+                if(reviewQueue!=0){observeQueue(nodes);return;}
                 if(reviewObserved(nodes,pack)){
                     if(new SaleCheckpoint(this).observeReview(pack))finish(AssistFeedback.Step.REVIEW_OBSERVED);
                     else finish(AssistFeedback.Step.CHECKPOINT_ERROR);
@@ -174,6 +185,22 @@ public final class LocalFormAssistService extends AccessibilityService {
             }else if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
         finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+    }
+    /** Never navigates, clicks or extends consent. Each card must pass the same
+     * exact independent check; unresolved packs remain guarded across restarts. */
+    private void observeQueue(List<AccessibilityNodeInfo> nodes){
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        int mask=SaleCheckpoint.reviewTargets(reviewQueue,state.uncertainMask(),state.observedMask());
+        for(int pack=0;pack<4;pack++){
+            if((mask&(1<<pack))==0)continue;
+            if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
+            if(!reviewObserved(nodes,pack))continue;
+            if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
+            if(!state.observeReview(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
+        }
+        reviewQueue=SaleCheckpoint.reviewTargets(reviewQueue,state.uncertainMask(),state.observedMask());
+        if(reviewQueue==0)finish(AssistFeedback.Step.QUEUE_REVIEW_DONE);
+        else{pending=SaleCheckpoint.firstTarget(reviewQueue);note(AssistFeedback.Step.QUEUE_REVIEW_WAIT);}
     }
     /** Read-only: match one exact title and a review status within the same bounded item card. */
     private boolean reviewObserved(List<AccessibilityNodeInfo> nodes,int pack){
