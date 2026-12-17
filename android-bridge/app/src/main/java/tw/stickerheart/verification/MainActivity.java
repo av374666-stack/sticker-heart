@@ -60,9 +60,8 @@ public class MainActivity extends FragmentActivity {
         smart.setText("一鍵智慧販售");
         smart.setOnClickListener(v -> {
             if(checking)return;
-            boolean ready=true;
-            for(int i=0;i<4;i++)if(!LocalFormAssistService.approved(this,i)){ready=false;break;}
-            if(ready)showAssist(true);else startAuthorization(true);
+            int remaining=15&~(checkpoint.uncertainMask()|checkpoint.observedMask());
+            if(remaining==0||checkpoint.next(approvedMask())>=0)showAssist(true);else startAuthorization(true);
         });
         layout.addView(smart);
         Button assist=new Button(this);
@@ -179,13 +178,29 @@ public class MainActivity extends FragmentActivity {
         return LocalFormAssistService.connectionState(this);
     }
     private boolean assistEnabled(){return assistState()==AssistConnectionState.READY;}
+    private int approvedMask(){
+        int mask=0;
+        for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))mask|=1<<i;
+        return mask;
+    }
+    private String queueSummary(){
+        int observed=Integer.bitCount(checkpoint.observedMask());
+        int uncertain=Integer.bitCount(checkpoint.uncertainMask()&~checkpoint.observedMask());
+        return "\n四套：畫面審查中 "+observed+"/4｜待核對 "+uncertain+"｜待處理 "+(4-observed-uncertain);
+    }
+    private void verifyReview(int pack){
+        if(!assistEnabled()){status.setText("本機輔助未連線；無法唯讀核對");return;}
+        LocalFormAssistService.armReview(pack);
+        refreshAssistReadiness();
+        openLine();
+    }
     private void refreshAssistReadiness(){
         if(assistReadiness==null)return;
         int ready=0;
         for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))ready++;
         assistReadiness.setText("本機輔助 "+assistState().message+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
             +LocalFormAssistService.result().message
-            +(checkpoint.selected()>=0?"\n續接系列："+FormAssistPolicy.SERIES[checkpoint.selected()]+(checkpoint.uncertain(checkpoint.selected())?"（上傳結果待核對）":""):""));
+            +(checkpoint.selected()>=0?"\n續接系列："+FormAssistPolicy.SERIES[checkpoint.selected()]:"")+queueSummary());
     }
     private void startAssist(int pack,boolean uploadMode){startAssist(pack,uploadMode,false);}
     private void startAssist(int pack,boolean uploadMode,boolean smartMode){
@@ -197,15 +212,17 @@ public class MainActivity extends FragmentActivity {
             status.setText("指定 ZIP 核准已失效；未操作官方頁");
             refreshAssistReadiness();return;
         }
+        if(checkpoint.observed(pack)){status.setText("此套曾顯示審查中，禁止再送");return;}
         if((smartMode||uploadMode)&&checkpoint.uncertain(pack)){
             status.setText("此套上傳結果待核對，未重複操作");refreshAssistReadiness();return;
         }
+        boolean newSeries=smartMode&&checkpoint.selected()!=pack;
         if(smartMode&&!checkpoint.select(pack)){
             status.setText("無法安全保存續接紀錄；未操作官方頁");return;
         }
         if(smartMode)LocalFormAssistService.armSmart(pack);else LocalFormAssistService.arm(pack,uploadMode);
         refreshAssistReadiness();
-        resumeChrome();
+        if(newSeries)openLine();else resumeChrome();
     }
     private void showAssist(){showAssist(false);}
     private void showAssist(boolean smartMode) {
@@ -235,17 +252,17 @@ public class MainActivity extends FragmentActivity {
                 .show();
             return;
         }
-        if(smartMode&&checkpoint.selected()>=0&&LocalFormAssistService.approved(this,checkpoint.selected())){
-            int pack=checkpoint.selected();
-            if(checkpoint.uncertain(pack)){
-                new android.app.AlertDialog.Builder(this).setTitle("上傳結果等待核對")
-                    .setMessage(FormAssistPolicy.SERIES[pack]+" 曾請求選取 ZIP，尚未核驗實際上傳。不得自動重送。請在 LINE 官方頁核對。")
-                    .setPositiveButton("核對官方頁",(d,w)->openLine())
-                    .setNeutralButton("選擇其他系列",(d,w)->choosePack(true))
-                    .setNegativeButton("取消",null).show();
-            }else{
-                confirmPack(pack,true,true);
+        if(smartMode){
+            int next=checkpoint.next(approvedMask());
+            if(next>=0){
+                // Resume the last safe item or automatically suggest the next eligible pack.
+                confirmPack(next,true,true);
+                return;
             }
+            new android.app.AlertDialog.Builder(this).setTitle("四套進度核對")
+                .setMessage("無可直接續接的已核准系列。曾請求 ZIP 的商品需核對官方狀態；曾辨識審查中的商品不再操作。"+queueSummary())
+                .setPositiveButton("核對或選擇系列",(x,y)->choosePack(true))
+                .setNegativeButton("取消",null).show();
             return;
         }
         choosePack(smartMode);
@@ -257,19 +274,26 @@ public class MainActivity extends FragmentActivity {
             .setNegativeButton("取消",null).show();
     }
     private void confirmPack(int pack,boolean smartMode,boolean resumed){
-        if(!LocalFormAssistService.approved(this,pack)){
-            status.setText("指定 ZIP 核准已失效；未操作官方頁");return;
+        if(checkpoint.observed(pack)){
+            new android.app.AlertDialog.Builder(this).setTitle(FormAssistPolicy.SERIES[pack]+"｜已辨識審查中")
+                .setMessage("這是曾在官方畫面辨識到的狀態，不是 LINE 官方回執。為避免重複送審，停止修改。")
+                .setPositiveButton("唯讀核對",(d,w)->verifyReview(pack))
+                .setNegativeButton("取消",null).show();
+            return;
         }
         if(checkpoint.uncertain(pack)){
             // No repeat without the owner's explicit check of the official upload page.
             new android.app.AlertDialog.Builder(this)
                 .setTitle(FormAssistPolicy.SERIES[pack]+"｜上傳結果待核對")
                 .setMessage("請先在 LINE 官方頁確認指定草稿。只有您已確認此套尚未上傳、也未送審，才可重啟上傳輔助。")
-                .setPositiveButton("開啟官方頁",(d,w)->openLine())
+                .setPositiveButton("唯讀核對官方頁",(d,w)->verifyReview(pack))
                 .setNeutralButton("確認尚未上傳",(d,w)->{
                     if(checkpoint.ownerVerifiedNoUpload(pack))confirmPack(pack,smartMode,false);
                 }).setNegativeButton("取消",null).show();
             return;
+        }
+        if(!LocalFormAssistService.approved(this,pack)){
+            status.setText("指定 ZIP 核准已失效；未操作官方頁");return;
         }
         android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this)
             .setTitle((resumed?"接續｜":"")+FormAssistPolicy.SERIES[pack])

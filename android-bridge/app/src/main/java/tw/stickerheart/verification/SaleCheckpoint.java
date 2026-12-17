@@ -11,16 +11,30 @@ final class SaleCheckpoint {
     boolean select(int pack){
         return FormAssistPolicy.validPack(pack)&&prefs.edit().putInt("selected",pack).commit();
     }
-    boolean uncertain(int pack){return uncertain(prefs.getInt("uncertain",0),pack);}
+    int uncertainMask(){return prefs.getInt("uncertain",0)&15;}
+    int observedMask(){return prefs.getInt("observed_review",0)&15;}
+    boolean uncertain(int pack){return uncertain(uncertainMask(),pack);}
+    boolean observed(int pack){return uncertain(observedMask(),pack);}
+    int next(int approvedMask){return next(selected(),approvedMask,uncertainMask(),observedMask());}
+    static int next(int selected,int approved,int uncertain,int observed){
+        int eligible=approved&~(uncertain|observed)&15;
+        if(FormAssistPolicy.validPack(selected)&&(eligible&(1<<selected))!=0)return selected;
+        for(int i=0;i<4;i++)if((eligible&(1<<i))!=0)return i;
+        return -1;
+    }
+    boolean observeReview(int pack){
+        if(!FormAssistPolicy.validPack(pack))return false;
+        return prefs.edit().putInt("observed_review",mark(observedMask(),pack)).commit();
+    }
     static boolean uncertain(int mask,int pack){return FormAssistPolicy.validPack(pack)&&(mask&(1<<pack))!=0;}
     static int mark(int mask,int pack){return FormAssistPolicy.validPack(pack)?mask|(1<<pack):mask;}
     static int clear(int mask,int pack){return FormAssistPolicy.validPack(pack)?mask&~(1<<pack):mask;}
     /** Save before dispatch. A killed process must not silently repeat an ambiguous upload. */
     boolean beforeFileRequest(int pack){
-        if(!FormAssistPolicy.validPack(pack)||uncertain(pack))return false;
+        if(!FormAssistPolicy.validPack(pack)||uncertain(pack)||observed(pack))return false;
         return prefs.edit().putInt("uncertain",mark(prefs.getInt("uncertain",0),pack)).commit();
     }
     boolean ownerVerifiedNoUpload(int pack){
-        return FormAssistPolicy.validPack(pack)&&prefs.edit().putInt("uncertain",clear(prefs.getInt("uncertain",0),pack)).commit();
+        return FormAssistPolicy.validPack(pack)&&!observed(pack)&&prefs.edit().putInt("uncertain",clear(prefs.getInt("uncertain",0),pack)).commit();
     }
 }

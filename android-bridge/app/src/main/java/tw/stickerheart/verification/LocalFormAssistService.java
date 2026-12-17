@@ -18,6 +18,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile long expires;
     private static volatile boolean upload;
     private static volatile boolean smart;
+    private static volatile boolean verifyOnly;
     private static volatile int stage;
     private static volatile int navigationStage;
     private static LocalFormAssistService liveService;
@@ -87,7 +88,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
         if(liveService!=null)liveService.scheduleScan();
     }
@@ -95,6 +96,12 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!FormAssistPolicy.validPack(pack))return;
         arm(pack,true);
         smart=true;
+    }
+    static synchronized void armReview(int pack){
+        if(!FormAssistPolicy.validPack(pack))return;
+        arm(pack,false);
+        verifyOnly=true;
+        note(AssistFeedback.Step.REVIEW_WAIT);
     }
     static synchronized void disarm(){finish(AssistFeedback.Step.CANCELLED);}
     @Override public void onInterrupt(){finish(AssistFeedback.Step.INTERRUPTED);}
@@ -114,7 +121,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(busy||!FormAssistPolicy.validPack(pack))return;
         if(connectionState(this)!=AssistConnectionState.READY){finish(AssistFeedback.Step.CONNECTION_LOST);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
-        if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
+        if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
         busy=true;
         AccessibilityNodeInfo root=null;
@@ -145,7 +152,15 @@ public final class LocalFormAssistService extends AccessibilityService {
                     &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
             }
             if(!FormAssistPolicy.official(address,secure)){note(AssistFeedback.Step.ORIGIN);return;}
+            if(verifyOnly){
+                if(reviewObserved(nodes,pack)){
+                    if(new SaleCheckpoint(this).observeReview(pack))finish(AssistFeedback.Step.REVIEW_OBSERVED);
+                    else finish(AssistFeedback.Step.CHECKPOINT_ERROR);
+                }else note(AssistFeedback.Step.REVIEW_WAIT);
+                return;
+            }
             if(smart){
+                if(new SaleCheckpoint(this).observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
                 boolean details=has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details");
                 boolean stickers=has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers");
                 if(stage==0&&!details&&!stickers&&navigate(nodes,pack))return;
@@ -159,6 +174,40 @@ public final class LocalFormAssistService extends AccessibilityService {
             }else if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
         finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+    }
+    /** Read-only: match one exact title and a review status within the same bounded item card. */
+    private boolean reviewObserved(List<AccessibilityNodeInfo> nodes,int pack){
+        if(!(has(nodes,"項目管理")||has(nodes,"Manage Items")))return false;
+        if(has(nodes,"貼圖詳細內容")||has(nodes,"編輯貼圖")||has(nodes,"Sticker Details")||has(nodes,"Edit Stickers"))return false;
+        AccessibilityNodeInfo title=null;
+        for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.TITLES[pack])){
+            if(title!=null)return false;title=n;
+        }
+        if(title==null)return false;
+        AccessibilityNodeInfo scope=title.getParent();
+        try{
+            for(int level=0;scope!=null&&level<3;level++){
+                ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+                try{
+                    if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return false;
+                    int titles=0,reviews=0,editing=0,previews=0;
+                    boolean other=false;
+                    for(AccessibilityNodeInfo n:local){
+                        if(exact(n,FormAssistPolicy.TITLES[pack]))titles++;
+                        if(visible(n)&&(FormAssistPolicy.reviewLabel(value(n.getText()))||FormAssistPolicy.reviewLabel(value(n.getContentDescription()))))reviews++;
+                        if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
+                        if(n.isClickable()&&(exact(n,"預覽")||exact(n,"Preview")))previews++;
+                        for(int i=0;i<4;i++)if(i!=pack&&(exact(n,FormAssistPolicy.TITLES[i])||exact(n,FormAssistPolicy.SERIES[i])))other=true;
+                        if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇"))other=true;
+                    }
+                    if(FormAssistPolicy.reviewCardAllowed(titles,reviews,editing,previews,other))return true;
+                    if(other||titles>1||reviews>1||editing>0||previews>1)return false;
+                }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+                AccessibilityNodeInfo parent=scope.getParent();
+                scope.recycle();scope=parent;
+            }
+            return false;
+        }finally{if(scope!=null)scope.recycle();}
     }
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
         boolean manager=has(nodes,"項目管理")||has(nodes,"Manage Items");
@@ -323,7 +372,9 @@ public final class LocalFormAssistService extends AccessibilityService {
         return count==1;
     }
     private void launchPicker(List<AccessibilityNodeInfo> nodes,int pack){
-        if(new SaleCheckpoint(this).uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(state.observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
+        if(state.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
         String title=FormAssistPolicy.TITLES[pack], count=Integer.toString(FormAssistPolicy.COUNTS[pack]);
         String status=has(nodes,"編輯中")?"編輯中":has(nodes,"Editing")?"Editing":"";
         if(!(has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"))){note(AssistFeedback.Step.PAGE);return;}

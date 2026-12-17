@@ -16,6 +16,8 @@ final class AssistFeedback {
         EXISTING_DRAFT("發現同名商品，禁止再新增；等待核對唯一草稿"),
         EXISTING_REQUESTED("已請求開啟唯一匹配的編輯中草稿；未儲存或送審"),
         UPLOAD_UNCERTAIN("先前 ZIP 選取結果尚未核對；已停止防止重複上傳"),
+        REVIEW_WAIT("唯讀核對：等待指定商品的明確審查中狀態"),
+        REVIEW_OBSERVED("已辨識指定商品顯示審查中；非官方回執，禁止重送"),
         CHECKPOINT_ERROR("無法保存安全續接紀錄；未操作"),
         NAV_WAIT("等待官方新增表單；不重複點擊"),
         INTERRUPTED("Android 中斷輔助；已停止，素材仍保留"),

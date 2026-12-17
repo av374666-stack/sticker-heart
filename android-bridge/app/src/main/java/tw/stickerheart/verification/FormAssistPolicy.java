@@ -46,6 +46,13 @@ final class FormAssistPolicy {
     static boolean draftCardAllowed(int titleMatches,int editingMatches,int editActions,boolean otherSeries){
         return titleMatches==1&&editingMatches==1&&editActions==1&&!otherSeries;
     }
+    // Narrow exact labels only; screen observation is not a LINE-issued receipt.
+    static boolean reviewLabel(String label){
+        return "審查中".equals(label)||"審核中".equals(label)||"In Review".equals(label)||"Under Review".equals(label);
+    }
+    static boolean reviewCardAllowed(int titles,int reviews,int editing,int previews,boolean other){
+        return titles==1&&reviews==1&&editing==0&&previews==1&&!other;
+    }
     enum SmartAction { WAIT, FILL, UPLOAD }
     /** Only one unambiguous official editing screen may trigger an action. */
     static SmartAction smartAction(boolean details,boolean stickers,boolean fillRequested) {
