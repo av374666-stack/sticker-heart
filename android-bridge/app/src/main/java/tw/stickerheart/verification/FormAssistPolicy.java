@@ -33,6 +33,31 @@ final class FormAssistPolicy {
                 && u.getRawUserInfo()==null && u.getPort()==-1 && u.getPath()!=null;
         } catch(Exception e) { return false; }
     }
+    // A native URL-bar accessibility description can expose the full HTTPS value
+    // when its displayed text elides only the scheme. Never repair a truncated host.
+    static String originAddress(String text,String description){
+        if(text==null||text.isEmpty())return description!=null&&description.startsWith("https://")?description:null;
+        if(description!=null&&description.equals("https://"+text))return description;
+        return text;
+    }
+    static boolean isolatedAction(boolean web,boolean clickable,boolean editable,int nodes,int labels,int otherText,int otherActions){
+        return web&&clickable&&!editable&&nodes>=2&&nodes<=8&&labels==1&&otherText==0&&otherActions==0;
+    }
+    static boolean fieldLabelsAllowed(int type,String... labels){
+        boolean matched=false;
+        for(String label:labels){
+            if(label==null||label.trim().isEmpty())continue;
+            // Conflicting or unknown non-empty metadata must not authorize a write.
+            if(!matchField(label,type))return false;
+            matched=true;
+        }
+        return matched;
+    }
+    static boolean countLabel(int pack,String label){
+        if(!validPack(pack)||label==null)return false;
+        String count=Integer.toString(COUNTS[pack]);
+        return label.equals(count+"張")||label.equals(count+" 張")||label.equals(count+" stickers");
+    }
     enum Navigation { WAIT, NEW, STICKER_TYPE, EXISTING }
     // These transitions only open a form; no Save, purchase, terms, or submission action.
     // A matching visible draft always wins over navigation. A blank new form still requires owner review.

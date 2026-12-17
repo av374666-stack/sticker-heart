@@ -8,6 +8,7 @@ final class AssistFeedback {
         WINDOW_TRANSITION("正在切換視窗，等待重新安全辨識；未操作"),
         TREE_LIMIT("頁面內容過多或尚未完整呈現；等待安全辨識，未操作"),
         WINDOW_ERROR("Android 視窗讀取異常；已安全停止，ZIP 來源保留"),
+        URL_UNAVAILABLE("Chrome 完整網址尚未可安全讀取；等待切換完成，未操作"),
         ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
