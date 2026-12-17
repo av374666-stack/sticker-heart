@@ -53,6 +53,11 @@ final class FormAssistPolicy {
     static boolean reviewCardAllowed(int titles,int reviews,int editing,int previews,boolean other){
         return titles==1&&reviews==1&&editing==0&&previews==1&&!other;
     }
+    // Continue only a read-only check after the smart selector accepted a request,
+    // never extend the original consent deadline or infer upload success.
+    static boolean followReviewAfterPicker(boolean smart,boolean clicked,long now,long expires){
+        return smart&&clicked&&now>=0&&now<expires;
+    }
     enum SmartAction { WAIT, FILL, UPLOAD }
     /** Only one unambiguous official editing screen may trigger an action. */
     static SmartAction smartAction(boolean details,boolean stickers,boolean fillRequested) {
