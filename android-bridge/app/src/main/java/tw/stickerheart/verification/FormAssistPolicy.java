@@ -62,7 +62,16 @@ final class FormAssistPolicy {
     // These transitions only open a form; no Save, purchase, terms, or submission action.
     // A matching visible draft always wins over navigation. A blank new form still requires owner review.
     static Navigation navigation(boolean manager,boolean typeChooser,boolean existing,boolean details,boolean stickers,int stage){
-        if(details||stickers||manager==typeChooser)return Navigation.WAIT;
+        return navigation(manager,typeChooser,existing,details,stickers,stage,false);
+    }
+    static Navigation navigation(boolean manager,boolean typeChooser,boolean existing,boolean details,boolean stickers,int stage,boolean uniqueChooserHeading){
+        if(details||stickers)return Navigation.WAIT;
+        // A persistent management sidebar may coexist with the actual type heading.
+        // Only a freshly requested type screen with an independently verified heading qualifies.
+        if(manager&&typeChooser){
+            return stage==1&&uniqueChooserHeading&&!existing?Navigation.STICKER_TYPE:Navigation.WAIT;
+        }
+        if(!manager&&!typeChooser)return Navigation.WAIT;
         if(existing)return Navigation.EXISTING;
         if(manager&&stage==0)return Navigation.NEW;
         if(typeChooser&&stage==1)return Navigation.STICKER_TYPE;

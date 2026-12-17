@@ -58,6 +58,18 @@ public class AssistFeedbackTest {
             assertEquals(blocked,f.snapshot(5));
         }
     }
+    @Test public void timeoutPreservesLastSpecificLocalReasonWithoutExtendingConsent(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.note(AssistFeedback.Step.HTTPS_PROOF,200);
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,1090);
+        assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
+        assertTrue(f.description(1100).contains(AssistFeedback.Step.HTTPS_PROOF.message));
+        f.note(AssistFeedback.Step.FILL_REQUESTED,1101);
+        assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1102));
+        f.start(1200,1000);
+        assertFalse(f.description(1201).contains(AssistFeedback.Step.HTTPS_PROOF.message));
+    }
     @Test public void invalidDurationFailsClosed(){
         AssistFeedback f=new AssistFeedback();
         try {f.start(0,0);fail("zero duration");}catch(IllegalArgumentException expected){}
