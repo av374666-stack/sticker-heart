@@ -10,6 +10,16 @@ public class SaleQueueTest {
   assertEquals(-1,SaleCheckpoint.next(0,1,1,0));
   assertEquals(1,SaleCheckpoint.next(-1,2,0,0));
  }
+ @Test public void queueReviewOnlyIncludesRequestedUncertainAndUnobservedPacks(){
+  assertEquals(5,SaleCheckpoint.reviewTargets(15,7,2));
+  assertEquals(4,SaleCheckpoint.reviewTargets(4,7,2));
+  assertEquals(0,SaleCheckpoint.reviewTargets(8,7,0));
+  assertEquals(0,SaleCheckpoint.reviewTargets(15,15,15));
+  assertEquals(15,SaleCheckpoint.reviewTargets(31,31,0));
+  assertEquals(2,SaleCheckpoint.firstTarget(12));
+  assertEquals(-1,SaleCheckpoint.firstTarget(16));
+  assertEquals(-1,SaleCheckpoint.firstTarget(0));
+ }
  @Test public void pickerDispatchCanOnlyContinueReadOnlyWithinOriginalSmartConsent(){
   assertTrue(FormAssistPolicy.followReviewAfterPicker(true,true,100,200));
   assertFalse(FormAssistPolicy.followReviewAfterPicker(false,true,100,200));
