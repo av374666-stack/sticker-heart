@@ -43,6 +43,10 @@ public final class LocalFormAssistService extends AccessibilityService {
             finish(AssistFeedback.Step.EXPIRED);
         return feedback.snapshot(now);
     }
+    static synchronized String resultMessage(){
+        result();
+        return feedback.description(SystemClock.elapsedRealtime());
+    }
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
@@ -162,7 +166,10 @@ public final class LocalFormAssistService extends AccessibilityService {
                     &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
             }
             if(address==null){note(AssistFeedback.Step.URL_UNAVAILABLE);return;}
-            if(!FormAssistPolicy.official(address,secure)){note(AssistFeedback.Step.ORIGIN);return;}
+            if(!FormAssistPolicy.official(address,secure)){
+                note(FormAssistPolicy.official(address,true)?AssistFeedback.Step.HTTPS_PROOF:AssistFeedback.Step.ORIGIN);
+                return;
+            }
             if(verifyOnly){
                 if(reviewQueue!=0){observeQueue(nodes);return;}
                 if(reviewObserved(nodes,pack)){
@@ -241,7 +248,14 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean manager=has(nodes,"項目管理")||has(nodes,"Manage Items");
         boolean type=has(nodes,"選擇商品類型")||has(nodes,"Select item type");
         boolean existing=has(nodes,FormAssistPolicy.TITLES[pack])||has(nodes,FormAssistPolicy.SERIES[pack]);
-        FormAssistPolicy.Navigation action=FormAssistPolicy.navigation(manager,type,existing,false,false,navigationStage);
+        boolean chooserHeading=false;
+        if(Build.VERSION.SDK_INT>=28&&type){
+            int headings=0;
+            for(AccessibilityNodeInfo n:nodes)if(n.isHeading()&&inWebTree(n)&&
+                (exact(n,"選擇商品類型")||exact(n,"Select item type")))headings++;
+            chooserHeading=headings==1;
+        }
+        FormAssistPolicy.Navigation action=FormAssistPolicy.navigation(manager,type,existing,false,false,navigationStage,chooserHeading);
         if(action==FormAssistPolicy.Navigation.EXISTING){
             if(navigationStage!=0||!manager||type){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
             AccessibilityNodeInfo edit=uniqueDraftEdit(nodes,pack);

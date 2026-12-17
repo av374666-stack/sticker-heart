@@ -9,6 +9,7 @@ final class AssistFeedback {
         TREE_LIMIT("頁面內容過多或尚未完整呈現；等待安全辨識，未操作"),
         WINDOW_ERROR("Android 視窗讀取異常；已安全停止，ZIP 來源保留"),
         URL_UNAVAILABLE("Chrome 完整網址尚未可安全讀取；等待切換完成，未操作"),
+        HTTPS_PROOF("已辨識官方主機名稱，尚缺 Chrome 明確 HTTPS 安全證據；未操作"),
         ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
@@ -45,15 +46,19 @@ final class AssistFeedback {
         Step(String message) { this.message=message; }
     }
     private Step step=Step.IDLE;
+    private Step lastSpecific=Step.IDLE;
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;
     }
     synchronized void note(Step next,long now) {
         expire(now);
-        if(active)step=next;
+        if(active){
+            step=next;
+            if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION&&next!=Step.TREE_LIMIT)lastSpecific=next;
+        }
     }
     synchronized void finish(Step next,long now) {
         expire(now);
@@ -62,6 +67,13 @@ final class AssistFeedback {
     synchronized Step snapshot(long now) {
         expire(now);
         return step;
+    }
+    synchronized String description(long now){
+        Step current=snapshot(now);
+        if((current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
+            &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message;
+        return current.message;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}
