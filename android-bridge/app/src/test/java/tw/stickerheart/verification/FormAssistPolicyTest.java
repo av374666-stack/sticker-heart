@@ -8,6 +8,31 @@ public class FormAssistPolicyTest {
   for(String url:new String[]{"http://creator.line.me","creator.line.me","https://access.line.me","https://creator.line.me.evil.example","https://creator.line.me@evil.example","https://evil.example@creator.line.me","https://creator.line.me:444","https://creator.line.me/%2e%2e"})
    assertFalse(url,FormAssistPolicy.official(url,false));
  }
+ @Test public void nativeUrlBarNeverRepairsAClippedOrConflictingHost(){
+  assertEquals("https://creator.line.me/my",FormAssistPolicy.originAddress("creator.line.me/my","https://creator.line.me/my"));
+  assertEquals("https://creator.line.me/my",FormAssistPolicy.originAddress("","https://creator.line.me/my"));
+  assertFalse(FormAssistPolicy.official(FormAssistPolicy.originAddress("ator.line.me","https://creator.line.me"),true));
+  assertFalse(FormAssistPolicy.official(FormAssistPolicy.originAddress("http://creator.line.me","https://creator.line.me"),true));
+  assertNull(FormAssistPolicy.originAddress("","Search or type URL"));
+ }
+ @Test public void isolatedChromeControlRequiresExactSingleLabelAndNoCompetingAction(){
+  assertTrue(FormAssistPolicy.isolatedAction(true,true,false,3,1,0,0));
+  assertFalse(FormAssistPolicy.isolatedAction(false,true,false,3,1,0,0));
+  assertFalse(FormAssistPolicy.isolatedAction(true,true,false,9,1,0,0));
+  assertFalse(FormAssistPolicy.isolatedAction(true,true,false,3,2,0,0));
+  assertFalse(FormAssistPolicy.isolatedAction(true,true,false,3,1,1,0));
+  assertFalse(FormAssistPolicy.isolatedAction(true,true,false,3,1,0,1));
+  assertFalse(FormAssistPolicy.isolatedAction(true,true,true,3,1,0,0));
+ }
+ @Test public void linkedFieldAndCountLabelsRequireExactIdentity(){
+  assertTrue(FormAssistPolicy.fieldLabelsAllowed(0,"","標題",""));
+  assertFalse(FormAssistPolicy.fieldLabelsAllowed(0,"標題","版權"));
+  assertFalse(FormAssistPolicy.fieldLabelsAllowed(0,"","密碼"));
+  assertTrue(FormAssistPolicy.countLabel(0,"16 張"));
+  assertTrue(FormAssistPolicy.countLabel(0,"16 stickers"));
+  assertFalse(FormAssistPolicy.countLabel(0,"116 張"));
+  assertFalse(FormAssistPolicy.countLabel(0,"8 張"));
+ }
  @Test public void windowTransitionsNeverAuthorizeAnUnrelatedRoot(){
   String chrome=FormAssistPolicy.CHROME;
   assertTrue(FormAssistPolicy.matchingWindow(chrome,chrome,false));

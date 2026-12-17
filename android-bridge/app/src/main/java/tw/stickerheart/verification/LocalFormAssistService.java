@@ -154,13 +154,14 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else note(AssistFeedback.Step.PICKER);
                 return;
             }
-            String address=uniqueIdText(nodes,"com.android.chrome:id/url_bar");
+            String address=chromeAddress(nodes);
             boolean secure=false;
             for(AccessibilityNodeInfo n:nodes) {
                 String id=n.getViewIdResourceName();
                 if(("com.android.chrome:id/security_button".equals(id)||"com.android.chrome:id/location_bar_status_icon".equals(id))
                     &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
             }
+            if(address==null){note(AssistFeedback.Step.URL_UNAVAILABLE);return;}
             if(!FormAssistPolicy.official(address,secure)){note(AssistFeedback.Step.ORIGIN);return;}
             if(verifyOnly){
                 if(reviewQueue!=0){observeQueue(nodes);return;}
@@ -258,9 +259,9 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(navigationStage>0){note(AssistFeedback.Step.NAV_WAIT);return true;}
             return false;
         }
-        // Exact unique actionable node only. No parent guessing or coordinates.
+        // Exact unique action; a single labelled web control may wrap a text child.
         AccessibilityNodeInfo target=action==FormAssistPolicy.Navigation.NEW
-            ?uniqueClick(nodes,"新增","New"):uniqueClick(nodes,"貼圖","Stickers");
+            ?uniqueChromeAction(nodes,"新增","New"):uniqueChromeAction(nodes,"貼圖","Stickers");
         if(target==null){note(AssistFeedback.Step.NEW_BUTTON);return true;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
@@ -325,12 +326,13 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static String value(CharSequence v){return v==null?"":v.toString();}
     private static boolean visible(AccessibilityNodeInfo n){return n.isVisibleToUser()&&n.isEnabled()&&!n.isPassword();}
-    private static String uniqueIdText(List<AccessibilityNodeInfo> nodes,String id){
-        String result=null;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&id.equals(n.getViewIdResourceName())){
-            if(result!=null)return null;result=value(n.getText());
+    private static String chromeAddress(List<AccessibilityNodeInfo> nodes){
+        AccessibilityNodeInfo bar=null;
+        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&"com.android.chrome:id/url_bar".equals(n.getViewIdResourceName())){
+            if(bar!=null||n.isFocused()||!FormAssistPolicy.CHROME.equals(value(n.getPackageName())))return null;
+            bar=n;
         }
-        return result;
+        return bar==null?null:FormAssistPolicy.originAddress(value(bar.getText()),value(bar.getContentDescription()));
     }
     private static boolean exact(AccessibilityNodeInfo n,String s){
         return visible(n)&&(s.equals(value(n.getText()))||s.equals(value(n.getContentDescription())));
@@ -343,7 +345,14 @@ public final class LocalFormAssistService extends AccessibilityService {
         for(AccessibilityNodeInfo n:nodes){
             if(!visible(n)||!n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
             String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"";
-            if(!FormAssistPolicy.matchField(hint,type)&&!FormAssistPolicy.matchField(value(n.getContentDescription()),type))continue;
+            String linkedText="",linkedDescription="";
+            AccessibilityNodeInfo label=n.getLabeledBy();
+            try{
+                if(label!=null&&nodes.contains(label)&&visible(label)&&!label.isEditable()&&inWebTree(label)){
+                    linkedText=value(label.getText());linkedDescription=value(label.getContentDescription());
+                }
+            }finally{if(label!=null)label.recycle();}
+            if(!FormAssistPolicy.fieldLabelsAllowed(type,hint,value(n.getContentDescription()),linkedText,linkedDescription))continue;
             if(result!=null)return null;result=n;
         }
         return result;
@@ -382,6 +391,59 @@ public final class LocalFormAssistService extends AccessibilityService {
         }else finish(outcome);
         Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
     }
+    private static boolean inWebTree(AccessibilityNodeInfo node){
+        AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(node);
+        try{
+            for(int level=0;parent!=null&&level<32;level++){
+                if(!FormAssistPolicy.CHROME.equals(value(parent.getPackageName())))return false;
+                if("android.webkit.WebView".equals(value(parent.getClassName())))return true;
+                AccessibilityNodeInfo next=parent.getParent();parent.recycle();parent=next;
+            }
+            return false;
+        }finally{if(parent!=null)parent.recycle();}
+    }
+    /** Chrome exposes some button labels as static children of the actual control.
+     * Resolve only one immediate parent inside the verified web tree, with a small,
+     * fully traversed subtree and no competing action/text. Never use coordinates. */
+    private AccessibilityNodeInfo uniqueChromeAction(List<AccessibilityNodeInfo> nodes,String a,String b){
+        AccessibilityNodeInfo result=null;
+        for(AccessibilityNodeInfo n:nodes){
+            if(!(exact(n,a)||exact(n,b)))continue;
+            AccessibilityNodeInfo candidate=null;
+            if(n.isClickable()&&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)candidate=n;
+            else{
+                AccessibilityNodeInfo parent=n.getParent();
+                try{
+                    int index=parent==null?-1:nodes.indexOf(parent);
+                    if(index>=0){
+                        AccessibilityNodeInfo target=nodes.get(index);
+                        if(visible(target)&&inWebTree(target)&&isolatedControl(target,n,a,b))candidate=target;
+                    }
+                }finally{if(parent!=null)parent.recycle();}
+            }
+            if(candidate!=null){
+                if(result!=null&&!result.equals(candidate))return null;
+                result=candidate;
+            }
+        }
+        return result;
+    }
+    private boolean isolatedControl(AccessibilityNodeInfo target,AccessibilityNodeInfo label,String a,String b){
+        ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+        try{
+            if(!collectCard(AccessibilityNodeInfo.obtain(target),local,0)||!local.contains(label))return false;
+            int labels=0,otherText=0,otherActions=0;
+            for(AccessibilityNodeInfo n:local){
+                if(n.isPassword()||n.isEditable())return false;
+                if(!n.equals(target)&&(exact(n,a)||exact(n,b)))labels++;
+                for(String text:new String[]{value(n.getText()),value(n.getContentDescription())})
+                    if(!text.isEmpty()&&!text.equals(a)&&!text.equals(b))otherText++;
+                if(!n.equals(target)&&((n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0||n.isClickable()))otherActions++;
+            }
+            return FormAssistPolicy.isolatedAction(true,target.isClickable()&&(target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0,
+                target.isEditable(),local.size(),labels,otherText,otherActions);
+        }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+    }
     private static AccessibilityNodeInfo uniqueClick(List<AccessibilityNodeInfo> nodes,String a,String b){
         AccessibilityNodeInfo result=null;
         for(AccessibilityNodeInfo n:nodes)if(n.isClickable()&&(exact(n,a)||exact(n,b))){
@@ -405,9 +467,16 @@ public final class LocalFormAssistService extends AccessibilityService {
         String title=FormAssistPolicy.TITLES[pack], count=Integer.toString(FormAssistPolicy.COUNTS[pack]);
         String status=has(nodes,"編輯中")?"編輯中":has(nodes,"Editing")?"Editing":"";
         if(!(has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"))){note(AssistFeedback.Step.PAGE);return;}
-        if(!has(nodes,title)||!has(nodes,count+"張")||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")){note(AssistFeedback.Step.DRAFT);return;}
+        int titles=0,counts=0;
+        for(AccessibilityNodeInfo n:nodes)if(visible(n)){
+            if(exact(n,title))titles++;
+            if(FormAssistPolicy.countLabel(pack,value(n.getText()))||FormAssistPolicy.countLabel(pack,value(n.getContentDescription())))counts++;
+            for(int i=0;i<4;i++)if(i!=pack&&exact(n,FormAssistPolicy.TITLES[i])){note(AssistFeedback.Step.DRAFT);return;}
+            if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇")){note(AssistFeedback.Step.DRAFT);return;}
+        }
+        if(titles!=1||counts!=1||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")){note(AssistFeedback.Step.DRAFT);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
-        AccessibilityNodeInfo button=uniqueClick(nodes,"上傳壓縮檔","Upload ZIP File");
+        AccessibilityNodeInfo button=uniqueChromeAction(nodes,"上傳壓縮檔","Upload ZIP File");
         if(button==null){note(AssistFeedback.Step.UPLOAD_BUTTON);return;}
         stage=1;pickerDeadline=SystemClock.elapsedRealtime()+45000;
         note(AssistFeedback.Step.PICKER);
