@@ -26,6 +26,7 @@ final class AssistFeedback {
         CHECKPOINT_ERROR("無法保存安全續接紀錄；未操作"),
         NAV_WAIT("等待官方新增表單；不重複點擊"),
         INTERRUPTED("Android 中斷輔助；已停止，素材仍保留"),
+        BROWSER_LAUNCH_FAILED("無法開啟指定 Chrome 視窗；已停止，ZIP 與續接資料保留"),
         CONNECTION_LOST("本機輔助連線已失效；已停止，素材仍保留"),
         FIELDS("找不到三個唯一可填欄位；未操作"),
         OCCUPIED("欄位已有不同資料；已保留原內容"),

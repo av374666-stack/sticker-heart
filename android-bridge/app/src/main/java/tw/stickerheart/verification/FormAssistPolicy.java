@@ -19,6 +19,12 @@ final class FormAssistPolicy {
     // Still require a complete bounded tree: no operations against partial snapshots.
     static final int MAX_NODES=1200, MAX_DEPTH=64;
     private FormAssistPolicy() {}
+    enum BrowserRoute { BLOCK, RESUME_CHROME, CHROME_OFFICIAL, MANUAL_OFFICIAL }
+    static BrowserRoute browserRoute(boolean chromeAvailable,boolean armed,boolean resume){
+        if(resume)return armed&&chromeAvailable?BrowserRoute.RESUME_CHROME:BrowserRoute.BLOCK;
+        if(chromeAvailable)return BrowserRoute.CHROME_OFFICIAL;
+        return armed?BrowserRoute.BLOCK:BrowserRoute.MANUAL_OFFICIAL;
+    }
     static boolean matchingWindow(String eventPackage,String rootPackage,boolean awaitingPicker){
         if(eventPackage==null || !eventPackage.equals(rootPackage))return false;
         if(CHROME.equals(eventPackage))return true;
