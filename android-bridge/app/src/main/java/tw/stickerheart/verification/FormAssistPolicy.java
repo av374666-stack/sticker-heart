@@ -58,6 +58,12 @@ final class FormAssistPolicy {
         return "Connection is not secure".equals(label)||"Not secure".equals(label)||"Your connection is not secure".equals(label)
             ||"連線不安全".equals(label)||"連線並不安全".equals(label)||"不安全".equals(label)||"連線不是安全的".equals(label);
     }
+    // A structural document node may be disabled or not itself painted; require
+    // direct Chrome identity and a visible enabled non-password descendant.
+    static boolean liveWebContainer(boolean chrome,boolean webClass,boolean visibleDescendant){
+        return chrome&&webClass&&visibleDescendant;
+    }
+    static boolean uniqueDocumentScope(int liveTopLevelRoots){return liveTopLevelRoots==1;}
     static boolean siteControlsLabel(String label){
         return "Site controls".equals(label)||"Site information".equals(label)||"View site information".equals(label)
             ||"網站控制項".equals(label)||"網站資訊".equals(label)||"查看網站資訊".equals(label);

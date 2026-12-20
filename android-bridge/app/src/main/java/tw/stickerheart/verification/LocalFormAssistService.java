@@ -1,6 +1,7 @@
 package tw.stickerheart.verification;
 
 import android.accessibilityservice.AccessibilityService;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -62,6 +63,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         super.onServiceConnected();
         connected=true;
         liveService=this;
+        // Never inherit expanded traversal from an interrupted prior session.
+        expandedTreeActive=true;restoreNormalTree();
     }
     @Override public boolean onUnbind(android.content.Intent intent){
         connected=false;
@@ -94,6 +97,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         return AssistConnectionState.resolve(pkg,cls,listed,managerMatch,connected);
     }
     private boolean busy;
+    private boolean expandedTreeAttempted;
+    private boolean expandedTreeActive;
+    private final java.util.IdentityHashMap<AccessibilityNodeInfo,AccessibilityNodeInfo> scanParents=new java.util.IdentityHashMap<>();
+    private AssistFeedback.Step webRootIssue=AssistFeedback.Step.TLS_WEBVIEW_ABSENT;
     private NativeTlsProof tlsProof;
     private boolean tlsMenuPending;
     private AccessibilityNodeInfo tlsWebView;
@@ -103,7 +110,40 @@ public final class LocalFormAssistService extends AccessibilityService {
         tlsProof=null;tlsMenuPending=false;
         if(tlsWebView!=null){tlsWebView.recycle();tlsWebView=null;}
     }
-    private void resetTlsSession(){resetTlsProof();lastTlsKey=null;tlsAttempts=0;}
+    private void resetTlsSession(){
+        resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
+        restoreNormalTree();
+    }
+    private void restoreNormalTree(){
+        if(!expandedTreeActive)return;
+        try{
+            AccessibilityServiceInfo info=getServiceInfo();
+            if(info!=null){
+                info.flags&=~AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+                setServiceInfo(info);
+            }
+        }catch(RuntimeException ignored){}
+        expandedTreeActive=false;
+    }
+    private boolean requestExpandedTree(){
+        if(expandedTreeAttempted||SystemClock.elapsedRealtime()>=expires)return false;
+        expandedTreeAttempted=true;
+        try{
+            AccessibilityServiceInfo info=getServiceInfo();
+            if(info==null)return false;
+            if((info.flags&AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS)==0){
+                info.flags|=AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+                setServiceInfo(info);
+                expandedTreeActive=true;
+                note(AssistFeedback.Step.TLS_TREE_EXPANDING);
+                return true;
+            }
+        }catch(RuntimeException ignored){}
+        return false;
+    }
+    private void explainWebRoot(){
+        if(!requestExpandedTree())note(webRootIssue);
+    }
     private boolean truncated;
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
@@ -204,7 +244,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                 root.recycle();resetTlsProof();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
             }
             truncated=false;
-            collect(root,nodes,0);
+            scanParents.clear();
+            collect(root,nodes,0,null);
             if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
             if(!FormAssistPolicy.CHROME.equals(name)){resetTlsProof();pick(nodes,pack);return;}
             if(stage==1){
@@ -232,8 +273,9 @@ public final class LocalFormAssistService extends AccessibilityService {
                 negative|=negativeTls(n);
             }
             if(negative){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+            AccessibilityNodeInfo web=null;
             if(tlsProof!=null){
-                AccessibilityNodeInfo web=uniqueWebView(nodes);
+                web=uniqueWebView(nodes);
                 boolean matching=web!=null&&tlsWebView!=null&&tlsWebView.equals(web);
                 boolean proved=tlsProof.consume(address,root.getWindowId(),pack,navigationStage,stage,matching,now);
                 resetTlsProof();
@@ -246,9 +288,16 @@ public final class LocalFormAssistService extends AccessibilityService {
                 }else note(AssistFeedback.Step.ORIGIN);
                 return;
             }
+            // All official form actions are restricted to the one verified top-level
+            // document from the same bounded snapshot. No other browser subtree.
+            if(web==null)web=uniqueWebView(nodes);
+            if(web==null){explainWebRoot();return;}
+            ArrayList<AccessibilityNodeInfo> pageNodes=new ArrayList<>();
+            for(AccessibilityNodeInfo n:nodes)if(snapshotWithin(n,web)
+                &&FormAssistPolicy.CHROME.equals(value(n.getPackageName())))pageNodes.add(n);
             if(verifyOnly){
-                if(reviewQueue!=0){observeQueue(nodes);return;}
-                if(reviewObserved(nodes,pack)){
+                if(reviewQueue!=0){observeQueue(pageNodes);return;}
+                if(reviewObserved(pageNodes,pack)){
                     if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
                     SaleCheckpoint state=new SaleCheckpoint(this);
                     if(!state.observeReview(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
@@ -259,29 +308,29 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             if(smart){
                 if(new SaleCheckpoint(this).observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
-                boolean details=has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details");
-                boolean stickers=has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers");
+                boolean details=has(pageNodes,"貼圖詳細內容")||has(pageNodes,"Sticker Details");
+                boolean stickers=has(pageNodes,"編輯貼圖")||has(pageNodes,"Edit Stickers");
                 if(batchNeedsManager){
                     // A newly advanced pack starts only on the management page,
                     // never on a previous pack's form even if the fields are blank.
-                    if(details||stickers||!(has(nodes,"項目管理")||has(nodes,"Manage Items"))){
+                    if(details||stickers||!(has(pageNodes,"項目管理")||has(pageNodes,"Manage Items"))){
                         note(AssistFeedback.Step.BATCH_NEXT);return;
                     }
-                    navigate(nodes,pack);
+                    navigate(pageNodes,pack);
                     if(navigationStage>0)batchNeedsManager=false;
                     return;
                 }
-                if(stage==0&&!details&&!stickers&&navigate(nodes,pack))return;
+                if(stage==0&&!details&&!stickers&&navigate(pageNodes,pack))return;
                 FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(details,stickers,stage==2);
                 if(next==FormAssistPolicy.SmartAction.FILL){
-                    if(navigationStage==3&&!has(nodes,FormAssistPolicy.TITLES[pack])){note(AssistFeedback.Step.DRAFT);return;}
-                    fill(nodes,pack);
+                    if(navigationStage==3&&!has(pageNodes,FormAssistPolicy.TITLES[pack])){note(AssistFeedback.Step.DRAFT);return;}
+                    fill(pageNodes,pack);
                 }
-                else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(nodes,pack);
+                else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(pageNodes,pack);
                 else if(stage!=2)note(AssistFeedback.Step.PAGE);
-            }else if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
+            }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A different, pre-consented pack may start only after exact official review
      * observation of the current dispatched pack. Never re-arm the current pack,
@@ -477,15 +526,15 @@ public final class LocalFormAssistService extends AccessibilityService {
         for(int i=0;i<n.getChildCount();i++)if(!collectCard(n.getChild(i),out,depth+1))return false;
         return true;
     }
-    private void collect(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,int depth){
+    private void collect(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,int depth,AccessibilityNodeInfo parent){
         if(root==null)return;
         if(depth>FormAssistPolicy.MAX_DEPTH||out.size()>=FormAssistPolicy.MAX_NODES){truncated=true;root.recycle();return;}
-        out.add(root);
+        out.add(root);scanParents.put(root,parent);
         for(int i=0;i<root.getChildCount();i++){
             if(out.size()>=FormAssistPolicy.MAX_NODES){truncated=true;break;}
             AccessibilityNodeInfo child=root.getChild(i);
             if(child==null){truncated=true;continue;}
-            collect(child,out,depth+1);
+            collect(child,out,depth+1,root);
         }
     }
     private static String value(CharSequence v){return v==null?"":v.toString();}
@@ -519,16 +568,41 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static boolean clickableNative(AccessibilityNodeInfo n){
         return nativeChrome(n)&&n.isClickable()&&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0;
     }
-    private static AccessibilityNodeInfo uniqueWebView(List<AccessibilityNodeInfo> nodes){
-        AccessibilityNodeInfo web=null;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&FormAssistPolicy.CHROME.equals(value(n.getPackageName()))&&"android.webkit.WebView".equals(value(n.getClassName()))){
-            if(web==null){web=n;continue;}
-            // Nested web views are part of the same top-level page; unrelated ones fail closed.
-            if(isWithin(n,web,16))continue;
-            if(isWithin(web,n,16)){web=n;continue;}
-            return null;
+    private boolean snapshotWithin(AccessibilityNodeInfo node,AccessibilityNodeInfo ancestor){
+        for(int i=0;node!=null&&i<=FormAssistPolicy.MAX_DEPTH;i++,node=scanParents.get(node)){
+            if(node.equals(ancestor))return true;
         }
-        return web;
+        return false;
+    }
+    private static boolean chromeDocument(AccessibilityNodeInfo n){
+        return FormAssistPolicy.CHROME.equals(value(n.getPackageName()))&&"android.webkit.WebView".equals(value(n.getClassName()));
+    }
+    private AccessibilityNodeInfo uniqueWebView(List<AccessibilityNodeInfo> nodes){
+        // The document root is structural and need not itself be enabled or
+        // visible. Only roots with actual visible Chrome descendants qualify.
+        ArrayList<AccessibilityNodeInfo> roots=new ArrayList<>();
+        boolean seenDocument=false;int documentCount=0;
+        for(AccessibilityNodeInfo n:nodes)if(chromeDocument(n)){
+            seenDocument=true;
+            if(++documentCount>32){webRootIssue=AssistFeedback.Step.TLS_WEBVIEW_MULTIPLE;return null;}
+            boolean live=false;
+            for(AccessibilityNodeInfo leaf:nodes)if(leaf!=n&&visible(leaf)
+                &&FormAssistPolicy.CHROME.equals(value(leaf.getPackageName()))
+                &&(leaf.isClickable()||leaf.isEditable()||!value(leaf.getText()).isEmpty()||!value(leaf.getContentDescription()).isEmpty())
+                &&snapshotWithin(leaf,n)){live=true;break;}
+            if(!FormAssistPolicy.liveWebContainer(true,true,live))continue;
+            boolean nested=false;
+            for(int i=0;i<roots.size();i++){
+                AccessibilityNodeInfo prior=roots.get(i);
+                if(snapshotWithin(n,prior)){nested=true;break;}
+                if(snapshotWithin(prior,n)){roots.remove(i);i--;}
+            }
+            if(!nested)roots.add(n);
+        }
+        if(FormAssistPolicy.uniqueDocumentScope(roots.size()))return roots.get(0);
+        webRootIssue=roots.size()>1?AssistFeedback.Step.TLS_WEBVIEW_MULTIPLE:
+            seenDocument?AssistFeedback.Step.TLS_WEBVIEW_INACTIVE:AssistFeedback.Step.TLS_WEBVIEW_ABSENT;
+        return null;
     }
     private static boolean menuScope(AccessibilityNodeInfo n){
         return belongsTo(n,"com.android.chrome:id/app_menu_list");
@@ -569,7 +643,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         List<AccessibilityNodeInfo> controls=tlsControls(nodes,false);
         if(controls.size()>1){note(AssistFeedback.Step.TLS_CONTROL_AMBIGUOUS);return;}
         AccessibilityNodeInfo web=uniqueWebView(nodes);
-        if(web==null){note(AssistFeedback.Step.TLS_WEBVIEW_MISSING);return;}
+        if(web==null){explainWebRoot();return;}
         AccessibilityNodeInfo control=controls.size()==1?controls.get(0):null;
         boolean menu=false;
         if(control==null){
@@ -747,7 +821,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static boolean inWebTree(AccessibilityNodeInfo node){
         AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(node);
         try{
-            for(int level=0;parent!=null&&level<32;level++){
+            for(int level=0;parent!=null&&level<=FormAssistPolicy.MAX_DEPTH;level++){
                 if(!FormAssistPolicy.CHROME.equals(value(parent.getPackageName())))return false;
                 if("android.webkit.WebView".equals(value(parent.getClassName())))return true;
                 AccessibilityNodeInfo next=parent.getParent();parent.recycle();parent=next;
