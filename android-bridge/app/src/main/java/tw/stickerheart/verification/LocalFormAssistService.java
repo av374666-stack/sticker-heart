@@ -255,8 +255,17 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             String address=chromeAddress(nodes);
             long now=SystemClock.elapsedRealtime();
-            // Login is an explicit stop condition, never a page to read or fill credentials.
-            if(FormAssistPolicy.lineLoginRedirect(address)){finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);return;}
+            // Login is never a page to read or fill credentials. If we have not
+            // requested any action, a personally completed login may return to
+            // the verified official page within the original consent. No re-login,
+            // browser launch, timeout extension, or replay of prior actions.
+            if(FormAssistPolicy.lineLoginRedirect(address)){
+                resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;restoreNormalTree();
+                if(FormAssistPolicy.waitForOwnerLogin(verifyOnly,navigationStage,stage))
+                    note(AssistFeedback.Step.LINE_LOGIN_WAIT);
+                else finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);
+                return;
+            }
             if(tlsProof!=null&&tlsProof.expired(now)){finish(tlsMenuPending?AssistFeedback.Step.TLS_MENU_FAILED:AssistFeedback.Step.TLS_REJECTED);return;}
             if(tlsProof!=null&&!tlsProof.verified()){
                 if(tlsMenuPending)inspectTlsMenu(nodes,now);

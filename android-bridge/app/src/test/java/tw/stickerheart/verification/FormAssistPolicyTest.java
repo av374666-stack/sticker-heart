@@ -54,9 +54,12 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.countLabel(0,"116 張"));
   assertFalse(FormAssistPolicy.countLabel(0,"8 張"));
  }
- @Test public void onlyManualOfficialPageMayUseAnotherBrowserAndResumeNeverOpensArbitraryTab(){
-  assertEquals(FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL,FormAssistPolicy.browserRoute(true,true,false));
-  assertEquals(FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL,FormAssistPolicy.browserRoute(true,true,true));
+ @Test public void assistedLaunchPreservesChromeSessionButNeverGrantsOrigin(){
+  assertEquals(FormAssistPolicy.BrowserRoute.CHROME_EXISTING,FormAssistPolicy.browserRoute(true,true,false));
+  assertEquals(FormAssistPolicy.BrowserRoute.CHROME_EXISTING,FormAssistPolicy.browserRoute(true,true,true));
+  assertFalse(FormAssistPolicy.official("shop.com.tw",true));
+  assertFalse(FormAssistPolicy.official("access.line.me",true));
+  assertFalse(FormAssistPolicy.official("creator.line.me",false));
   assertEquals(FormAssistPolicy.BrowserRoute.BLOCK,FormAssistPolicy.browserRoute(false,true,false));
   assertEquals(FormAssistPolicy.BrowserRoute.BLOCK,FormAssistPolicy.browserRoute(false,true,true));
   assertEquals(FormAssistPolicy.BrowserRoute.MANUAL_OFFICIAL,FormAssistPolicy.browserRoute(false,false,false));
@@ -64,6 +67,14 @@ public class FormAssistPolicyTest {
   assertEquals(FormAssistPolicy.BrowserRoute.BLOCK,FormAssistPolicy.browserRoute(true,false,true));
   assertEquals("https://creator.line.me/signup/line_auth",FormAssistPolicy.OFFICIAL_ENTRY);
   assertTrue(FormAssistPolicy.official(FormAssistPolicy.OFFICIAL_ENTRY,false));
+ }
+ @Test public void loginIsReadonlyOnlyBeforeRequestedOperation(){
+  assertTrue(FormAssistPolicy.waitForOwnerLogin(false,0,0));
+  assertTrue(FormAssistPolicy.waitForOwnerLogin(true,0,0));
+  assertFalse(FormAssistPolicy.waitForOwnerLogin(false,1,0));
+  assertFalse(FormAssistPolicy.waitForOwnerLogin(false,2,0));
+  assertFalse(FormAssistPolicy.waitForOwnerLogin(false,0,1));
+  assertFalse(FormAssistPolicy.waitForOwnerLogin(false,0,2));
  }
  @Test public void fallbackOnlyUsesOneActiveFocusedApplicationWindow(){
   assertTrue(FormAssistPolicy.recoverForegroundWindow(1,true,true));

@@ -21,13 +21,19 @@ final class FormAssistPolicy {
     private FormAssistPolicy() {}
     // LINE Creators Market official 個人頁面 link; existing Chrome session may redirect to manager.
     static final String OFFICIAL_ENTRY = "https://creator.line.me/signup/line_auth";
-    enum BrowserRoute { BLOCK, CHROME_OFFICIAL, MANUAL_OFFICIAL }
+    enum BrowserRoute { BLOCK, CHROME_EXISTING, CHROME_OFFICIAL, MANUAL_OFFICIAL }
     static BrowserRoute browserRoute(boolean chromeAvailable,boolean armed,boolean resume){
-        // A remembered series is not evidence of the foreground Chrome tab's origin.
-        // Resume must use an explicit official URL, just like a fresh assisted launch.
-        if(resume)return armed&&chromeAvailable?BrowserRoute.CHROME_OFFICIAL:BrowserRoute.BLOCK;
-        if(chromeAvailable)return BrowserRoute.CHROME_OFFICIAL;
-        return armed?BrowserRoute.BLOCK:BrowserRoute.MANUAL_OFFICIAL;
+        // A resumed/fresh assisted operation brings Chrome forward without sending
+        // another OAuth login request. This is not origin evidence: the service
+        // must independently verify the foreground page before any action.
+        if(armed)return chromeAvailable?BrowserRoute.CHROME_EXISTING:BrowserRoute.BLOCK;
+        if(resume)return BrowserRoute.BLOCK;
+        return chromeAvailable?BrowserRoute.CHROME_OFFICIAL:BrowserRoute.MANUAL_OFFICIAL;
+    }
+    static boolean waitForOwnerLogin(boolean verifyOnly,int navigation,int stage){
+        // Never replay a navigation/picker/write already requested. Before any
+        // write or navigation, wait read-only within the existing consent.
+        return stage==0&&(verifyOnly||navigation==0);
     }
     static boolean matchingWindow(String eventPackage,String rootPackage,boolean awaitingPicker){
         if(eventPackage==null || !eventPackage.equals(rootPackage))return false;
