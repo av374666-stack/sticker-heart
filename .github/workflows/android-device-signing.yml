@@ -2,6 +2,7 @@ name: Android device-owned signing and delivery
 on:
   push:
     paths:
+      - '.github/workflows/android-stable-release.yml'
       - 'android-local-signer/**'
       - 'android-bridge/**'
       - '.github/workflows/android-device-signing.yml'

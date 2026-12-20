@@ -273,8 +273,9 @@ public class MainActivity extends FragmentActivity {
         if(smartMode){
             int next=checkpoint.next(approvedMask());
             if(next>=0){
-                // Resume the last safe item or automatically suggest the next eligible pack.
-                confirmPack(next,true,true);
+                int eligible=BatchSalePolicy.eligible(15,approvedMask(),checkpoint.uncertainMask(),checkpoint.observedMask());
+                if(Integer.bitCount(eligible)>=2)confirmBatch(eligible,next);
+                else confirmPack(next,true,true);
                 return;
             }
             if(checkpoint.reviewTargets()!=0){
@@ -288,6 +289,29 @@ public class MainActivity extends FragmentActivity {
             return;
         }
         choosePack(smartMode);
+    }
+    private void confirmBatch(int requested,int first){
+        StringBuilder details=new StringBuilder();
+        int total=0;
+        for(int i=0;i<4;i++)if((requested&(1<<i))!=0){
+            total+=FormAssistPolicy.COUNTS[i];
+            details.append("\n").append(FormAssistPolicy.SERIES[i]).append(" ").append(FormAssistPolicy.COUNTS[i]).append(" 張\n")
+                .append(FormAssistPolicy.TITLES[i]).append("\n").append(FormAssistPolicy.DESCRIPTIONS[i]).append("\n");
+        }
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("連續智慧販售｜"+Integer.bitCount(requested)+" 套 "+total+" 張")
+            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套。不代您接受條款或送審；中斷即保留進度。")
+            .setPositiveButton("啟動連續智慧販售",(d,w)->{
+                boolean resume=checkpoint.selected()==first;
+                if(!assistEnabled()||!LocalFormAssistService.armBatch(this,requested,first)){
+                    status.setText("連續輔助未啟動；核准或連線狀態已變更，原資料保留");
+                    refreshAssistReadiness();return;
+                }
+                refreshAssistReadiness();
+                if(resume)resumeChrome();else openLine(true);
+            })
+            .setNeutralButton("單套續接",(d,w)->confirmPack(first,true,true))
+            .setNegativeButton("取消",null).show();
     }
     private void choosePack(boolean smartMode){
         new android.app.AlertDialog.Builder(this)

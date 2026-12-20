@@ -20,6 +20,8 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile boolean smart;
     private static volatile boolean verifyOnly;
     private static volatile int reviewQueue;
+    private static volatile int batchMask;
+    private static volatile boolean batchNeedsManager;
     private static volatile int stage;
     private static volatile int navigationStage;
     private static LocalFormAssistService liveService;
@@ -50,7 +52,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
-        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;reviewQueue=0;
+        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
         if(liveService!=null)liveService.scanHandler.removeCallbacks(liveService.scanTick);
     }
     private static volatile boolean connected;
@@ -93,7 +95,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
         if(liveService!=null)liveService.scheduleScan();
     }
@@ -101,6 +103,20 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!FormAssistPolicy.validPack(pack))return;
         arm(pack,true);
         smart=true;
+    }
+    private static int approvedMask(android.content.Context ctx){
+        int mask=0;
+        for(int i=0;i<4;i++)if(approved(ctx,i))mask|=1<<i;
+        return mask;
+    }
+    static synchronized boolean armBatch(android.content.Context ctx,int requested,int first){
+        SaleCheckpoint state=new SaleCheckpoint(ctx);
+        int eligible=BatchSalePolicy.eligible(requested,approvedMask(ctx),state.uncertainMask(),state.observedMask());
+        if(!connected||Integer.bitCount(eligible)<2||eligible!=requested||
+            !FormAssistPolicy.validPack(first)||(eligible&(1<<first))==0||!state.select(first))return false;
+        armSmart(first);
+        batchMask=eligible;
+        return true;
     }
     static synchronized void armReview(int pack){
         if(!FormAssistPolicy.validPack(pack))return;
@@ -174,8 +190,11 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(verifyOnly){
                 if(reviewQueue!=0){observeQueue(nodes);return;}
                 if(reviewObserved(nodes,pack)){
-                    if(new SaleCheckpoint(this).observeReview(pack))finish(AssistFeedback.Step.REVIEW_OBSERVED);
-                    else finish(AssistFeedback.Step.CHECKPOINT_ERROR);
+                    if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
+                    SaleCheckpoint state=new SaleCheckpoint(this);
+                    if(!state.observeReview(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
+                    if(batchMask!=0)advanceBatch(state,pack);
+                    else finish(AssistFeedback.Step.REVIEW_OBSERVED);
                 }else note(new SaleCheckpoint(this).uncertain(pack)?AssistFeedback.Step.FILE_REVIEW_WAIT:AssistFeedback.Step.REVIEW_WAIT);
                 return;
             }
@@ -183,6 +202,16 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(new SaleCheckpoint(this).observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
                 boolean details=has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details");
                 boolean stickers=has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers");
+                if(batchNeedsManager){
+                    // A newly advanced pack starts only on the management page,
+                    // never on a previous pack's form even if the fields are blank.
+                    if(details||stickers||!(has(nodes,"項目管理")||has(nodes,"Manage Items"))){
+                        note(AssistFeedback.Step.BATCH_NEXT);return;
+                    }
+                    navigate(nodes,pack);
+                    if(navigationStage>0)batchNeedsManager=false;
+                    return;
+                }
                 if(stage==0&&!details&&!stickers&&navigate(nodes,pack))return;
                 FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(details,stickers,stage==2);
                 if(next==FormAssistPolicy.SmartAction.FILL){
@@ -194,6 +223,22 @@ public final class LocalFormAssistService extends AccessibilityService {
             }else if(upload) launchPicker(nodes,pack); else fill(nodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
         finally {for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+    }
+    /** A different, pre-consented pack may start only after exact official review
+     * observation of the current dispatched pack. Never re-arm the current pack,
+     * extend consent, or click using the previous snapshot. */
+    private void advanceBatch(SaleCheckpoint state,int pack){
+        int remaining=BatchSalePolicy.remainingAfterReview(batchMask,pack,state.uncertainMask(),
+            state.observedMask(),SystemClock.elapsedRealtime(),expires);
+        if(remaining<0){finish(AssistFeedback.Step.BATCH_PAUSED);return;}
+        if(remaining==0){finish(AssistFeedback.Step.BATCH_REVIEW_DONE);return;}
+        int next=BatchSalePolicy.next(remaining,approvedMask(this),state.uncertainMask(),state.observedMask());
+        if(next<0||!state.select(next)){finish(AssistFeedback.Step.BATCH_PAUSED);return;}
+        if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
+        batchMask=remaining;batchNeedsManager=true;pending=next;smart=true;verifyOnly=false;upload=true;
+        stage=0;navigationStage=0;pickerDeadline=0;
+        note(AssistFeedback.Step.BATCH_NEXT);
+        // Existing scan polling will use a fresh official window on the next tick.
     }
     /** Never navigates, clicks or extends consent. Each card must pass the same
      * exact independent check; unresolved packs remain guarded across restarts. */
@@ -528,7 +573,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean clicked=button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         if(FormAssistPolicy.followReviewAfterPicker(follow,clicked,SystemClock.elapsedRealtime(),expires)){
             // Same original consent deadline, same series, Chrome only. No click or replay
-            // can be reached from verifyOnly; observing review still requires the exact card.
+            // of this pack can be reached from verifyOnly. A separately pre-consented
+            // next pack requires independently observed review of this exact card.
             note(AssistFeedback.Step.FILE_REVIEW_WAIT);
             scheduleScan();
             Toast.makeText(this,AssistFeedback.Step.FILE_REVIEW_WAIT.message,Toast.LENGTH_LONG).show();
