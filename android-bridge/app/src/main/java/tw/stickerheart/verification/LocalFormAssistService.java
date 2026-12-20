@@ -31,6 +31,9 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile int stage;
     private static volatile int navigationStage;
     private static volatile int fillRequestedMask;
+    // At most one owner-completed login recovery per original smart consent.
+    private static volatile boolean loginNavigationPending;
+    private static volatile boolean loginNavigationRecovered;
     private static volatile long navigationRequestedAt;
     private static volatile long navigationConfirmedAt;
     private static volatile int navigationConfirmedWindow=-1;
@@ -73,7 +76,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
-        pending=-1;expires=0;stage=0;fillRequestedMask=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
+        pending=-1;expires=0;stage=0;fillRequestedMask=0;navigationStage=0;loginNavigationPending=false;loginNavigationRecovered=false;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
         if(liveService!=null){liveService.resetTlsSession();liveService.scanHandler.removeCallbacks(liveService.scanTick);}
     }
     private static volatile boolean connected;
@@ -167,7 +170,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;fillRequestedMask=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;fillRequestedMask=0;navigationStage=0;loginNavigationPending=false;loginNavigationRecovered=false;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
         if(liveService!=null){liveService.resetTlsSession();liveService.scheduleScan();}
     }
@@ -274,13 +277,19 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             String address=chromeAddress(nodes);
             long now=SystemClock.elapsedRealtime();
-            // Login is never a page to read or fill credentials. If we have not
-            // requested any action, a personally completed login may return to
-            // the verified official page within the original consent. No re-login,
-            // browser launch, timeout extension, or replay of prior actions.
+            // Never interact with LINE's login page. A single owner-completed
+            // login may recover navigation-only steps (New/type chooser), but
+            // never a dispatched write, saved draft edit or upload/picker step.
+            // Do not open another login URL, fill credentials or extend consent.
             if(FormAssistPolicy.lineLoginRedirect(address)){
                 resetTlsProof();clearNavigationObservation();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;restoreNormalTree();
-                if(FormAssistPolicy.waitForOwnerLogin(verifyOnly,navigationStage,stage))
+                if(FormAssistPolicy.loginNavigationRecoverable(smart,verifyOnly,navigationStage,stage,fillRequestedMask,
+                        loginNavigationRecovered,new SaleCheckpoint(this).uncertain(pack),now,expires)){
+                    loginNavigationPending=true;
+                    note(AssistFeedback.Step.LINE_LOGIN_NAV_WAIT);
+                }else if(!verifyOnly&&loginNavigationRecovered){
+                    finish(AssistFeedback.Step.LINE_LOGIN_REPEATED);
+                }else if(!loginNavigationPending&&FormAssistPolicy.waitForOwnerLogin(verifyOnly,navigationStage,stage))
                     note(AssistFeedback.Step.LINE_LOGIN_WAIT);
                 else finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);
                 return;
@@ -325,6 +334,23 @@ public final class LocalFormAssistService extends AccessibilityService {
             for(AccessibilityNodeInfo n:nodes)if(snapshotWithin(n,web)
                 &&FormAssistPolicy.CHROME.equals(value(n.getPackageName())))pageNodes.add(n);
             feedback.clearProbe(SystemClock.elapsedRealtime());
+            if(loginNavigationPending){
+                // Return must first pass the normal trusted origin, TLS, unique
+                // document and same pending pack/ZIP checks above. A previous
+                // navigation request only opened a screen, never saved an item.
+                // Reset the volatile navigation observations once; the next
+                // fresh scan must independently classify manager/chooser/details.
+                SaleCheckpoint state=new SaleCheckpoint(this);
+                if(!FormAssistPolicy.loginNavigationRecoverable(smart,verifyOnly,navigationStage,stage,fillRequestedMask,
+                        loginNavigationRecovered,state.uncertain(pack),SystemClock.elapsedRealtime(),expires)
+                    ||state.observed(pack)||!approved(this,pack)){
+                    finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);return;
+                }
+                loginNavigationPending=false;loginNavigationRecovered=true;
+                navigationStage=0;resetNavigationRecovery();
+                note(AssistFeedback.Step.LINE_LOGIN_NAV_RETURN);
+                return;
+            }
             if(verifyOnly){
                 if(reviewQueue!=0){observeQueue(pageNodes);return;}
                 if(reviewObserved(pageNodes,pack)){

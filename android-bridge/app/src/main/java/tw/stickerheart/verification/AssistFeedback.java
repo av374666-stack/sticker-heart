@@ -25,6 +25,9 @@ final class AssistFeedback {
         TLS_REJECTED("Chrome 網站資訊未提供可驗證安全連線；已安全停止，ZIP 與續接紀錄保留"),
         ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
         LINE_LOGIN_WAIT("LINE 需要本人登入；本機輔助不讀取或填入登入資料，原授權時間內唯讀等待登入完成"),
+        LINE_LOGIN_NAV_WAIT("LINE 要求本人重新登入；尚未填表、儲存或上傳。保留本次授權，等待本人完成驗證後重新核對官方頁"),
+        LINE_LOGIN_NAV_RETURN("已重新核驗官方頁；原授權內接續尚未填表的導航階段，不重放已寫入或選檔操作"),
+        LINE_LOGIN_REPEATED("LINE 再次要求登入；已停止本次自動續接，ZIP 與進度保留，不反覆登入"),
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
         FORM_PARTIAL("已辨識部分貼圖表單標籤，尚缺官方表單完整證據；不操作或重開新增頁"),
@@ -106,7 +109,7 @@ final class AssistFeedback {
         expire(now);
         if(active){
             step=next;
-            if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION&&next!=Step.LINE_LOGIN_WAIT)lastSpecific=next;
+            if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION&&next!=Step.LINE_LOGIN_WAIT&&next!=Step.LINE_LOGIN_NAV_WAIT)lastSpecific=next;
         }
     }
     synchronized void clearProbe(long now){expire(now);if(active)probe="";}
@@ -135,7 +138,7 @@ final class AssistFeedback {
     }
     synchronized String description(long now){
         Step current=snapshot(now);
-        if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
+        if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
             return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe;
         return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe;

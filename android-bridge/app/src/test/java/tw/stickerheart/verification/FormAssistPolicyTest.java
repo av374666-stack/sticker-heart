@@ -76,6 +76,21 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.waitForOwnerLogin(false,0,1));
   assertFalse(FormAssistPolicy.waitForOwnerLogin(false,0,2));
  }
+ @Test public void ownerLoginMayRecoverOnlyOneUnwrittenNavigationWithinOriginalConsent(){
+  assertTrue(FormAssistPolicy.loginNavigationRecoverable(true,false,1,0,0,false,false,100,200));
+  assertTrue(FormAssistPolicy.loginNavigationRecoverable(true,false,2,0,0,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(false,false,1,0,0,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,true,1,0,0,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,0,0,0,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,3,0,0,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,2,1,0,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,2,2,0,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,2,0,1,false,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,2,0,0,true,false,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,2,0,0,false,true,100,200));
+  assertFalse(FormAssistPolicy.loginNavigationRecoverable(true,false,2,0,0,false,false,200,200));
+ }
+
  @Test public void fallbackOnlyUsesOneActiveFocusedApplicationWindow(){
   assertTrue(FormAssistPolicy.recoverForegroundWindow(1,true,true));
   assertFalse(FormAssistPolicy.recoverForegroundWindow(0,true,true));
