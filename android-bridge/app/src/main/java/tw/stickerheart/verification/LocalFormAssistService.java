@@ -26,6 +26,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile boolean batchNeedsManager;
     private static volatile int stage;
     private static volatile int navigationStage;
+    private static volatile int fillRequestedMask;
     private static volatile long navigationRequestedAt;
     private static volatile long navigationConfirmedAt;
     private static volatile int navigationConfirmedWindow=-1;
@@ -66,7 +67,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
-        pending=-1;expires=0;stage=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
+        pending=-1;expires=0;stage=0;fillRequestedMask=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
         if(liveService!=null){liveService.resetTlsSession();liveService.scanHandler.removeCallbacks(liveService.scanTick);}
     }
     private static volatile boolean connected;
@@ -159,7 +160,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;fillRequestedMask=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
         if(liveService!=null){liveService.resetTlsSession();liveService.scheduleScan();}
     }
@@ -347,7 +348,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                     fill(pageNodes,pack);
                 }
                 else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(pageNodes,pack);
-                else if(stage==2&&details&&!stickers)verifyFilled(pageNodes,pack);
+                else if(stage==2&&details&&!stickers)fill(pageNodes,pack);
                 else if(stage!=2)note(AssistFeedback.Step.PAGE);
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
@@ -365,7 +366,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(next<0||!state.select(next)){finish(AssistFeedback.Step.BATCH_PAUSED);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         batchMask=remaining;batchNeedsManager=true;pending=next;smart=true;verifyOnly=false;upload=true;
-        stage=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;
+        stage=0;fillRequestedMask=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;
         note(AssistFeedback.Step.BATCH_NEXT);
         // Existing scan polling will use a fresh official window on the next tick.
     }
@@ -741,7 +742,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 control=n;menu=true;
             }
         }
-        String key=address+"|"+window+"|"+pack+"|"+navigationStage+"|"+stage;
+        String key=address+"|"+window+"|"+pack+"|"+navigationStage+"|"+stage+"|"+fillRequestedMask;
         if(!key.equals(lastTlsKey)){lastTlsKey=key;tlsAttempts=0;}
         if(control==null||tlsAttempts>=2||now>=expires){note(AssistFeedback.Step.TLS_CONTROL_MISSING);return;}
         tlsAttempts++;
@@ -819,8 +820,15 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static boolean has(List<AccessibilityNodeInfo> nodes,String s){
         for(AccessibilityNodeInfo n:nodes)if(exact(n,s))return true;return false;
     }
-    private static AccessibilityNodeInfo field(List<AccessibilityNodeInfo> nodes,int type){
-        AccessibilityNodeInfo result=null;
+    private static List<AccessibilityNodeInfo> fieldMatches(List<AccessibilityNodeInfo> nodes,int type){
+        ArrayList<AccessibilityNodeInfo> result=new ArrayList<>();
+        int titleLabels=0,descriptionLabels=0,editables=0;
+        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&inWebTree(n)){
+            if(n.isEditable()){editables++;continue;}
+            String text=value(n.getText()),description=value(n.getContentDescription());
+            if(FormAssistPolicy.matchField(text,0)||FormAssistPolicy.matchField(description,0))titleLabels++;
+            if(FormAssistPolicy.matchField(text,1)||FormAssistPolicy.matchField(description,1))descriptionLabels++;
+        }
         for(AccessibilityNodeInfo n:nodes){
             if(!visible(n)||!n.isEditable()||!inWebTree(n)||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
             String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"";
@@ -832,11 +840,39 @@ public final class LocalFormAssistService extends AccessibilityService {
                 }
             }finally{if(label!=null)label.recycle();}
             String[] metadata={hint,value(n.getContentDescription()),linkedText,linkedDescription};
-            if(!FormAssistPolicy.fieldLabelsAllowed(type,metadata)&&
-                !(FormAssistPolicy.fieldMetadataAllowsRow(type,metadata)&&scopedFieldRow(n,type)))continue;
-            if(result!=null)return null;result=n;
+            boolean compatible=FormAssistPolicy.fieldMetadataAllowsRow(type,metadata);
+            if(!FormAssistPolicy.fieldLabelsAllowed(type,metadata)&&!(compatible&&scopedFieldRow(n,type))
+                &&!FormAssistPolicy.fieldShapeAllowed(type,editables,titleLabels,descriptionLabels,compatible,
+                    n.isMultiLine(),n.getMaxTextLength(),type<2&&n.getMaxTextLength()==-1&&scopedFieldCounter(n,type)))continue;
+            if(!result.contains(n))result.add(n);
         }
         return result;
+    }
+    /** If Chrome does not expose maxTextLength, accept only the exact visible
+     * character counter in a bounded complete scope with exactly one editable. */
+    private static boolean scopedFieldCounter(AccessibilityNodeInfo input,int type){
+        int max=type==0?40:160,length=current(input).length();
+        AccessibilityNodeInfo scope=input.getParent();
+        try{
+            for(int depth=0;scope!=null&&depth<6;depth++){
+                ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+                try{
+                    if(!collectFieldScope(AccessibilityNodeInfo.obtain(scope),local,0)||!local.contains(input))return false;
+                    int editables=0,counters=0,conflicts=0;
+                    for(AccessibilityNodeInfo n:local)if(visible(n)&&inWebTree(n)){
+                        if(n.isEditable()){editables++;continue;}
+                        String text=value(n.getText()),description=value(n.getContentDescription());
+                        if(FormAssistPolicy.fieldCounter(text,length,max)||FormAssistPolicy.fieldCounter(description,length,max))counters++;
+                        if(FormAssistPolicy.matchField(text,1-type)||FormAssistPolicy.matchField(description,1-type)
+                            ||FormAssistPolicy.matchField(text,2)||FormAssistPolicy.matchField(description,2))conflicts++;
+                    }
+                    if(editables==1&&counters==1&&conflicts==0)return true;
+                    if(editables>1||counters>1||conflicts>0)return false;
+                }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+                AccessibilityNodeInfo parent=scope.getParent();scope.recycle();scope=parent;
+            }
+            return false;
+        }finally{if(scope!=null)scope.recycle();}
     }
     /** Safe fallback for real LINE table rows where the empty input has no linked label.
      * One bounded complete web scope, one editable target, one exact semantic label;
@@ -844,7 +880,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static boolean scopedFieldRow(AccessibilityNodeInfo input,int type){
         AccessibilityNodeInfo scope=input.getParent();
         try{
-            for(int depth=0;scope!=null&&depth<4;depth++){
+            for(int depth=0;scope!=null&&depth<7;depth++){
                 ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
                 try{
                     if(!collectFieldScope(AccessibilityNodeInfo.obtain(scope),local,0)||!local.contains(input))return false;
@@ -866,7 +902,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static boolean collectFieldScope(AccessibilityNodeInfo n,List<AccessibilityNodeInfo> out,int depth){
         if(n==null)return false;
-        if(depth>5||out.size()>=32){n.recycle();return false;}
+        if(depth>8||out.size()>=64){n.recycle();return false;}
         out.add(n);
         for(int i=0;i<n.getChildCount();i++)if(!collectFieldScope(n.getChild(i),out,depth+1))return false;
         return true;
@@ -879,40 +915,42 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!(has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details"))){note(AssistFeedback.Step.PAGE);return;}
         String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
         AccessibilityNodeInfo[] fields=new AccessibilityNodeInfo[3];
+        int present=0,matching=0,occupied=0,ambiguous=0;
         for(int i=0;i<3;i++){
-            fields[i]=field(nodes,i);
-            if(fields[i]==null){note(AssistFeedback.Step.FIELDS);return;}
-            if(!FormAssistPolicy.mayFill(current(fields[i]),values[i])){finish(AssistFeedback.Step.OCCUPIED);return;}
-            for(int j=0;j<i;j++)if(fields[i].equals(fields[j])){note(AssistFeedback.Step.FIELDS);return;}
+            List<AccessibilityNodeInfo> candidates=fieldMatches(nodes,i);
+            if(candidates.size()>1){ambiguous|=1<<i;continue;}
+            if(candidates.isEmpty())continue;
+            fields[i]=candidates.get(0);present|=1<<i;
+            String cur=current(fields[i]);
+            if(values[i].equals(cur))matching|=1<<i;
+            else if(!FormAssistPolicy.mayFill(cur,values[i]))occupied|=1<<i;
+            for(int j=0;j<i;j++)if(fields[j]!=null&&fields[i].equals(fields[j]))ambiguous|=(1<<i)|(1<<j);
         }
-        // All fields must be unambiguous before the first write. Never click Save or terms.
+        FormAssistPolicy.FillAction plan=FormAssistPolicy.fillPlan(present,matching,occupied,ambiguous,fillRequestedMask);
+        if(plan==FormAssistPolicy.FillAction.OCCUPIED){finish(AssistFeedback.Step.OCCUPIED);return;}
+        if(plan==FormAssistPolicy.FillAction.AMBIGUOUS){note(AssistFeedback.Step.FILL_AMBIGUOUS);return;}
+        if(plan==FormAssistPolicy.FillAction.WAIT_FIELDS){
+            note((present&1)==0?AssistFeedback.Step.FILL_TITLE_MISSING:AssistFeedback.Step.FILL_DESCRIPTION_MISSING);return;
+        }
+        if(plan==FormAssistPolicy.FillAction.WAIT_READBACK){note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;}
+        if(plan==FormAssistPolicy.FillAction.WAIT_COPYRIGHT){note(AssistFeedback.Step.FILL_COPYRIGHT_WAIT);return;}
+        if(plan==FormAssistPolicy.FillAction.VERIFIED){
+            if(smart){stage=2;note(AssistFeedback.Step.FILL_VERIFIED);}
+            else finish(AssistFeedback.Step.FILL_VERIFIED);
+            return;
+        }
+        int i=plan==FormAssistPolicy.FillAction.WRITE_TITLE?0:plan==FormAssistPolicy.FillAction.WRITE_DESCRIPTION?1:2;
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
-        // Revoke the armed action before any write; queued events must not repeat it.
-        if(smart)stage=2;else pending=-1;
-        int done=0;
-        for(int i=0;i<3;i++){
-            if(SystemClock.elapsedRealtime()>=expires)break;
-            if(values[i].equals(current(fields[i]))){done++;continue;}
-            Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,values[i]);
-            if(!fields[i].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b))break;
-            done++;
+        if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
+        // One exact empty field per fresh verified snapshot. Mark before dispatch;
+        // the next write is blocked until the requested text is actually read back.
+        // No automatic Save, consent/terms, submission or other unknown fields.
+        stage=2;fillRequestedMask|=1<<i;
+        Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,values[i]);
+        note(i==0?AssistFeedback.Step.FILL_TITLE_REQUESTED:i==1?AssistFeedback.Step.FILL_DESCRIPTION_REQUESTED:AssistFeedback.Step.FILL_COPYRIGHT_REQUESTED);
+        if(!fields[i].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b)){
+            finish(AssistFeedback.Step.PARTIAL);return;
         }
-        AssistFeedback.Step outcome=done==3?AssistFeedback.Step.FILL_REQUESTED:AssistFeedback.Step.PARTIAL;
-        if(smart && done==3){
-            // Wait for the owner to review/save and navigate to the matching draft.
-            // No further fill is possible in this session; never click Save or submit.
-            note(outcome);
-        }else finish(outcome);
-        Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
-    }
-    /** Fresh readback, never another write, and never a successful submission claim. */
-    private void verifyFilled(List<AccessibilityNodeInfo> nodes,int pack){
-        String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
-        for(int i=0;i<3;i++){
-            AccessibilityNodeInfo n=field(nodes,i);
-            if(n==null||!values[i].equals(current(n))){note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;}
-        }
-        note(AssistFeedback.Step.FILL_VERIFIED);
     }
     private static boolean inWebTree(AccessibilityNodeInfo node){
         AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(node);
@@ -1095,7 +1133,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         // prevents reentrant accessibility callbacks from observing an intermediate state.
         // The persistent uncertainty bit remains set even if Android rejects the click.
         boolean follow=smart;
-        verifyOnly=true; smart=false; upload=false; stage=0; navigationStage=0;resetNavigationRecovery(); pickerDeadline=0;pickerNavigationStage=0;
+        verifyOnly=true; smart=false; upload=false; stage=0; fillRequestedMask=0; navigationStage=0;resetNavigationRecovery(); pickerDeadline=0;pickerNavigationStage=0;
         boolean clicked=button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         if(FormAssistPolicy.followReviewAfterPicker(follow,clicked,SystemClock.elapsedRealtime(),expires)){
             // Same original consent deadline, same series, Chrome only. No click or replay
