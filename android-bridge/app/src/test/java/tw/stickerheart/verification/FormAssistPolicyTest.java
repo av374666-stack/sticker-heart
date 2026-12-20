@@ -296,6 +296,34 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,true,0,0,0,0,false,0,true,100,1600,5000));
   assertFalse(FormAssistPolicy.treeRecoveryAllowed(false,false,0,0,0,0,false,0,true,100,1600,5000));
  }
+ @Test public void managerLoadingNeverProvesAnAbsentProduct(){
+  assertEquals(0,FormAssistPolicy.managerListEvidence(false,false,0));
+  assertEquals(0,FormAssistPolicy.managerListEvidence(false,false,6));
+  assertEquals(0,FormAssistPolicy.managerListEvidence(true,false,0));
+  assertEquals(0,FormAssistPolicy.managerListEvidence(true,false,1));
+  assertEquals(0,FormAssistPolicy.managerListEvidence(true,true,33));
+  int e=FormAssistPolicy.managerListEvidence(true,false,2);
+  assertTrue(e>0);
+  assertTrue(FormAssistPolicy.managerListEvidence(true,true,0)>0);
+  assertTrue(FormAssistPolicy.managerListEvidence(false,true,2)>0);
+  assertFalse(FormAssistPolicy.managerListStable(0,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.managerListStable(e,false,100,1600,5000));
+  assertFalse(FormAssistPolicy.managerListStable(e,true,100,1599,5000));
+  assertFalse(FormAssistPolicy.managerListStable(e,true,100,5000,5000));
+  assertTrue(FormAssistPolicy.managerListStable(e,true,100,1600,5000));
+ }
+ @Test public void rejectedNavigationOnlyAllowsFreshObservationBeforeAnyWrite(){
+  assertTrue(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.NEW,true,false,0,0,false,10,20));
+  assertTrue(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.STICKER_TYPE,true,false,0,0,false,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.EXISTING,true,false,0,0,false,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.WAIT,true,false,0,0,false,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.NEW,true,false,2,1,false,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.NEW,true,false,0,1,false,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.NEW,true,false,0,0,true,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.NEW,true,true,0,0,false,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.NEW,false,false,0,0,false,10,20));
+  assertFalse(FormAssistPolicy.rejectedNavigationMayObserve(FormAssistPolicy.Navigation.NEW,true,false,0,0,false,20,20));
+ }
  @Test public void newLabelHandlesOnlyPresentationDecorations(){
   assertTrue(FormAssistPolicy.actionLabel("＋ 新增","新增","New"));
   assertTrue(FormAssistPolicy.actionLabel(" New　","新增","New"));
