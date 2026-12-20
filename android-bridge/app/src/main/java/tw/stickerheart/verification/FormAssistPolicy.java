@@ -35,6 +35,14 @@ final class FormAssistPolicy {
         // write or navigation, wait read-only within the existing consent.
         return stage==0&&(verifyOnly||navigation==0);
     }
+    // Recovery is narrow: only the two navigation requests that open unsaved
+    // pages, before any form write or upload/picker uncertainty. Never extend
+    // consent or replay a completed/uncertain operation; one owner login per arm.
+    static boolean loginNavigationRecoverable(boolean smart,boolean verifyOnly,int navigation,int stage,
+            int fillRequested,boolean recovered,boolean uncertain,long now,long expires){
+        return smart&&!verifyOnly&&(navigation==1||navigation==2)&&stage==0&&fillRequested==0
+            &&!recovered&&!uncertain&&now>=0&&now<expires;
+    }
     static boolean matchingWindow(String eventPackage,String rootPackage,boolean awaitingPicker){
         if(eventPackage==null || !eventPackage.equals(rootPackage))return false;
         if(CHROME.equals(eventPackage))return true;
