@@ -156,6 +156,19 @@ final class FormAssistPolicy {
     static boolean actualChooserAllowed(int stage,boolean threeDistinctOptions,int unlinkedTitles,int competingActions){
         return stage==1&&threeDistinctOptions&&unlinkedTitles==1&&competingActions==0;
     }
+    // An independently verified page body may have a flattened accessibility tree.
+    // The title must be non-action text; sidebar labels alone are not page evidence.
+    static boolean standaloneChooser(int stage,int newTitles,int managerTitles,boolean distinctOptions,boolean editable){
+        return stage>=0&&stage<=2&&newTitles==1&&managerTitles==0&&distinctOptions&&!editable;
+    }
+    // Two fresh observations of the same verified screen are required. Retry only
+    // the navigation that opens a page, never fill, Save, ZIP selection or submission.
+    static boolean navigationRetryAllowed(int stage,boolean managerBody,boolean chooserBody,
+            boolean existing,int retries,long requestedAt,long confirmedAt,long now,long expires){
+        return (stage==1&&managerBody&&!chooserBody||stage==2&&chooserBody&&!managerBody)
+            &&!existing&&retries==0&&requestedAt>0&&confirmedAt>=requestedAt
+            &&now>=confirmedAt&&now-requestedAt>=5000&&now-confirmedAt>=1500&&now<expires;
+    }
     enum Navigation { WAIT, NEW, STICKER_TYPE, EXISTING }
     // These transitions only open a form; no Save, purchase, terms, or submission action.
     // A matching visible draft always wins over navigation. A blank new form still requires owner review.

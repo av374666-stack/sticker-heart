@@ -26,6 +26,16 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile boolean batchNeedsManager;
     private static volatile int stage;
     private static volatile int navigationStage;
+    private static volatile long navigationRequestedAt;
+    private static volatile long navigationConfirmedAt;
+    private static volatile int navigationConfirmedWindow=-1;
+    private static volatile int navigationRetries;
+    private static void resetNavigationRecovery(){
+        navigationRequestedAt=0;navigationConfirmedAt=0;navigationConfirmedWindow=-1;navigationRetries=0;
+    }
+    private static void clearNavigationObservation(){
+        navigationConfirmedAt=0;navigationConfirmedWindow=-1;
+    }
     private static LocalFormAssistService liveService;
     private final android.os.Handler scanHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable scanTick=new Runnable(){
@@ -56,7 +66,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
-        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;pickerNavigationStage=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
+        pending=-1;expires=0;stage=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
         if(liveService!=null){liveService.resetTlsSession();liveService.scanHandler.removeCallbacks(liveService.scanTick);}
     }
     private static volatile boolean connected;
@@ -149,7 +159,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;navigationStage=0;pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
         if(liveService!=null){liveService.resetTlsSession();liveService.scheduleScan();}
     }
@@ -237,18 +247,18 @@ public final class LocalFormAssistService extends AccessibilityService {
         try {
             root=getRootInActiveWindow();
             if(root==null)root=recoverForegroundRoot(eventPackage,upload&&stage==1);
-            if(root==null){note(AssistFeedback.Step.WINDOW_TRANSITION);return;}
+            if(root==null){clearNavigationObservation();note(AssistFeedback.Step.WINDOW_TRANSITION);return;}
             // Chrome can emit an event before the active window has switched. A mismatched
             // or missing root is never traversed; wait for the next event in the same consent window.
             String name=value(root.getPackageName());
             if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,upload&&stage==1)){
-                root.recycle();resetTlsProof();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
+                root.recycle();resetTlsProof();clearNavigationObservation();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
             }
             truncated=false;
             scanParents.clear();
             collect(root,nodes,0,null);
             if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
-            if(!FormAssistPolicy.CHROME.equals(name)){resetTlsProof();pick(nodes,pack);return;}
+            if(!FormAssistPolicy.CHROME.equals(name)){resetTlsProof();clearNavigationObservation();pick(nodes,pack);return;}
             if(stage==1){
                 if(SystemClock.elapsedRealtime()>=pickerDeadline)finish(AssistFeedback.Step.EXPIRED);
                 else note(AssistFeedback.Step.PICKER);
@@ -261,7 +271,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             // the verified official page within the original consent. No re-login,
             // browser launch, timeout extension, or replay of prior actions.
             if(FormAssistPolicy.lineLoginRedirect(address)){
-                resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;restoreNormalTree();
+                resetTlsProof();clearNavigationObservation();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;restoreNormalTree();
                 if(FormAssistPolicy.waitForOwnerLogin(verifyOnly,navigationStage,stage))
                     note(AssistFeedback.Step.LINE_LOGIN_WAIT);
                 else finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);
@@ -355,7 +365,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(next<0||!state.select(next)){finish(AssistFeedback.Step.BATCH_PAUSED);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         batchMask=remaining;batchNeedsManager=true;pending=next;smart=true;verifyOnly=false;upload=true;
-        stage=0;navigationStage=0;pickerDeadline=0;pickerNavigationStage=0;
+        stage=0;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;
         note(AssistFeedback.Step.BATCH_NEXT);
         // Existing scan polling will use a fresh official window on the next tick.
     }
@@ -410,7 +420,24 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
         boolean manager=has(nodes,"項目管理")||has(nodes,"Manage Items");
+        int managerTitles=unlinkedPageTitles(nodes,"項目管理","Manage Items");
+        boolean managerBody=managerTitles==1;
         AccessibilityNodeInfo chooser=resolveTypeChooser(nodes);
+        // Some Chrome versions flatten the heading and action group into separate
+        // branches. Only a unique non-action page title, absence of the actual
+        // management title, three distinct exact web actions and no edit fields
+        // may independently identify this standalone chooser.
+        AccessibilityNodeInfo flatSticker=uniqueChromeAction(nodes,"貼圖","Stickers");
+        AccessibilityNodeInfo flatEmoji=uniqueChromeAction(nodes,"表情貼","Emoji");
+        AccessibilityNodeInfo flatTheme=uniqueChromeAction(nodes,"主題","Themes");
+        boolean three=flatSticker!=null&&flatEmoji!=null&&flatTheme!=null
+            &&!flatSticker.equals(flatEmoji)&&!flatSticker.equals(flatTheme)&&!flatEmoji.equals(flatTheme);
+        boolean editable=false;
+        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&n.isEditable()){editable=true;break;}
+        boolean standalone=FormAssistPolicy.standaloneChooser(navigationStage,
+            unlinkedPageTitles(nodes,"新增","New")+unlinkedPageTitles(nodes,"選擇商品類型","Select item type"),
+            managerTitles,three,editable);
+        if(standalone)chooser=flatSticker;
         boolean actualChooser=chooser!=null;
         boolean type=actualChooser||has(nodes,"選擇商品類型")||has(nodes,"Select item type");
         boolean existing=has(nodes,FormAssistPolicy.TITLES[pack])||has(nodes,FormAssistPolicy.SERIES[pack]);
@@ -422,6 +449,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             chooserHeading=chooserHeading||headings==1;
         }
         FormAssistPolicy.Navigation action=FormAssistPolicy.navigation(manager,type,existing,false,false,navigationStage,chooserHeading);
+        if(standalone&&!existing&&(navigationStage==0||navigationStage==1))action=FormAssistPolicy.Navigation.STICKER_TYPE;
         if(action==FormAssistPolicy.Navigation.EXISTING){
             if(navigationStage!=0||!manager||type){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
             AccessibilityNodeInfo edit=uniqueDraftEdit(nodes,pack);
@@ -429,14 +457,41 @@ public final class LocalFormAssistService extends AccessibilityService {
             try{
                 if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
                 if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
-                navigationStage=3;
+                navigationStage=3;resetNavigationRecovery();navigationRequestedAt=SystemClock.elapsedRealtime();
                 note(AssistFeedback.Step.EXISTING_REQUESTED);
                 if(!edit.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
             }finally{edit.recycle();}
             return true;
         }
         if(action==FormAssistPolicy.Navigation.WAIT){
-            if(navigationStage>0){note(AssistFeedback.Step.NAV_WAIT);return true;}
+            if(navigationStage>0){
+                // A click being accepted by Android does not prove the page changed.
+                // Confirm the exact prior page twice before one bounded navigation retry.
+                AccessibilityNodeInfo again=navigationStage==1&&managerBody&&!type?uniqueChromeAction(nodes,"新增","New"):
+                    navigationStage==2&&standalone&&!managerBody?chooser:null;
+                if(again!=null&&!existing&&stage==0){
+                    long now=SystemClock.elapsedRealtime();
+                    int window=again.getWindowId();
+                    if(navigationConfirmedAt==0||navigationConfirmedWindow!=window){
+                        navigationConfirmedAt=now;navigationConfirmedWindow=window;
+                    }
+                    if(FormAssistPolicy.navigationRetryAllowed(navigationStage,managerBody,standalone,existing,navigationRetries,
+                            navigationRequestedAt,navigationConfirmedAt,now,expires)){
+                        if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
+                        navigationRetries++;clearNavigationObservation();
+                        note(navigationStage==1?AssistFeedback.Step.NEW_RETRY:AssistFeedback.Step.TYPE_RETRY);
+                        if(!again.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+                        return true;
+                    }
+                    note(navigationRetries>0?(navigationStage==1?AssistFeedback.Step.NEW_RETRY_EXHAUSTED:AssistFeedback.Step.TYPE_RETRY_EXHAUSTED):
+                        (navigationStage==1?AssistFeedback.Step.NEW_STILL_MANAGER:AssistFeedback.Step.TYPE_STILL_CHOOSER));
+                }else{
+                    clearNavigationObservation();
+                    note(navigationStage==1?AssistFeedback.Step.CHOOSER_WAIT:
+                        navigationStage==2?AssistFeedback.Step.DETAILS_WAIT:AssistFeedback.Step.NAV_WAIT);
+                }
+                return true;
+            }
             return false;
         }
         // Exact unique action; a single labelled web control may wrap a text child.
@@ -446,9 +501,24 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
         navigationStage=action==FormAssistPolicy.Navigation.NEW?1:2;
+        resetNavigationRecovery();navigationRequestedAt=SystemClock.elapsedRealtime();
         note(action==FormAssistPolicy.Navigation.NEW?AssistFeedback.Step.NEW_REQUESTED:AssistFeedback.Step.TYPE_REQUESTED);
         if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
         return true;
+    }
+    /** Non-action title in the verified page snapshot, never a clickable sidebar link. */
+    private int unlinkedPageTitles(List<AccessibilityNodeInfo> nodes,String a,String b){
+        int count=0;
+        for(AccessibilityNodeInfo n:nodes)if(exact(n,a)||exact(n,b)){
+            boolean clean=true,document=false;
+            AccessibilityNodeInfo cursor=n;
+            for(int depth=0;cursor!=null&&depth<=FormAssistPolicy.MAX_DEPTH;depth++,cursor=scanParents.get(cursor)){
+                if(chromeDocument(cursor)){document=true;break;}
+                if(cursor.isClickable()||cursor.isEditable()||(cursor.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){clean=false;break;}
+            }
+            if(clean&&document)count++;
+        }
+        return count;
     }
     /** The real chooser has a non-action 新增 heading and three sibling choices.
      * It is distinguishable from the management filter only inside a small complete scope.
@@ -871,10 +941,17 @@ public final class LocalFormAssistService extends AccessibilityService {
             else{
                 AccessibilityNodeInfo parent=n.getParent();
                 try{
-                    int index=parent==null?-1:nodes.indexOf(parent);
-                    if(index>=0){
+                    // Chrome may nest a label under multiple non-action wrappers.
+                    // Stop at the first actionable ancestor, never a broader card.
+                    for(int depth=0;parent!=null&&depth<3;depth++){
+                        int index=nodes.indexOf(parent);
+                        if(index<0||parent.isEditable()||!inWebTree(parent))break;
                         AccessibilityNodeInfo target=nodes.get(index);
-                        if(visible(target)&&inWebTree(target)&&isolatedControl(target,n,a,b))candidate=target;
+                        if(target.isClickable()||(target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){
+                            if(visible(target)&&isolatedControl(target,n,a,b))candidate=target;
+                            break;
+                        }
+                        AccessibilityNodeInfo next=parent.getParent();parent.recycle();parent=next;
                     }
                 }finally{if(parent!=null)parent.recycle();}
             }
@@ -1018,7 +1095,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         // prevents reentrant accessibility callbacks from observing an intermediate state.
         // The persistent uncertainty bit remains set even if Android rejects the click.
         boolean follow=smart;
-        verifyOnly=true; smart=false; upload=false; stage=0; navigationStage=0; pickerDeadline=0;pickerNavigationStage=0;
+        verifyOnly=true; smart=false; upload=false; stage=0; navigationStage=0;resetNavigationRecovery(); pickerDeadline=0;pickerNavigationStage=0;
         boolean clicked=button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         if(FormAssistPolicy.followReviewAfterPicker(follow,clicked,SystemClock.elapsedRealtime(),expires)){
             // Same original consent deadline, same series, Chrome only. No click or replay
