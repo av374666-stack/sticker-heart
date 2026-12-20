@@ -148,4 +148,28 @@ public class FormAssistPolicyTest {
   }
   assertFalse(FormAssistPolicy.uploadAllowed(3,"Sticker Heart - Traffic Life","編輯中","24張"));
  }
+ @Test public void waitingForReviewIsNotAnEditingOrReceiptStatus(){
+  assertTrue(FormAssistPolicy.reviewLabel("等待審核"));
+  assertTrue(FormAssistPolicy.reviewLabel("Waiting for Review"));
+  assertFalse(FormAssistPolicy.reviewLabel("編輯中"));
+  assertFalse(FormAssistPolicy.reviewLabel("等待上傳"));
+  assertFalse(FormAssistPolicy.reviewLabel("Waiting for Review other"));
+  assertFalse(FormAssistPolicy.reviewCardAllowed(1,1,1,1,false));
+ }
+ @Test public void countOptionsRequireActualSelection(){
+  assertEquals(16,FormAssistPolicy.displayCount("16 張",""));
+  assertEquals(-1,FormAssistPolicy.displayCount("16 張","8 stickers"));
+  assertEquals(0,FormAssistPolicy.displayCount("16",""));
+  assertTrue(FormAssistPolicy.countEvidenceAllowed(1,0,0,0,0));
+  assertFalse(FormAssistPolicy.countEvidenceAllowed(1,4,0,0,0));
+  assertTrue(FormAssistPolicy.countEvidenceAllowed(1,4,5,1,1));
+  assertFalse(FormAssistPolicy.countEvidenceAllowed(1,4,5,1,0));
+  assertFalse(FormAssistPolicy.countEvidenceAllowed(1,4,5,2,1));
+ }
+ @Test public void nativeRootNavigationUsesExactLabels(){
+  assertTrue(FormAssistPolicy.pickerDrawerLabel("顯示根目錄"));
+  assertTrue(FormAssistPolicy.pickerDrawerLabel("Show roots"));
+  assertFalse(FormAssistPolicy.pickerDrawerLabel("Downloads"));
+  assertFalse(FormAssistPolicy.pickerDrawerLabel("Show roots other"));
+ }
 }
