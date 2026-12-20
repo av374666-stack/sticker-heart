@@ -208,6 +208,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                     &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
             }
             if(address==null){note(AssistFeedback.Step.URL_UNAVAILABLE);return;}
+            // Login is an explicit stop condition, never a page to read or fill credentials.
+            if(FormAssistPolicy.lineLoginRedirect(address)){finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);return;}
             if(!FormAssistPolicy.official(address,secure)){
                 note(FormAssistPolicy.official(address,true)?AssistFeedback.Step.HTTPS_PROOF:AssistFeedback.Step.ORIGIN);
                 return;
@@ -317,14 +319,15 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
         boolean manager=has(nodes,"項目管理")||has(nodes,"Manage Items");
-        boolean type=has(nodes,"選擇商品類型")||has(nodes,"Select item type");
+        boolean actualChooser=actualTypeChooser(nodes);
+        boolean type=actualChooser||has(nodes,"選擇商品類型")||has(nodes,"Select item type");
         boolean existing=has(nodes,FormAssistPolicy.TITLES[pack])||has(nodes,FormAssistPolicy.SERIES[pack]);
-        boolean chooserHeading=false;
+        boolean chooserHeading=actualChooser;
         if(Build.VERSION.SDK_INT>=28&&type){
             int headings=0;
             for(AccessibilityNodeInfo n:nodes)if(n.isHeading()&&inWebTree(n)&&
                 (exact(n,"選擇商品類型")||exact(n,"Select item type")))headings++;
-            chooserHeading=headings==1;
+            chooserHeading=chooserHeading||headings==1;
         }
         FormAssistPolicy.Navigation action=FormAssistPolicy.navigation(manager,type,existing,false,false,navigationStage,chooserHeading);
         if(action==FormAssistPolicy.Navigation.EXISTING){
@@ -354,6 +357,50 @@ public final class LocalFormAssistService extends AccessibilityService {
         note(action==FormAssistPolicy.Navigation.NEW?AssistFeedback.Step.NEW_REQUESTED:AssistFeedback.Step.TYPE_REQUESTED);
         if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
         return true;
+    }
+    /** The real chooser has a non-action 新增 heading and three sibling choices.
+     * It is distinguishable from the management filter only inside a small complete scope.
+     * Require stage 1 (we already requested New), unique web actions, no other actions,
+     * and an unlinked title; never click the sidebar or infer a chooser by coordinates. */
+    private boolean actualTypeChooser(List<AccessibilityNodeInfo> nodes){
+        if(navigationStage!=1)return false;
+        AccessibilityNodeInfo stickers=uniqueChromeAction(nodes,"貼圖","Stickers");
+        AccessibilityNodeInfo emoji=uniqueChromeAction(nodes,"表情貼","Emoji");
+        AccessibilityNodeInfo themes=uniqueChromeAction(nodes,"主題","Themes");
+        if(stickers==null||emoji==null||themes==null||stickers.equals(emoji)||stickers.equals(themes)||emoji.equals(themes))return false;
+        AccessibilityNodeInfo scope=stickers.getParent();
+        try{
+            for(int depth=0;scope!=null&&depth<5;depth++){
+                ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+                try{
+                    if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return false;
+                    if(local.contains(stickers)&&local.contains(emoji)&&local.contains(themes)){
+                        int titles=0,otherActions=0;
+                        for(AccessibilityNodeInfo n:local)if(visible(n)){
+                            if((exact(n,"新增")||exact(n,"New"))&&unlinkedTitle(n,scope))titles++;
+                            if((n.isClickable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0||n.isEditable())
+                                &&!n.equals(stickers)&&!n.equals(emoji)&&!n.equals(themes))otherActions++;
+                        }
+                        if(FormAssistPolicy.actualChooserAllowed(navigationStage,true,titles,otherActions))return true;
+                        if(titles>1||otherActions>0)return false;
+                    }
+                }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+                AccessibilityNodeInfo parent=scope.getParent();scope.recycle();scope=parent;
+            }
+            return false;
+        }finally{if(scope!=null)scope.recycle();}
+    }
+    private static boolean unlinkedTitle(AccessibilityNodeInfo node,AccessibilityNodeInfo scope){
+        if(!inWebTree(node))return false;
+        AccessibilityNodeInfo cursor=AccessibilityNodeInfo.obtain(node);
+        try{
+            for(int depth=0;cursor!=null&&depth<=6;depth++){
+                if(cursor.isClickable()||cursor.isEditable()||(cursor.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)return false;
+                if(cursor.equals(scope))return true;
+                AccessibilityNodeInfo parent=cursor.getParent();cursor.recycle();cursor=parent;
+            }
+            return false;
+        }finally{if(cursor!=null)cursor.recycle();}
     }
     /** Match a single title and a unique Edit action inside its own small card.
      * Never pick an Edit button from the management page globally. */
@@ -428,7 +475,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static AccessibilityNodeInfo field(List<AccessibilityNodeInfo> nodes,int type){
         AccessibilityNodeInfo result=null;
         for(AccessibilityNodeInfo n:nodes){
-            if(!visible(n)||!n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
+            if(!visible(n)||!n.isEditable()||!inWebTree(n)||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
             String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"";
             String linkedText="",linkedDescription="";
             AccessibilityNodeInfo label=n.getLabeledBy();
@@ -437,10 +484,45 @@ public final class LocalFormAssistService extends AccessibilityService {
                     linkedText=value(label.getText());linkedDescription=value(label.getContentDescription());
                 }
             }finally{if(label!=null)label.recycle();}
-            if(!FormAssistPolicy.fieldLabelsAllowed(type,hint,value(n.getContentDescription()),linkedText,linkedDescription))continue;
+            String[] metadata={hint,value(n.getContentDescription()),linkedText,linkedDescription};
+            if(!FormAssistPolicy.fieldLabelsAllowed(type,metadata)&&
+                !(FormAssistPolicy.fieldMetadataAllowsRow(type,metadata)&&scopedFieldRow(n,type)))continue;
             if(result!=null)return null;result=n;
         }
         return result;
+    }
+    /** Safe fallback for real LINE table rows where the empty input has no linked label.
+     * One bounded complete web scope, one editable target, one exact semantic label;
+     * never choose based on coordinates, position or an unknown/conflicting label. */
+    private static boolean scopedFieldRow(AccessibilityNodeInfo input,int type){
+        AccessibilityNodeInfo scope=input.getParent();
+        try{
+            for(int depth=0;scope!=null&&depth<4;depth++){
+                ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+                try{
+                    if(!collectFieldScope(AccessibilityNodeInfo.obtain(scope),local,0)||!local.contains(input))return false;
+                    int editables=0,labels=0,conflicts=0;
+                    for(AccessibilityNodeInfo n:local)if(visible(n)&&inWebTree(n)){
+                        if(n.isEditable()){editables++;continue;}
+                        String text=value(n.getText()),description=value(n.getContentDescription());
+                        if(FormAssistPolicy.matchField(text,type)||FormAssistPolicy.matchField(description,type))labels++;
+                        for(int other=0;other<3;other++)if(other!=type&&
+                            (FormAssistPolicy.matchField(text,other)||FormAssistPolicy.matchField(description,other)))conflicts++;
+                    }
+                    if(FormAssistPolicy.fieldRowAllowed(true,editables,labels,conflicts))return true;
+                    if(editables>1||labels>1||conflicts>0)return false;
+                }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+                AccessibilityNodeInfo parent=scope.getParent();scope.recycle();scope=parent;
+            }
+            return false;
+        }finally{if(scope!=null)scope.recycle();}
+    }
+    private static boolean collectFieldScope(AccessibilityNodeInfo n,List<AccessibilityNodeInfo> out,int depth){
+        if(n==null)return false;
+        if(depth>5||out.size()>=32){n.recycle();return false;}
+        out.add(n);
+        for(int i=0;i<n.getChildCount();i++)if(!collectFieldScope(n.getChild(i),out,depth+1))return false;
+        return true;
     }
     private static String current(AccessibilityNodeInfo n){
         if(Build.VERSION.SDK_INT>=26 && n.isShowingHintText())return "";
@@ -495,7 +577,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         for(AccessibilityNodeInfo n:nodes){
             if(!(exact(n,a)||exact(n,b)))continue;
             AccessibilityNodeInfo candidate=null;
-            if(n.isClickable()&&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)candidate=n;
+            if(inWebTree(n)&&n.isClickable()&&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)candidate=n;
             else{
                 AccessibilityNodeInfo parent=n.getParent();
                 try{

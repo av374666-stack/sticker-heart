@@ -47,6 +47,17 @@ final class FormAssistPolicy {
                 && u.getRawUserInfo()==null && u.getPort()==-1 && u.getPath()!=null;
         } catch(Exception e) { return false; }
     }
+    // Stop-only classification. Chrome may elide the scheme and OAuth queries may be
+    // percent encoded. This never grants permission to interact with the login page.
+    static boolean lineLoginRedirect(String address){
+        if(address==null||address.isEmpty()||address.indexOf('\\')>=0)return false;
+        for(int i=0;i<address.length();i++)if(address.charAt(i)<=32||address.charAt(i)==127)return false;
+        try{
+            URI u=URI.create(address.contains("://")?address:"https://"+address);
+            return "https".equals(u.getScheme())&&"access.line.me".equals(u.getHost())
+                &&u.getRawUserInfo()==null&&u.getPort()==-1;
+        }catch(Exception e){return false;}
+    }
     // A native URL-bar accessibility description can expose the full HTTPS value
     // when its displayed text elides only the scheme. Never repair a truncated host.
     static String originAddress(String text,String description){
@@ -67,10 +78,29 @@ final class FormAssistPolicy {
         }
         return matched;
     }
+    // Blank metadata or an explicit English language qualifier may need a scoped
+    // row label, but unknown/conflicting metadata can never be overridden.
+    static boolean fieldMetadataAllowsRow(int type,String... labels){
+        if(type<0||type>2)return false;
+        for(String label:labels){
+            if(label==null||label.trim().isEmpty()||matchField(label,type))continue;
+            if(type<2&&label.trim().equalsIgnoreCase("English"))continue;
+            return false;
+        }
+        return true;
+    }
+    static boolean fieldRowAllowed(boolean compatible,int editableCount,int exactLabels,int conflictingLabels){
+        return compatible&&editableCount==1&&exactLabels==1&&conflictingLabels==0;
+    }
     static boolean countLabel(int pack,String label){
         if(!validPack(pack)||label==null)return false;
         String count=Integer.toString(COUNTS[pack]);
         return label.equals(count+"張")||label.equals(count+" 張")||label.equals(count+" stickers");
+    }
+    // The real LINE chooser may say only 新增/New. Match its complete action group,
+    // not the similarly labelled persistent sidebar or management filter row.
+    static boolean actualChooserAllowed(int stage,boolean threeDistinctOptions,int unlinkedTitles,int competingActions){
+        return stage==1&&threeDistinctOptions&&unlinkedTitles==1&&competingActions==0;
     }
     enum Navigation { WAIT, NEW, STICKER_TYPE, EXISTING }
     // These transitions only open a form; no Save, purchase, terms, or submission action.
@@ -116,10 +146,10 @@ final class FormAssistPolicy {
     static boolean validPack(int pack) {return pack>=0 && pack<4;}
     static boolean matchField(String name, int field) {
         if(name==null) return false;
-        String label=name.trim().toLowerCase(Locale.ROOT);
+        String label=name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ");
         switch(field) {
-            case 0:return label.equals("標題")||label.equals("title")||label.equals("貼圖名稱");
-            case 1:return label.equals("貼圖說明")||label.equals("description")||label.equals("sticker description");
+            case 0:return label.equals("標題")||label.equals("title")||label.equals("貼圖名稱")||label.equals("標題 english")||label.equals("title english");
+            case 1:return label.equals("貼圖說明")||label.equals("description")||label.equals("sticker description")||label.equals("貼圖說明 english")||label.equals("description english")||label.equals("sticker description english");
             case 2:return label.equals("版權")||label.equals("copyright");
             default:return false;
         }

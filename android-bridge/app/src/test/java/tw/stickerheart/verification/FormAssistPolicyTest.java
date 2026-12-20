@@ -8,6 +8,13 @@ public class FormAssistPolicyTest {
   for(String url:new String[]{"http://creator.line.me","creator.line.me","https://access.line.me","https://creator.line.me.evil.example","https://creator.line.me@evil.example","https://evil.example@creator.line.me","https://creator.line.me:444","https://creator.line.me/%2e%2e"})
    assertFalse(url,FormAssistPolicy.official(url,false));
  }
+ @Test public void lineLoginIsStopOnlyAndNeverAnAuthorizedCreatorOrigin(){
+  for(String url:new String[]{"https://access.line.me/oauth2/v2.1/login?redirect_uri=https%3A%2F%2Fcreator.line.me","access.line.me","access.line.me/oauth2/v2.1/login"}){
+   assertTrue(url,FormAssistPolicy.lineLoginRedirect(url));
+   assertFalse(url,FormAssistPolicy.official(url,true));
+  }
+  for(String url:new String[]{"https://creator.line.me/","https://access.line.me.evil.example","https://access.line.me@evil.example","https://evil.example@access.line.me","https://access.line.me:444","http://access.line.me","cess.line.me"})assertFalse(url,FormAssistPolicy.lineLoginRedirect(url));
+ }
  @Test public void nativeUrlBarNeverRepairsAClippedOrConflictingHost(){
   assertEquals("https://creator.line.me/my",FormAssistPolicy.originAddress("creator.line.me/my","https://creator.line.me/my"));
   assertEquals("https://creator.line.me/my",FormAssistPolicy.originAddress("","https://creator.line.me/my"));
@@ -23,6 +30,20 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.isolatedAction(true,true,false,3,1,1,0));
   assertFalse(FormAssistPolicy.isolatedAction(true,true,false,3,1,0,1));
   assertFalse(FormAssistPolicy.isolatedAction(true,true,true,3,1,0,0));
+ }
+ @Test public void emptyInputsCanUseOnlyAnUnambiguousScopedFieldRow(){
+  assertTrue(FormAssistPolicy.fieldMetadataAllowsRow(0,"","English"));
+  assertTrue(FormAssistPolicy.fieldMetadataAllowsRow(1,"貼圖說明 English"));
+  assertFalse(FormAssistPolicy.fieldLabelsAllowed(0,"English"));
+  assertFalse(FormAssistPolicy.fieldMetadataAllowsRow(2,"English"));
+  assertFalse(FormAssistPolicy.fieldMetadataAllowsRow(0,"密碼"));
+  assertFalse(FormAssistPolicy.fieldMetadataAllowsRow(0,"貼圖說明"));
+  assertTrue(FormAssistPolicy.fieldRowAllowed(true,1,1,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(false,1,1,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,2,1,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,1,0,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,1,2,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,1,1,1));
  }
  @Test public void linkedFieldAndCountLabelsRequireExactIdentity(){
   assertTrue(FormAssistPolicy.fieldLabelsAllowed(0,"","標題",""));
@@ -79,6 +100,16 @@ public class FormAssistPolicyTest {
    assertFalse(FormAssistPolicy.pickerAllowed(i,FormAssistPolicy.STABLE_PACKAGE,FormAssistPolicy.ROOT,FormAssistPolicy.FILES[i]));
    assertFalse(FormAssistPolicy.pickerAllowed(i,"tw.stickerheart.verification",FormAssistPolicy.STABLE_ROOT,FormAssistPolicy.FILES[i]));
   }
+ }
+ @Test public void actualNewChooserNeedsExactNonActionTitleAndThreeDistinctOptions(){
+  assertTrue(FormAssistPolicy.actualChooserAllowed(1,true,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(0,true,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(2,true,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,false,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,true,0,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,true,2,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,true,1,1));
+  assertEquals(FormAssistPolicy.Navigation.STICKER_TYPE,FormAssistPolicy.navigation(true,true,false,false,false,1,FormAssistPolicy.actualChooserAllowed(1,true,1,0)));
  }
  @Test public void persistentManagementSidebarCannotBlockAnExplicitTypeHeadingOrAuthorizeAnAmbiguousOne(){
   assertEquals(FormAssistPolicy.Navigation.STICKER_TYPE,FormAssistPolicy.navigation(true,true,false,false,false,1,true));
