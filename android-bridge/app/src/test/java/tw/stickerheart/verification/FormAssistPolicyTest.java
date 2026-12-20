@@ -226,4 +226,25 @@ public class FormAssistPolicyTest {
   assertTrue(FormAssistPolicy.fieldLabelsAllowed(0,"English","標題"));
   assertFalse(FormAssistPolicy.fieldLabelsAllowed(0,"English"));
  }
+ @Test public void realLineFormMayExposeSectionsInsteadOfHeading(){
+  int type=FormAssistPolicy.detailMarker("貼圖種類"),language=FormAssistPolicy.detailMarker("語言"),
+      title=FormAssistPolicy.detailMarker("✓ 標題\nEnglish"),description=FormAssistPolicy.detailMarker("貼圖說明 English"),
+      sales=FormAssistPolicy.detailMarker("販賣資訊"),copyright=FormAssistPolicy.detailMarker("版權");
+  assertTrue(FormAssistPolicy.detailsSurface(type|language|title|description,false));
+  assertTrue(FormAssistPolicy.detailsSurface(type|sales,true));
+  assertTrue(FormAssistPolicy.detailsSurface(sales|copyright|title|description,true));
+  assertTrue(FormAssistPolicy.detailsSurface(FormAssistPolicy.detailMarker("  貼圖詳細內容　"),false));
+  assertFalse(FormAssistPolicy.detailsSurface(title|description,false));
+  assertFalse(FormAssistPolicy.detailsSurface(type|language,false));
+  assertFalse(FormAssistPolicy.detailsSurface(sales|copyright|title|description,false));
+  assertFalse(FormAssistPolicy.detailsSurface(FormAssistPolicy.detailMarker("項目管理")|FormAssistPolicy.detailMarker("新增"),true));
+  assertFalse(FormAssistPolicy.detailsSurface(FormAssistPolicy.detailMarker("電子郵件帳號")|FormAssistPolicy.detailMarker("密碼"),true));
+  assertTrue(FormAssistPolicy.partialDetailsSurface(title|description));
+  assertFalse(FormAssistPolicy.partialDetailsSurface(title));
+  assertEquals(0,FormAssistPolicy.detailMarker("無法辨識貼圖詳細內容"));
+  assertTrue(FormAssistPolicy.matchField("✔ 標題 English",0));
+  assertFalse(FormAssistPolicy.matchField("密碼 標題",0));
+  assertFalse(FormAssistPolicy.matchField("其他貼圖說明",1));
+  assertEquals(FormAssistPolicy.SmartAction.WAIT,FormAssistPolicy.smartAction(true,true,false));
+ }
 }

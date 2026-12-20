@@ -329,18 +329,20 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             if(smart){
                 if(new SaleCheckpoint(this).observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
-                boolean details=has(pageNodes,"貼圖詳細內容")||has(pageNodes,"Sticker Details");
-                boolean stickers=has(pageNodes,"編輯貼圖")||has(pageNodes,"Edit Stickers");
+                int markers=detailMarkers(pageNodes);
+                boolean details=detailsPage(pageNodes,markers);
+                boolean stickers=(markers&FormAssistPolicy.EDIT_MARKER)!=0;
                 if(batchNeedsManager){
                     // A newly advanced pack starts only on the management page,
                     // never on a previous pack's form even if the fields are blank.
-                    if(details||stickers||!(has(pageNodes,"項目管理")||has(pageNodes,"Manage Items"))){
+                    if(details||stickers||FormAssistPolicy.partialDetailsSurface(markers)||!(has(pageNodes,"項目管理")||has(pageNodes,"Manage Items"))){
                         note(AssistFeedback.Step.BATCH_NEXT);return;
                     }
                     navigate(pageNodes,pack);
                     if(navigationStage>0)batchNeedsManager=false;
                     return;
                 }
+                if(stage==0&&!details&&!stickers&&FormAssistPolicy.partialDetailsSurface(markers)){note(AssistFeedback.Step.FORM_PARTIAL);return;}
                 if(stage==0&&!details&&!stickers&&navigate(pageNodes,pack))return;
                 FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(details,stickers,stage==2);
                 if(next==FormAssistPolicy.SmartAction.FILL){
@@ -389,7 +391,8 @@ public final class LocalFormAssistService extends AccessibilityService {
     /** Read-only: match one exact title and a review status within the same bounded item card. */
     private boolean reviewObserved(List<AccessibilityNodeInfo> nodes,int pack){
         if(!(has(nodes,"項目管理")||has(nodes,"Manage Items")))return false;
-        if(has(nodes,"貼圖詳細內容")||has(nodes,"編輯貼圖")||has(nodes,"Sticker Details")||has(nodes,"Edit Stickers"))return false;
+        int markers=detailMarkers(nodes);
+        if(detailsPage(nodes,markers)||(markers&FormAssistPolicy.EDIT_MARKER)!=0||FormAssistPolicy.partialDetailsSurface(markers))return false;
         AccessibilityNodeInfo title=null;
         for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.TITLES[pack])){
             if(title!=null)return false;title=n;
@@ -820,22 +823,42 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static boolean has(List<AccessibilityNodeInfo> nodes,String s){
         for(AccessibilityNodeInfo n:nodes)if(exact(n,s))return true;return false;
     }
+    /** Read-only semantic evidence does not imply an enabled action. These
+     * nodes are the complete, verified official Chrome document snapshot only. */
+    private static boolean readable(AccessibilityNodeInfo n){return n.isVisibleToUser()&&!n.isPassword();}
+    private static int detailMarkers(List<AccessibilityNodeInfo> nodes){
+        int markers=0;
+        for(AccessibilityNodeInfo n:nodes)if(readable(n)&&!n.isEditable()){
+            markers|=FormAssistPolicy.detailMarker(value(n.getText()));
+            markers|=FormAssistPolicy.detailMarker(value(n.getContentDescription()));
+        }
+        return markers;
+    }
+    private static boolean detailsPage(List<AccessibilityNodeInfo> nodes,int markers){
+        if(FormAssistPolicy.detailsSurface(markers,false))return true;
+        if((markers&(FormAssistPolicy.TYPE_MARKER|FormAssistPolicy.SALES_MARKER))==0)return false;
+        List<AccessibilityNodeInfo> titles=fieldMatches(nodes,0),descriptions=fieldMatches(nodes,1);
+        boolean pair=titles.size()==1&&descriptions.size()==1&&!titles.get(0).equals(descriptions.get(0));
+        return FormAssistPolicy.detailsSurface(markers,pair);
+    }
     private static List<AccessibilityNodeInfo> fieldMatches(List<AccessibilityNodeInfo> nodes,int type){
         ArrayList<AccessibilityNodeInfo> result=new ArrayList<>();
         int titleLabels=0,descriptionLabels=0,editables=0;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&inWebTree(n)){
+        for(AccessibilityNodeInfo n:nodes)if(readable(n)){
             if(n.isEditable()){editables++;continue;}
             String text=value(n.getText()),description=value(n.getContentDescription());
             if(FormAssistPolicy.matchField(text,0)||FormAssistPolicy.matchField(description,0))titleLabels++;
             if(FormAssistPolicy.matchField(text,1)||FormAssistPolicy.matchField(description,1))descriptionLabels++;
         }
         for(AccessibilityNodeInfo n:nodes){
-            if(!visible(n)||!n.isEditable()||!inWebTree(n)||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
+            // The caller has already scoped these original nodes to the unique verified document.
+            // A separate live parent query may omit flattened Chrome nodes; never use it to broaden scope.
+            if(!visible(n)||!n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
             String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"";
             String linkedText="",linkedDescription="";
             AccessibilityNodeInfo label=n.getLabeledBy();
             try{
-                if(label!=null&&nodes.contains(label)&&visible(label)&&!label.isEditable()&&inWebTree(label)){
+                if(label!=null&&nodes.contains(label)&&readable(label)&&!label.isEditable()){
                     linkedText=value(label.getText());linkedDescription=value(label.getContentDescription());
                 }
             }finally{if(label!=null)label.recycle();}
@@ -859,7 +882,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 try{
                     if(!collectFieldScope(AccessibilityNodeInfo.obtain(scope),local,0)||!local.contains(input))return false;
                     int editables=0,counters=0,conflicts=0;
-                    for(AccessibilityNodeInfo n:local)if(visible(n)&&inWebTree(n)){
+                    for(AccessibilityNodeInfo n:local)if(readable(n)&&inWebTree(n)){
                         if(n.isEditable()){editables++;continue;}
                         String text=value(n.getText()),description=value(n.getContentDescription());
                         if(FormAssistPolicy.fieldCounter(text,length,max)||FormAssistPolicy.fieldCounter(description,length,max))counters++;
@@ -885,7 +908,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 try{
                     if(!collectFieldScope(AccessibilityNodeInfo.obtain(scope),local,0)||!local.contains(input))return false;
                     int editables=0,labels=0,conflicts=0;
-                    for(AccessibilityNodeInfo n:local)if(visible(n)&&inWebTree(n)){
+                    for(AccessibilityNodeInfo n:local)if(readable(n)&&inWebTree(n)){
                         if(n.isEditable()){editables++;continue;}
                         String text=value(n.getText()),description=value(n.getContentDescription());
                         if(FormAssistPolicy.matchField(text,type)||FormAssistPolicy.matchField(description,type))labels++;
@@ -912,7 +935,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         return value(n.getText());
     }
     private void fill(List<AccessibilityNodeInfo> nodes,int pack){
-        if(!(has(nodes,"貼圖詳細內容")||has(nodes,"Sticker Details"))){note(AssistFeedback.Step.PAGE);return;}
+        int markers=detailMarkers(nodes);
+        if(!detailsPage(nodes,markers)||(markers&FormAssistPolicy.EDIT_MARKER)!=0){
+            note(FormAssistPolicy.partialDetailsSurface(markers)?AssistFeedback.Step.FORM_PARTIAL:AssistFeedback.Step.PAGE);return;
+        }
         String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
         AccessibilityNodeInfo[] fields=new AccessibilityNodeInfo[3];
         int present=0,matching=0,occupied=0,ambiguous=0;
@@ -1035,7 +1061,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(state.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
         String title=FormAssistPolicy.TITLES[pack], count=Integer.toString(FormAssistPolicy.COUNTS[pack]);
         String status=has(nodes,"編輯中")?"編輯中":has(nodes,"Editing")?"Editing":"";
-        if(!(has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"))){note(AssistFeedback.Step.PAGE);return;}
+        int markers=detailMarkers(nodes);
+        if((markers&FormAssistPolicy.EDIT_MARKER)==0||detailsPage(nodes,markers)){note(AssistFeedback.Step.PAGE);return;}
         int titles=0,counts=0,otherCounts=0,interactiveCounts=0,selectedCounts=0,selectedDesired=0;
         for(AccessibilityNodeInfo n:nodes)if(visible(n)){
             if(exact(n,title))titles++;

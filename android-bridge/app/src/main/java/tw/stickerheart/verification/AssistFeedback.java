@@ -27,6 +27,7 @@ final class AssistFeedback {
         LINE_LOGIN_WAIT("LINE 需要本人登入；本機輔助不讀取或填入登入資料，原授權時間內唯讀等待登入完成"),
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
+        FORM_PARTIAL("已辨識部分貼圖表單標籤，尚缺官方表單完整證據；不操作或重開新增頁"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
         NEW_REQUESTED("已請求開啟新增表單；尚未建立商品"),
         TYPE_REQUESTED("已請求選擇貼圖類型；尚未建立商品"),

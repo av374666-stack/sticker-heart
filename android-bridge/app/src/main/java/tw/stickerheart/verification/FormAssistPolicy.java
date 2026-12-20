@@ -239,9 +239,46 @@ final class FormAssistPolicy {
         return fillRequested?SmartAction.WAIT:SmartAction.FILL;
     }
     static boolean validPack(int pack) {return pack>=0 && pack<4;}
+    // Exact, bounded official labels after only presentation normalization.
+    // A read-only heading may be disabled in Chrome's accessibility model.
+    static String markerText(String name){
+        if(name==null)return "";
+        String label=java.text.Normalizer.normalize(name,java.text.Normalizer.Form.NFKC)
+            .replaceAll("[\\s\\p{Z}]+"," ").trim().toLowerCase(Locale.ROOT);
+        if(label.startsWith("✓")||label.startsWith("✔")||label.startsWith("*"))label=label.substring(1).trim();
+        if(label.endsWith(":")||label.endsWith("*"))label=label.substring(0,label.length()-1).trim();
+        return label;
+    }
+    static final int DETAILS_HEADING=1, TYPE_MARKER=2, LANGUAGE_MARKER=4, TITLE_MARKER=8,
+        DESCRIPTION_MARKER=16, COPYRIGHT_MARKER=32, SALES_MARKER=64, EDIT_MARKER=128;
+    static int detailMarker(String raw){
+        String label=markerText(raw);
+        if(label.equals("貼圖詳細內容")||label.equals("貼圖詳細資訊")||label.equals("sticker details"))return DETAILS_HEADING;
+        if(label.equals("貼圖種類")||label.equals("貼圖類型")||label.equals("sticker type"))return TYPE_MARKER;
+        if(label.equals("語言")||label.equals("language")||label.equals("語言 english")||label.equals("language english"))return LANGUAGE_MARKER;
+        if(matchField(raw,0))return TITLE_MARKER;
+        if(matchField(raw,1))return DESCRIPTION_MARKER;
+        if(matchField(raw,2))return COPYRIGHT_MARKER;
+        if(label.equals("販賣資訊")||label.equals("販售資訊")||label.equals("sales information"))return SALES_MARKER;
+        if(label.equals("編輯貼圖")||label.equals("edit stickers"))return EDIT_MARKER;
+        return 0;
+    }
+    static boolean detailsSurface(int markers,boolean uniquePair){
+        if((markers&DETAILS_HEADING)!=0)return true;
+        boolean labels=(markers&(TITLE_MARKER|DESCRIPTION_MARKER))==(TITLE_MARKER|DESCRIPTION_MARKER);
+        boolean type=(markers&TYPE_MARKER)!=0,language=(markers&LANGUAGE_MARKER)!=0,sales=(markers&SALES_MARKER)!=0,
+            copyright=(markers&COPYRIGHT_MARKER)!=0;
+        // Alternative form proof uses independent exact official sections, not
+        // the sidebar New label, an unknown page or arbitrary text inputs.
+        return (type&&(language||sales)&&(labels||uniquePair))||(sales&&copyright&&labels&&uniquePair);
+    }
+    static boolean partialDetailsSurface(int markers){
+        return (markers&(TITLE_MARKER|DESCRIPTION_MARKER))==(TITLE_MARKER|DESCRIPTION_MARKER)
+            ||(markers&DETAILS_HEADING)!=0;
+    }
     static boolean matchField(String name, int field) {
         if(name==null) return false;
-        String label=name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ");
+        String label=markerText(name);
         switch(field) {
             case 0:return label.equals("標題")||label.equals("title")||label.equals("貼圖名稱")||label.equals("標題 english")||label.equals("title english");
             case 1:return label.equals("貼圖說明")||label.equals("description")||label.equals("sticker description")||label.equals("貼圖說明 english")||label.equals("description english")||label.equals("sticker description english");
