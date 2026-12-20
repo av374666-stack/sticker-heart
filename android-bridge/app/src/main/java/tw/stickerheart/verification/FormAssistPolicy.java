@@ -47,6 +47,20 @@ final class FormAssistPolicy {
                 && u.getRawUserInfo()==null && u.getPort()==-1 && u.getPath()!=null;
         } catch(Exception e) { return false; }
     }
+    static boolean needsNativeTlsProof(String address){
+        return address!=null&&!address.contains("://")&&official(address,true)&&!official(address,false);
+    }
+    static boolean secureLabel(String label){
+        return "Connection is secure".equals(label)||"連線安全".equals(label)||"連線是安全的".equals(label)
+            ||"安全連線".equals(label)||"已建立安全連線".equals(label);
+    }
+    static boolean insecureLabel(String label){
+        return "Connection is not secure".equals(label)||"Not secure".equals(label)||"Your connection is not secure".equals(label)
+            ||"連線不安全".equals(label)||"連線並不安全".equals(label)||"不安全".equals(label)||"連線不是安全的".equals(label);
+    }
+    static boolean nativePanelAllowed(int headers,int rows,int positives,int negatives){
+        return headers>=1&&headers<=2&&rows==1&&positives==1&&negatives==0;
+    }
     // Stop-only classification. Chrome may elide the scheme and OAuth queries may be
     // percent encoded. This never grants permission to interact with the login page.
     static boolean lineLoginRedirect(String address){

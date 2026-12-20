@@ -10,6 +10,8 @@ final class AssistFeedback {
         WINDOW_ERROR("Android 視窗讀取異常；已安全停止，ZIP 來源保留"),
         URL_UNAVAILABLE("Chrome 完整網址尚未可安全讀取；等待切換完成，未操作"),
         HTTPS_PROOF("已辨識官方主機名稱，尚缺 Chrome 明確 HTTPS 安全證據；未操作"),
+        TLS_CHECKING("正在由 Chrome 原生網站資訊確認 HTTPS；不操作官方表單"),
+        TLS_REJECTED("Chrome 網站資訊未提供可驗證安全連線；已安全停止，ZIP 與續接紀錄保留"),
         ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
