@@ -216,7 +216,7 @@ public class MainActivity extends FragmentActivity {
         if(assistReadiness==null)return;
         int ready=0;
         for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))ready++;
-        assistReadiness.setText("本機輔助 "+assistState().message+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
+        assistReadiness.setText("版本 "+installedVersionName()+"\n本機輔助 "+assistState().message+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
             +LocalFormAssistService.resultMessage()
             +(checkpoint.selected()>=0?"\n續接系列："+FormAssistPolicy.SERIES[checkpoint.selected()]:"")+queueSummary());
     }

@@ -58,6 +58,14 @@ final class FormAssistPolicy {
         return "Connection is not secure".equals(label)||"Not secure".equals(label)||"Your connection is not secure".equals(label)
             ||"連線不安全".equals(label)||"連線並不安全".equals(label)||"不安全".equals(label)||"連線不是安全的".equals(label);
     }
+    static boolean siteControlsLabel(String label){
+        return "Site controls".equals(label)||"Site information".equals(label)||"View site information".equals(label)
+            ||"網站控制項".equals(label)||"網站資訊".equals(label)||"查看網站資訊".equals(label);
+    }
+    // Only a nested representation of the same native control may be collapsed.
+    static boolean nativeControlRelation(boolean same,boolean candidateWithin,boolean currentWithin){
+        return same||candidateWithin^currentWithin;
+    }
     static boolean nativePanelAllowed(int headers,int rows,int positives,int negatives){
         return headers>=1&&headers<=2&&rows==1&&positives==1&&negatives==0;
     }
