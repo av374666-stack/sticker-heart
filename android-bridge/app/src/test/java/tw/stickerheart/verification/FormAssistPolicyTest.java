@@ -276,6 +276,26 @@ public class FormAssistPolicyTest {
   assertTrue(FormAssistPolicy.knownMilitary("貼圖傳心－軍人日常篇"));
   assertFalse(FormAssistPolicy.knownTraffic("Other Traffic Life"));
  }
+ @Test public void unknownSurfaceRefreshIsOneBoundedReadOnlyRequestPerPackAndPhase(){
+  int manager=FormAssistPolicy.treeRecoveryBit(0,0),chooser=FormAssistPolicy.treeRecoveryBit(0,1);
+  assertEquals(1,manager);
+  assertEquals(2,chooser);
+  assertEquals(1<<15,FormAssistPolicy.treeRecoveryBit(3,3));
+  assertEquals(0,FormAssistPolicy.treeRecoveryBit(-1,0));
+  assertEquals(0,FormAssistPolicy.treeRecoveryBit(0,4));
+  assertTrue(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,0,0,false,0,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,0,0,false,manager,true,100,1600,5000));
+  assertTrue(FormAssistPolicy.treeRecoveryAllowed(true,false,0,1,0,0,false,manager,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,0,0,false,0,false,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,0,0,false,0,true,100,1599,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,0,0,false,0,true,100,5000,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,0,0,true,0,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,2,1,false,0,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,1,0,false,0,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,false,0,0,0,1,false,0,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(true,true,0,0,0,0,false,0,true,100,1600,5000));
+  assertFalse(FormAssistPolicy.treeRecoveryAllowed(false,false,0,0,0,0,false,0,true,100,1600,5000));
+ }
  @Test public void newLabelHandlesOnlyPresentationDecorations(){
   assertTrue(FormAssistPolicy.actionLabel("＋ 新增","新增","New"));
   assertTrue(FormAssistPolicy.actionLabel(" New　","新增","New"));

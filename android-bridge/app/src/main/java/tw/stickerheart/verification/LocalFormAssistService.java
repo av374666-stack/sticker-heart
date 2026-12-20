@@ -120,6 +120,10 @@ public final class LocalFormAssistService extends AccessibilityService {
     private boolean busy;
     private boolean expandedTreeAttempted;
     private boolean expandedTreeActive;
+    private int treeRecoveryMask,unknownWindow=-1,unknownPhase;
+    private long unknownSince;
+    private boolean unknownSeenThisScan;
+    private void clearUnknownSurfaceObservation(){unknownWindow=-1;unknownPhase=0;unknownSince=0;}
     private final java.util.IdentityHashMap<AccessibilityNodeInfo,AccessibilityNodeInfo> scanParents=new java.util.IdentityHashMap<>();
     private AssistFeedback.Step webRootIssue=AssistFeedback.Step.TLS_WEBVIEW_ABSENT;
     private NativeTlsProof tlsProof;
@@ -133,6 +137,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private void resetTlsSession(){
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
+        treeRecoveryMask=0;clearUnknownSurfaceObservation();
         restoreNormalTree();
     }
     private void restoreNormalTree(){
@@ -161,6 +166,41 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
         }catch(RuntimeException ignored){}
         return false;
+    }
+    /** The verified Chrome document may temporarily expose mostly invisible
+     * structure after a window change. Re-observe using the alternate Android
+     * accessibility tree mode, once per pack/navigation phase. No web action,
+     * no URL reload, no navigation reset, and no processing this old snapshot.
+     * Only a later independently verified snapshot may authorize an action. */
+    private boolean recoverUnknownTree(int pack){
+        if(verifiedDocument==null||stage!=0||fillRequestedMask!=0||!smart||verifyOnly)return false;
+        int bit=FormAssistPolicy.treeRecoveryBit(pack,navigationStage);
+        if(bit==0||(treeRecoveryMask&bit)!=0)return false;
+        long now=SystemClock.elapsedRealtime();
+        int window=verifiedDocument.getWindowId();
+        if(window<0)return false;
+        unknownSeenThisScan=true;
+        boolean same=unknownWindow==window&&unknownPhase==bit;
+        if(!same){unknownWindow=window;unknownPhase=bit;unknownSince=now;return false;}
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.treeRecoveryAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                state.uncertain(pack)||state.observed(pack),treeRecoveryMask,same,unknownSince,now,expires)
+                ||!approved(this,pack))return false;
+        // Consume before changing the Android service flags; even a failed request
+        // cannot loop. No page nodes, identifiers or text persist outside the scan.
+        treeRecoveryMask|=bit;
+        clearUnknownSurfaceObservation();
+        try{
+            AccessibilityServiceInfo info=getServiceInfo();
+            if(info==null)return false;
+            boolean expanded=(info.flags&AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS)!=0;
+            if(expanded)info.flags&=~AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+            else info.flags|=AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS;
+            setServiceInfo(info);
+            expandedTreeActive=!expanded;expandedTreeAttempted=true;
+            note(AssistFeedback.Step.PAGE_TREE_RECHECK);
+            return true;
+        }catch(RuntimeException ignored){return false;}
     }
     private void explainWebRoot(){
         if(!requestExpandedTree())note(webRootIssue);
@@ -252,7 +292,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
-        busy=true;
+        busy=true;unknownSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -377,7 +417,10 @@ public final class LocalFormAssistService extends AccessibilityService {
                     if(navigationStage>0)batchNeedsManager=false;
                     return;
                 }
-                if(stage==0&&!details&&!stickers&&FormAssistPolicy.partialDetailsSurface(markers)){note(AssistFeedback.Step.FORM_PARTIAL);return;}
+                if(stage==0&&!details&&!stickers&&FormAssistPolicy.partialDetailsSurface(markers)){
+                    if(!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.FORM_PARTIAL);
+                    return;
+                }
                 if(stage==0&&!details&&!stickers&&navigate(pageNodes,pack))return;
                 FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(details,stickers,stage==2);
                 if(next==FormAssistPolicy.SmartAction.FILL){
@@ -389,7 +432,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!unknownSeenThisScan)clearUnknownSurfaceObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A different, pre-consented pack may start only after exact official review
      * observation of the current dispatched pack. Never re-arm the current pack,
@@ -496,7 +539,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean manager=managerBody;
         boolean existing=hasReadableLabel(nodes,FormAssistPolicy.TITLES[pack],FormAssistPolicy.SERIES[pack]);
         feedback.pageProbe(nodes.size(),visibleNodes,managerLabel,managerTitles,traffic,military,newActions.size(),chooserTitles,detailMarkers(nodes),SystemClock.elapsedRealtime());
-        if(batchNeedsManager&&!managerBody){if(!requestExpandedTree())note(AssistFeedback.Step.BATCH_NEXT);return true;}
+        if(batchNeedsManager&&!managerBody){if(!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.BATCH_NEXT);return true;}
         boolean chooserHeading=actualChooser;
         if(Build.VERSION.SDK_INT>=28&&type){
             int headings=0;
@@ -520,6 +563,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             return true;
         }
         if(action==FormAssistPolicy.Navigation.WAIT){
+            if(!manager&&!type&&!existing&&(requestExpandedTree()||recoverUnknownTree(pack)))return true;
             if(navigationStage>0){
                 // A click being accepted by Android does not prove the page changed.
                 // Confirm the exact prior page twice before one bounded navigation retry.
@@ -565,7 +609,6 @@ public final class LocalFormAssistService extends AccessibilityService {
                 }
                 return true;
             }
-            if(!manager&&!type&&requestExpandedTree())return true;
             return false;
         }
         // Exact unique action; a single labelled web control may wrap a text child.
@@ -1135,6 +1178,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(plan==FormAssistPolicy.FillAction.OCCUPIED){finish(AssistFeedback.Step.OCCUPIED);return;}
         if(plan==FormAssistPolicy.FillAction.AMBIGUOUS){note(AssistFeedback.Step.FILL_AMBIGUOUS);return;}
         if(plan==FormAssistPolicy.FillAction.WAIT_FIELDS){
+            if(smart&&stage==0&&(requestExpandedTree()||recoverUnknownTree(pack)))return;
             note((present&1)==0?AssistFeedback.Step.FILL_TITLE_MISSING:AssistFeedback.Step.FILL_DESCRIPTION_MISSING);return;
         }
         if(plan==FormAssistPolicy.FillAction.WAIT_READBACK){note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;}

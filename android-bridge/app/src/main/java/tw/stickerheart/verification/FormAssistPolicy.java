@@ -43,6 +43,17 @@ final class FormAssistPolicy {
         return smart&&!verifyOnly&&(navigation==1||navigation==2)&&stage==0&&fillRequested==0
             &&!recovered&&!uncertain&&now>=0&&now<expires;
     }
+    // Only request a different accessibility tree snapshot, never a page action.
+    // One recovery per pre-write pack/navigation phase in the original consent.
+    static int treeRecoveryBit(int pack,int navigation){
+        return validPack(pack)&&navigation>=0&&navigation<=3?1<<(pack*4+navigation):0;
+    }
+    static boolean treeRecoveryAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,
+            int fillRequested,boolean uncertain,int usedMask,boolean sameWindowPhase,long first,long now,long expires){
+        int bit=treeRecoveryBit(pack,navigation);
+        return smart&&!verifyOnly&&bit!=0&&stage==0&&fillRequested==0&&!uncertain&&(usedMask&bit)==0
+            &&sameWindowPhase&&first>=0&&now>=first&&now-first>=1500&&now<expires;
+    }
     static boolean matchingWindow(String eventPackage,String rootPackage,boolean awaitingPicker){
         if(eventPackage==null || !eventPackage.equals(rootPackage))return false;
         if(CHROME.equals(eventPackage))return true;

@@ -30,6 +30,7 @@ final class AssistFeedback {
         LINE_LOGIN_REPEATED("LINE 再次要求登入；已停止本次自動續接，ZIP 與進度保留，不反覆登入"),
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
+        PAGE_TREE_RECHECK("官方頁的可辨識內容不足；已限次切換 Android 結構讀取模式，等待全新安全快照，未操作網頁"),
         FORM_PARTIAL("已辨識部分貼圖表單標籤，尚缺官方表單完整證據；不操作或重開新增頁"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
         NEW_REQUESTED("已請求開啟新增表單；尚未建立商品"),
