@@ -33,14 +33,16 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.countLabel(0,"116 張"));
   assertFalse(FormAssistPolicy.countLabel(0,"8 張"));
  }
- @Test public void onlyManualOfficialPageMayUseAnotherBrowserAndResumeNeverReloads(){
+ @Test public void onlyManualOfficialPageMayUseAnotherBrowserAndResumeNeverOpensArbitraryTab(){
   assertEquals(FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL,FormAssistPolicy.browserRoute(true,true,false));
-  assertEquals(FormAssistPolicy.BrowserRoute.RESUME_CHROME,FormAssistPolicy.browserRoute(true,true,true));
+  assertEquals(FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL,FormAssistPolicy.browserRoute(true,true,true));
   assertEquals(FormAssistPolicy.BrowserRoute.BLOCK,FormAssistPolicy.browserRoute(false,true,false));
   assertEquals(FormAssistPolicy.BrowserRoute.BLOCK,FormAssistPolicy.browserRoute(false,true,true));
   assertEquals(FormAssistPolicy.BrowserRoute.MANUAL_OFFICIAL,FormAssistPolicy.browserRoute(false,false,false));
   assertEquals(FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL,FormAssistPolicy.browserRoute(true,false,false));
   assertEquals(FormAssistPolicy.BrowserRoute.BLOCK,FormAssistPolicy.browserRoute(true,false,true));
+  assertEquals("https://creator.line.me/",FormAssistPolicy.OFFICIAL_ENTRY);
+  assertTrue(FormAssistPolicy.official(FormAssistPolicy.OFFICIAL_ENTRY,false));
  }
  @Test public void windowTransitionsNeverAuthorizeAnUnrelatedRoot(){
   String chrome=FormAssistPolicy.CHROME;

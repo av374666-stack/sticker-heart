@@ -369,8 +369,9 @@ public class MainActivity extends FragmentActivity {
                 status.setText("本機輔助僅支援 Chrome；已停止，未操作官方資料");
                 refreshAssistReadiness();return;
             }
-            if(route==FormAssistPolicy.BrowserRoute.RESUME_CHROME){startActivity(existing);return;}
-            Intent line=new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/"));
+            // The current Chrome tab is not a trusted continuation target. Re-enter the
+            // official site; the service identifies the saved series by exact title.
+            Intent line=new Intent(Intent.ACTION_VIEW,Uri.parse(FormAssistPolicy.OFFICIAL_ENTRY));
             if(route==FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL){
                 line.setPackage(FormAssistPolicy.CHROME);
                 // Android's browser intent requests reuse of the calling app's own tab.

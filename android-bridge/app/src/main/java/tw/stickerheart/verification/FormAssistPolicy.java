@@ -19,9 +19,12 @@ final class FormAssistPolicy {
     // Still require a complete bounded tree: no operations against partial snapshots.
     static final int MAX_NODES=1200, MAX_DEPTH=64;
     private FormAssistPolicy() {}
-    enum BrowserRoute { BLOCK, RESUME_CHROME, CHROME_OFFICIAL, MANUAL_OFFICIAL }
+    static final String OFFICIAL_ENTRY = "https://creator.line.me/";
+    enum BrowserRoute { BLOCK, CHROME_OFFICIAL, MANUAL_OFFICIAL }
     static BrowserRoute browserRoute(boolean chromeAvailable,boolean armed,boolean resume){
-        if(resume)return armed&&chromeAvailable?BrowserRoute.RESUME_CHROME:BrowserRoute.BLOCK;
+        // A remembered series is not evidence of the foreground Chrome tab's origin.
+        // Resume must use an explicit official URL, just like a fresh assisted launch.
+        if(resume)return armed&&chromeAvailable?BrowserRoute.CHROME_OFFICIAL:BrowserRoute.BLOCK;
         if(chromeAvailable)return BrowserRoute.CHROME_OFFICIAL;
         return armed?BrowserRoute.BLOCK:BrowserRoute.MANUAL_OFFICIAL;
     }
