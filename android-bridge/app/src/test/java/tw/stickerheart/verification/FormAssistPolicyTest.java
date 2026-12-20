@@ -41,8 +41,15 @@ public class FormAssistPolicyTest {
   assertEquals(FormAssistPolicy.BrowserRoute.MANUAL_OFFICIAL,FormAssistPolicy.browserRoute(false,false,false));
   assertEquals(FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL,FormAssistPolicy.browserRoute(true,false,false));
   assertEquals(FormAssistPolicy.BrowserRoute.BLOCK,FormAssistPolicy.browserRoute(true,false,true));
-  assertEquals("https://creator.line.me/",FormAssistPolicy.OFFICIAL_ENTRY);
+  assertEquals("https://creator.line.me/signup/line_auth",FormAssistPolicy.OFFICIAL_ENTRY);
   assertTrue(FormAssistPolicy.official(FormAssistPolicy.OFFICIAL_ENTRY,false));
+ }
+ @Test public void fallbackOnlyUsesOneActiveFocusedApplicationWindow(){
+  assertTrue(FormAssistPolicy.recoverForegroundWindow(1,true,true));
+  assertFalse(FormAssistPolicy.recoverForegroundWindow(0,true,true));
+  assertFalse(FormAssistPolicy.recoverForegroundWindow(2,true,true));
+  assertFalse(FormAssistPolicy.recoverForegroundWindow(1,false,true));
+  assertFalse(FormAssistPolicy.recoverForegroundWindow(1,true,false));
  }
  @Test public void windowTransitionsNeverAuthorizeAnUnrelatedRoot(){
   String chrome=FormAssistPolicy.CHROME;

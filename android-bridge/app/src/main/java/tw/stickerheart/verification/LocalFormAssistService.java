@@ -6,6 +6,7 @@ import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.AccessibilityWindowInfo;
 import android.widget.Toast;
 import java.io.File;
 import java.util.ArrayList;
@@ -49,6 +50,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         result();
         return feedback.description(SystemClock.elapsedRealtime());
     }
+    static synchronized boolean consentActive(){result();return FormAssistPolicy.validPack(pending);}
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
@@ -146,6 +148,28 @@ public final class LocalFormAssistService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if(event.getPackageName()!=null)scan(event.getPackageName().toString());
     }
+    /** Recovery only when Android returns no active root. Never override an explicit foreign root.
+     * Inspect window metadata only; do not traverse an unrelated application or a background window. */
+    private AccessibilityNodeInfo recoverForegroundRoot(String eventPackage,boolean awaitingPicker){
+        List<AccessibilityWindowInfo> windows=null;
+        try{
+            windows=getWindows();
+            if(windows==null)return null;
+            AccessibilityWindowInfo active=null;int activeCount=0;
+            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.isActive()){active=w;activeCount++;}
+            if(active==null||!FormAssistPolicy.recoverForegroundWindow(activeCount,
+                active.getType()==AccessibilityWindowInfo.TYPE_APPLICATION,active.isFocused()))return null;
+            AccessibilityNodeInfo candidate=active.getRoot();
+            if(candidate==null)return null;
+            String name=value(candidate.getPackageName());
+            if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,awaitingPicker)
+                ||candidate.getWindowId()!=active.getId()){
+                candidate.recycle();return null;
+            }
+            return candidate;
+        }catch(RuntimeException ignored){return null;}
+        finally{if(windows!=null)for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
+    }
     /** Fresh active-window reads only. Polling never fabricates an event or extends consent. */
     private void scan(String eventPackage) {
         int pack=pending;
@@ -159,6 +183,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
             root=getRootInActiveWindow();
+            if(root==null)root=recoverForegroundRoot(eventPackage,upload&&stage==1);
             if(root==null){note(AssistFeedback.Step.WINDOW_TRANSITION);return;}
             // Chrome can emit an event before the active window has switched. A mismatched
             // or missing root is never traversed; wait for the next event in the same consent window.

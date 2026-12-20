@@ -38,7 +38,7 @@ public class MainActivity extends FragmentActivity {
                     showAssist(smart);
                 }
             }
-            if(now<refreshUntil || resumeChoiceUntil>now)assistHandler.postDelayed(this,500);
+            if(now<refreshUntil || resumeChoiceUntil>now || LocalFormAssistService.consentActive())assistHandler.postDelayed(this,500);
         }
     };
     private static final long AUTH_WINDOW_MS=60000L;

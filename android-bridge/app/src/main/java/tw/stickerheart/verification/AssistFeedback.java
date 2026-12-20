@@ -61,7 +61,7 @@ final class AssistFeedback {
         expire(now);
         if(active){
             step=next;
-            if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION&&next!=Step.TREE_LIMIT)lastSpecific=next;
+            if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION)lastSpecific=next;
         }
     }
     synchronized void finish(Step next,long now) {
@@ -74,7 +74,7 @@ final class AssistFeedback {
     }
     synchronized String description(long now){
         Step current=snapshot(now);
-        if((current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
+        if((current==Step.WINDOW_TRANSITION||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
             return current.message+"\n最後具體辨識狀態："+lastSpecific.message;
         return current.message;
