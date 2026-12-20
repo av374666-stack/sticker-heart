@@ -172,4 +172,26 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.pickerDrawerLabel("Downloads"));
   assertFalse(FormAssistPolicy.pickerDrawerLabel("Show roots other"));
  }
+ @Test public void flattenedChooserNeedsIndependentNonActionPageEvidence(){
+  assertTrue(FormAssistPolicy.standaloneChooser(0,1,0,true,false));
+  assertTrue(FormAssistPolicy.standaloneChooser(1,1,0,true,false));
+  assertTrue(FormAssistPolicy.standaloneChooser(2,1,0,true,false));
+  assertFalse(FormAssistPolicy.standaloneChooser(3,1,0,true,false));
+  assertFalse(FormAssistPolicy.standaloneChooser(1,1,1,true,false));
+  assertFalse(FormAssistPolicy.standaloneChooser(1,0,0,true,false));
+  assertFalse(FormAssistPolicy.standaloneChooser(1,2,0,true,false));
+  assertFalse(FormAssistPolicy.standaloneChooser(1,1,0,false,false));
+  assertFalse(FormAssistPolicy.standaloneChooser(1,1,0,true,true));
+ }
+ @Test public void retryOnlyOneConfirmedUnchangedNavigationWithinConsent(){
+  assertTrue(FormAssistPolicy.navigationRetryAllowed(1,true,false,false,0,1000,4000,6500,10000));
+  assertTrue(FormAssistPolicy.navigationRetryAllowed(2,false,true,false,0,1000,4000,6500,10000));
+  assertFalse(FormAssistPolicy.navigationRetryAllowed(1,true,false,false,1,1000,4000,6500,10000));
+  assertFalse(FormAssistPolicy.navigationRetryAllowed(1,true,true,false,0,1000,4000,6500,10000));
+  assertFalse(FormAssistPolicy.navigationRetryAllowed(1,true,false,true,0,1000,4000,6500,10000));
+  assertFalse(FormAssistPolicy.navigationRetryAllowed(1,true,false,false,0,1000,5500,6500,10000));
+  assertFalse(FormAssistPolicy.navigationRetryAllowed(1,true,false,false,0,1000,2000,4000,10000));
+  assertFalse(FormAssistPolicy.navigationRetryAllowed(1,true,false,false,0,1000,4000,10000,10000));
+  assertFalse(FormAssistPolicy.navigationRetryAllowed(3,true,false,false,0,1000,4000,6500,10000));
+ }
 }
