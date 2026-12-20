@@ -494,30 +494,26 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(title!=null)return false;title=n;
         }
         if(title==null)return false;
-        AccessibilityNodeInfo scope=title.getParent();
-        try{
-            for(int level=0;scope!=null&&level<3;level++){
-                ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
-                try{
-                    if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return false;
-                    int titles=0,reviews=0,editing=0,previews=chromeActions(local,"預覽","Preview").size();
-                    boolean other=false;
-                    for(AccessibilityNodeInfo n:local){
-                        if(exact(n,FormAssistPolicy.TITLES[pack]))titles++;
-                        if(visible(n)&&(FormAssistPolicy.reviewLabel(value(n.getText()))||FormAssistPolicy.reviewLabel(value(n.getContentDescription()))))reviews++;
-                        if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
-                        for(int i=0;i<4;i++)if(i!=pack&&readLabel(n,FormAssistPolicy.TITLES[i],FormAssistPolicy.SERIES[i]))other=true;
-                        if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇"))other=true;
-                    }
-                    if(FormAssistPolicy.reviewCardAllowed(titles,reviews,editing,previews,other))return true;
-                    if(other||titles>1||reviews>1||editing>0||previews>1)return false;
-                }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
-                AccessibilityNodeInfo parent=scope.getParent();
-                scope.recycle();scope=parent;
+        // Chrome may expose the complete document but return a null/stale live
+        // parent for a flattened card. Use only the original verified snapshot.
+        AccessibilityNodeInfo scope=scanParents.get(title);
+        for(int level=0;scope!=null&&level<3;level++,scope=scanParents.get(scope)){
+            List<AccessibilityNodeInfo> local=snapshotCard(scope,title);
+            if(local==null)return false;
+            int titles=0,reviews=0,editing=0,previews=chromeActions(local,"預覽","Preview").size();
+            boolean other=false;
+            for(AccessibilityNodeInfo n:local){
+                if(exact(n,FormAssistPolicy.TITLES[pack]))titles++;
+                if(visible(n)&&(FormAssistPolicy.reviewLabel(value(n.getText()))||FormAssistPolicy.reviewLabel(value(n.getContentDescription()))))reviews++;
+                if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
+                if(otherCardSeries(n,pack))other=true;
             }
-            return false;
-        }finally{if(scope!=null)scope.recycle();}
+            if(FormAssistPolicy.reviewCardAllowed(titles,reviews,editing,previews,other))return true;
+            if(other||titles>1||reviews>1||editing>0||previews>1)return false;
+        }
+        return false;
     }
+
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
         boolean managerLabel=hasReadableLabel(nodes,"項目管理","Manage Items");
         int managerTitles=unlinkedPageTitles(nodes,"項目管理","Manage Items");
@@ -844,33 +840,46 @@ public final class LocalFormAssistService extends AccessibilityService {
             title=n;
         }
         if(title==null)return null;
-        AccessibilityNodeInfo scope=title.getParent();
-        try{
-        for(int level=0;scope!=null&&level<3;level++){
-            ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
-            try{
-                if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return null;
-                List<AccessibilityNodeInfo> editActions=chromeActions(local,"編輯","Edit");
-                int titles=0,editing=0,edits=editActions.size();
-                boolean other=false;
-                AccessibilityNodeInfo target=edits==1?editActions.get(0):null;
-                for(AccessibilityNodeInfo n:local){
-                    if(readLabel(n,FormAssistPolicy.TITLES[pack],FormAssistPolicy.TITLES[pack]))titles++;
-                    if(readLabel(n,"編輯中","Editing"))editing++;
-                    for(int i=0;i<FormAssistPolicy.TITLES.length;i++)
-                        if(i!=pack&&(exact(n,FormAssistPolicy.TITLES[i])||exact(n,FormAssistPolicy.SERIES[i])))other=true;
-                    if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇"))other=true;
-                }
-                if(FormAssistPolicy.draftCardAllowed(titles,editing,edits,other)&&target!=null)
-                    return AccessibilityNodeInfo.obtain(target);
-                if(other||titles>1||editing>1||edits>1)return null;
-            }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
-            AccessibilityNodeInfo parent=scope.getParent();
-            scope.recycle();scope=parent;
+        AccessibilityNodeInfo scope=scanParents.get(title);
+        for(int level=0;scope!=null&&level<3;level++,scope=scanParents.get(scope)){
+            List<AccessibilityNodeInfo> local=snapshotCard(scope,title);
+            if(local==null)return null;
+            List<AccessibilityNodeInfo> editActions=chromeActions(local,"編輯","Edit");
+            int titles=0,editing=0,edits=editActions.size();
+            boolean other=false;
+            AccessibilityNodeInfo target=edits==1?editActions.get(0):null;
+            for(AccessibilityNodeInfo n:local){
+                if(readLabel(n,FormAssistPolicy.TITLES[pack],FormAssistPolicy.TITLES[pack]))titles++;
+                if(readLabel(n,"編輯中","Editing"))editing++;
+                if(otherCardSeries(n,pack))other=true;
+            }
+            if(FormAssistPolicy.draftCardAllowed(titles,editing,edits,other)&&target!=null)
+                return AccessibilityNodeInfo.obtain(target);
+            if(other||titles>1||editing>1||edits>1)return null;
         }
         return null;
-        }finally{if(scope!=null)scope.recycle();}
     }
+
+    /** Borrow the original nodes; the outer scan owns and recycles them.
+     * Reject any out-of-document, mixed-window, editable or password card. */
+    private List<AccessibilityNodeInfo> snapshotCard(AccessibilityNodeInfo scope,AccessibilityNodeInfo title){
+        List<AccessibilityNodeInfo> local=VerifiedCardScope.select(scanParents,verifiedDocument,scope,title);
+        if(local==null)return null;
+        for(AccessibilityNodeInfo n:local)if(!webScope(n)
+            ||!FormAssistPolicy.CHROME.equals(value(n.getPackageName()))
+            ||n.getWindowId()!=title.getWindowId()||n.isEditable()||n.isPassword())return null;
+        return local;
+    }
+
+    private static boolean otherCardSeries(AccessibilityNodeInfo n,int pack){
+        if(!readable(n))return false;
+        for(int i=0;i<FormAssistPolicy.TITLES.length;i++)
+            if(i!=pack&&readLabel(n,FormAssistPolicy.TITLES[i],FormAssistPolicy.SERIES[i]))return true;
+        for(String label:new String[]{value(n.getText()),value(n.getContentDescription())})
+            if(FormAssistPolicy.knownTraffic(label)||FormAssistPolicy.knownMilitary(label))return true;
+        return false;
+    }
+
     private boolean collectCard(AccessibilityNodeInfo n,List<AccessibilityNodeInfo> out,int depth){
         if(n==null)return false;
         if(depth>6||out.size()>=48){n.recycle();return false;}
