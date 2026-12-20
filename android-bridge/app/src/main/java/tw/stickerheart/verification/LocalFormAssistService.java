@@ -95,11 +95,12 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private boolean busy;
     private NativeTlsProof tlsProof;
+    private boolean tlsMenuPending;
     private AccessibilityNodeInfo tlsWebView;
     private String lastTlsKey;
     private int tlsAttempts;
     private void resetTlsProof(){
-        tlsProof=null;
+        tlsProof=null;tlsMenuPending=false;
         if(tlsWebView!=null){tlsWebView.recycle();tlsWebView=null;}
     }
     private void resetTlsSession(){resetTlsProof();lastTlsKey=null;tlsAttempts=0;}
@@ -215,12 +216,13 @@ public final class LocalFormAssistService extends AccessibilityService {
             long now=SystemClock.elapsedRealtime();
             // Login is an explicit stop condition, never a page to read or fill credentials.
             if(FormAssistPolicy.lineLoginRedirect(address)){finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);return;}
-            if(tlsProof!=null&&tlsProof.expired(now)){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+            if(tlsProof!=null&&tlsProof.expired(now)){finish(tlsMenuPending?AssistFeedback.Step.TLS_MENU_FAILED:AssistFeedback.Step.TLS_REJECTED);return;}
             if(tlsProof!=null&&!tlsProof.verified()){
-                inspectTlsPanel(nodes,now);
+                if(tlsMenuPending)inspectTlsMenu(nodes,now);
+                else inspectTlsPanel(nodes,now);
                 return;
             }
-            if(address==null){note(AssistFeedback.Step.URL_UNAVAILABLE);return;}
+            if(address==null){note(tlsProof!=null?AssistFeedback.Step.TLS_RETURN_WAIT:AssistFeedback.Step.URL_UNAVAILABLE);return;}
             boolean secure=false,negative=false;
             for(AccessibilityNodeInfo n:nodes) {
                 String id=n.getViewIdResourceName();
@@ -495,7 +497,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         return "com.android.chrome:id/security_button".equals(id)
             ||"com.android.chrome:id/location_bar_status_icon".equals(id)
             ||"com.android.chrome:id/location_bar_status_icon_view".equals(id)
-            ||"com.android.chrome:id/location_bar_status".equals(id);
+            ||"com.android.chrome:id/location_bar_status".equals(id)
+            ||"com.android.chrome:id/location_bar_icon".equals(id);
     }
     private static boolean positiveTls(AccessibilityNodeInfo n){
         return FormAssistPolicy.secureLabel(value(n.getText()))||FormAssistPolicy.secureLabel(value(n.getContentDescription()));
@@ -503,29 +506,98 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static boolean negativeTls(AccessibilityNodeInfo n){
         return FormAssistPolicy.insecureLabel(value(n.getText()))||FormAssistPolicy.insecureLabel(value(n.getContentDescription()));
     }
+    private static boolean isWithin(AccessibilityNodeInfo node,AccessibilityNodeInfo ancestor,int max){
+        AccessibilityNodeInfo next=AccessibilityNodeInfo.obtain(node);
+        try{
+            for(int i=0;next!=null&&i<=max;i++){
+                if(next.equals(ancestor))return true;
+                AccessibilityNodeInfo parent=next.getParent();next.recycle();next=parent;
+            }
+            return false;
+        }finally{if(next!=null)next.recycle();}
+    }
+    private static boolean clickableNative(AccessibilityNodeInfo n){
+        return nativeChrome(n)&&n.isClickable()&&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0;
+    }
     private static AccessibilityNodeInfo uniqueWebView(List<AccessibilityNodeInfo> nodes){
         AccessibilityNodeInfo web=null;
         for(AccessibilityNodeInfo n:nodes)if(visible(n)&&FormAssistPolicy.CHROME.equals(value(n.getPackageName()))&&"android.webkit.WebView".equals(value(n.getClassName()))){
-            if(web!=null)return null;web=n;
+            if(web==null){web=n;continue;}
+            // Nested web views are part of the same top-level page; unrelated ones fail closed.
+            if(isWithin(n,web,16))continue;
+            if(isWithin(web,n,16)){web=n;continue;}
+            return null;
         }
         return web;
     }
-    private void startTlsPanel(List<AccessibilityNodeInfo> nodes,String address,int window,int pack,long now){
-        AccessibilityNodeInfo control=null;
-        for(AccessibilityNodeInfo n:nodes)if(statusId(n.getViewIdResourceName())&&nativeChrome(n)&&n.isClickable()&&!n.isEditable()
-            &&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){
-            if(control!=null){note(AssistFeedback.Step.HTTPS_PROOF);return;}
-            control=n;
+    private static boolean menuScope(AccessibilityNodeInfo n){
+        return belongsTo(n,"com.android.chrome:id/app_menu_list");
+    }
+    private static boolean siteControls(AccessibilityNodeInfo n){
+        return FormAssistPolicy.siteControlsLabel(value(n.getText()))||FormAssistPolicy.siteControlsLabel(value(n.getContentDescription()));
+    }
+    // Resolve one actual native control. Nested native status views represent the
+    // same button; never treat independent controls or arbitrary web labels as equivalent.
+    private static List<AccessibilityNodeInfo> tlsControls(List<AccessibilityNodeInfo> nodes,boolean menu){
+        ArrayList<AccessibilityNodeInfo> controls=new ArrayList<>();
+        for(AccessibilityNodeInfo n:nodes){
+            if(!clickableNative(n)||"com.android.chrome:id/app_menu_list".equals(n.getViewIdResourceName()))continue;
+            boolean recognized=menu?menuScope(n)&&siteControls(n):statusId(n.getViewIdResourceName());
+            if(!recognized&&menu&&menuScope(n)){
+                // A label may be a static child of the click target. Only an explicit
+                // native menu scope or a known status view can authorize its parent.
+                for(AccessibilityNodeInfo label:nodes){
+                    if(label.equals(n)||!siteControls(label)||!nativeChrome(label)||!isWithin(label,n,3))continue;
+                    if(menu&&menuScope(n)&&menuScope(label))recognized=true;
+                }
+            }
+            if(!recognized)continue;
+            boolean covered=false;
+            for(int i=0;i<controls.size();i++){
+                AccessibilityNodeInfo current=controls.get(i);
+                boolean same=n.equals(current),child=!same&&isWithin(n,current,5),parent=!same&&isWithin(current,n,5);
+                if(FormAssistPolicy.nativeControlRelation(same,child,parent)){
+                    if(child)controls.set(i,n);
+                    covered=true;break;
+                }
+            }
+            if(!covered)controls.add(n);
         }
+        return controls;
+    }
+    private void startTlsPanel(List<AccessibilityNodeInfo> nodes,String address,int window,int pack,long now){
+        List<AccessibilityNodeInfo> controls=tlsControls(nodes,false);
+        if(controls.size()>1){note(AssistFeedback.Step.TLS_CONTROL_AMBIGUOUS);return;}
         AccessibilityNodeInfo web=uniqueWebView(nodes);
+        if(web==null){note(AssistFeedback.Step.TLS_WEBVIEW_MISSING);return;}
+        AccessibilityNodeInfo control=controls.size()==1?controls.get(0):null;
+        boolean menu=false;
+        if(control==null){
+            // Chrome also exposes Site controls through its own overflow menu.
+            // Do not open the menu unless its native button is unique.
+            for(AccessibilityNodeInfo n:nodes)if(clickableNative(n)&&"com.android.chrome:id/menu_button".equals(n.getViewIdResourceName())){
+                if(control!=null){note(AssistFeedback.Step.TLS_CONTROL_AMBIGUOUS);return;}
+                control=n;menu=true;
+            }
+        }
         String key=address+"|"+window+"|"+pack+"|"+navigationStage+"|"+stage;
         if(!key.equals(lastTlsKey)){lastTlsKey=key;tlsAttempts=0;}
-        if(control==null||web==null||tlsAttempts>=2||now>=expires){note(AssistFeedback.Step.HTTPS_PROOF);return;}
+        if(control==null||tlsAttempts>=2||now>=expires){note(AssistFeedback.Step.TLS_CONTROL_MISSING);return;}
         tlsAttempts++;
         tlsProof=new NativeTlsProof(address,window,pack,navigationStage,stage,now,expires);
+        tlsMenuPending=menu;
         tlsWebView=AccessibilityNodeInfo.obtain(web);
-        note(AssistFeedback.Step.TLS_CHECKING);
+        note(menu?AssistFeedback.Step.TLS_MENU_WAIT:AssistFeedback.Step.TLS_PANEL_WAIT);
         if(!control.performAction(AccessibilityNodeInfo.ACTION_CLICK)){finish(AssistFeedback.Step.TLS_REJECTED);}
+    }
+    private void inspectTlsMenu(List<AccessibilityNodeInfo> nodes,long now){
+        List<AccessibilityNodeInfo> controls=tlsControls(nodes,true);
+        if(controls.size()>1){finish(AssistFeedback.Step.TLS_MENU_FAILED);return;}
+        if(controls.isEmpty()){note(AssistFeedback.Step.TLS_MENU_WAIT);return;}
+        if(now>=expires||tlsProof.expired(now)){finish(AssistFeedback.Step.TLS_MENU_FAILED);return;}
+        tlsMenuPending=false;
+        note(AssistFeedback.Step.TLS_PANEL_WAIT);
+        if(!controls.get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.TLS_MENU_FAILED);
     }
     private static boolean belongsTo(AccessibilityNodeInfo node,String id){
         AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(node);
@@ -548,21 +620,29 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(!FormAssistPolicy.official(header,true)){finish(AssistFeedback.Step.TLS_REJECTED);return;}
                 headers++;
             }
-            if("com.android.chrome:id/page_info_connection_row".equals(id))rows++;
-            if("com.android.chrome:id/page_info_row_title".equals(id)&&belongsTo(n,"com.android.chrome:id/page_info_connection_row")){
+            if("com.android.chrome:id/page_info_connection_row".equals(id)){
+                rows++;
                 if(positiveTls(n))positives++;
+            }
+            if("com.android.chrome:id/page_info_row_title".equals(id)&&belongsTo(n,"com.android.chrome:id/page_info_connection_row")&&positiveTls(n)){
+                // A parent may repeat exactly the same title as its child. Count this
+                // only once when the single native row itself already exposes it.
+                boolean inherited=false;
+                for(AccessibilityNodeInfo row:nodes)if("com.android.chrome:id/page_info_connection_row".equals(row.getViewIdResourceName())
+                    &&nativeChrome(row)&&positiveTls(row)&&isWithin(n,row,8)){inherited=true;break;}
+                if(!inherited)positives++;
             }
             if(negativeTls(n))negatives++;
             if("com.android.chrome:id/page_info_close".equals(id)&&n.isClickable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){close=n;closes++;}
         }
         if(negatives>0||headers>2||rows>1||positives>1||closes>1){finish(AssistFeedback.Step.TLS_REJECTED);return;}
-        if(!FormAssistPolicy.nativePanelAllowed(headers,rows,positives,negatives)){note(AssistFeedback.Step.TLS_CHECKING);return;}
+        if(!FormAssistPolicy.nativePanelAllowed(headers,rows,positives,negatives)){note(AssistFeedback.Step.TLS_PANEL_WAIT);return;}
         if(now>=expires||!tlsProof.verify(now)){finish(AssistFeedback.Step.TLS_REJECTED);return;}
         // Close only a positively identified native page info panel. No web actions.
         if(!(close!=null?close.performAction(AccessibilityNodeInfo.ACTION_CLICK):performGlobalAction(GLOBAL_ACTION_BACK))){
             finish(AssistFeedback.Step.TLS_REJECTED);return;
         }
-        note(AssistFeedback.Step.TLS_CHECKING);
+        note(AssistFeedback.Step.TLS_RETURN_WAIT);
     }
     private static String chromeAddress(List<AccessibilityNodeInfo> nodes){
         AccessibilityNodeInfo bar=null;
