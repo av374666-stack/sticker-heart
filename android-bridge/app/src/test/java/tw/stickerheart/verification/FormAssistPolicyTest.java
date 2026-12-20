@@ -194,4 +194,36 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.navigationRetryAllowed(1,true,false,false,0,1000,4000,10000,10000));
   assertFalse(FormAssistPolicy.navigationRetryAllowed(3,true,false,false,0,1000,4000,6500,10000));
  }
+ @Test public void stagedFillDoesNotRequireCopyrightToBeginAndCannotReplay(){
+  assertEquals(FormAssistPolicy.FillAction.WAIT_FIELDS,FormAssistPolicy.fillPlan(1,0,0,0,0));
+  assertEquals(FormAssistPolicy.FillAction.WRITE_TITLE,FormAssistPolicy.fillPlan(3,0,0,0,0));
+  assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(3,0,0,0,1));
+  assertEquals(FormAssistPolicy.FillAction.WRITE_DESCRIPTION,FormAssistPolicy.fillPlan(3,1,0,0,1));
+  assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(3,1,0,0,3));
+  assertEquals(FormAssistPolicy.FillAction.WAIT_COPYRIGHT,FormAssistPolicy.fillPlan(3,3,0,0,3));
+  assertEquals(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,FormAssistPolicy.fillPlan(7,3,0,0,3));
+  assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,3,0,0,7));
+  assertEquals(FormAssistPolicy.FillAction.VERIFIED,FormAssistPolicy.fillPlan(7,7,0,0,7));
+  assertEquals(FormAssistPolicy.FillAction.OCCUPIED,FormAssistPolicy.fillPlan(3,0,2,0,0));
+  assertEquals(FormAssistPolicy.FillAction.AMBIGUOUS,FormAssistPolicy.fillPlan(3,0,0,1,0));
+  assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(2,2,0,0,1));
+ }
+ @Test public void fieldShapeDemandsExactPageLabelsLengthAndRole(){
+  assertTrue(FormAssistPolicy.fieldShapeAllowed(0,2,1,1,true,false,40,false));
+  assertTrue(FormAssistPolicy.fieldShapeAllowed(1,2,1,1,true,true,160,false));
+  assertTrue(FormAssistPolicy.fieldShapeAllowed(1,3,1,1,true,true,-1,true));
+  assertFalse(FormAssistPolicy.fieldShapeAllowed(0,4,1,1,true,false,40,false));
+  assertFalse(FormAssistPolicy.fieldShapeAllowed(0,2,2,1,true,false,40,false));
+  assertFalse(FormAssistPolicy.fieldShapeAllowed(0,2,1,1,false,false,40,true));
+  assertFalse(FormAssistPolicy.fieldShapeAllowed(0,2,1,1,true,true,40,true));
+  assertFalse(FormAssistPolicy.fieldShapeAllowed(0,2,1,1,true,false,160,true));
+  assertFalse(FormAssistPolicy.fieldShapeAllowed(0,2,1,1,true,false,-1,false));
+  assertFalse(FormAssistPolicy.fieldShapeAllowed(2,3,1,1,true,false,-1,true));
+  assertTrue(FormAssistPolicy.fieldCounter("0/40",0,40));
+  assertTrue(FormAssistPolicy.fieldCounter("35/40",35,40));
+  assertFalse(FormAssistPolicy.fieldCounter("0/160",0,40));
+  assertFalse(FormAssistPolicy.fieldCounter("0/40",1,40));
+  assertTrue(FormAssistPolicy.fieldLabelsAllowed(0,"English","標題"));
+  assertFalse(FormAssistPolicy.fieldLabelsAllowed(0,"English"));
+ }
 }

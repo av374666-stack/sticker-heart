@@ -102,11 +102,39 @@ final class FormAssistPolicy {
     static boolean isolatedAction(boolean web,boolean clickable,boolean editable,int nodes,int labels,int otherText,int otherActions){
         return web&&clickable&&!editable&&nodes>=2&&nodes<=8&&labels==1&&otherText==0&&otherActions==0;
     }
+    enum FillAction { WAIT_FIELDS, WAIT_READBACK, WAIT_COPYRIGHT, WRITE_TITLE, WRITE_DESCRIPTION, WRITE_COPYRIGHT, VERIFIED, OCCUPIED, AMBIGUOUS }
+    /** Only a complete known pair of title/description may begin a staged fill.
+     * Copyright may appear later. The next write requires readback of every
+     * previously requested field; no writes ever replay within the arm. */
+    static FillAction fillPlan(int present,int matching,int occupied,int ambiguous,int requested){
+        if(((present|matching|occupied|ambiguous|requested)&~7)!=0||(matching&~present)!=0||(occupied&~present)!=0
+            ||(matching&occupied)!=0||ambiguous!=0)return FillAction.AMBIGUOUS;
+        if(occupied!=0)return FillAction.OCCUPIED;
+        if((requested&~matching)!=0)return FillAction.WAIT_READBACK;
+        if((present&3)!=3)return FillAction.WAIT_FIELDS;
+        if((matching&1)==0)return FillAction.WRITE_TITLE;
+        if((matching&2)==0)return FillAction.WRITE_DESCRIPTION;
+        if((present&4)==0)return FillAction.WAIT_COPYRIGHT;
+        if((matching&4)==0)return FillAction.WRITE_COPYRIGHT;
+        return FillAction.VERIFIED;
+    }
+    /** Independent shape fallback only for the two visible text inputs on LINE's
+     * verified details form. Do not infer fields from screen position or order. */
+    static boolean fieldShapeAllowed(int type,int editables,int titleLabels,int descriptionLabels,
+            boolean compatible,boolean multiLine,int maxLength,boolean exactCounter){
+        if(type<0||type>1||editables<2||editables>3||titleLabels!=1||descriptionLabels!=1||!compatible)return false;
+        int expected=type==0?40:160;
+        return multiLine==(type==1)&&(maxLength==expected||(maxLength==-1&&exactCounter));
+    }
+    static boolean fieldCounter(String label,int length,int maximum){
+        return length>=0&&length<=maximum&&(Integer.toString(length)+"/"+maximum).equals(label);
+    }
     static boolean fieldLabelsAllowed(int type,String... labels){
         boolean matched=false;
         for(String label:labels){
             if(label==null||label.trim().isEmpty())continue;
             // Conflicting or unknown non-empty metadata must not authorize a write.
+            if(type<2&&label.trim().equalsIgnoreCase("English"))continue;
             if(!matchField(label,type))return false;
             matched=true;
         }
