@@ -85,11 +85,12 @@ final class AssistFeedback {
     }
     private Step step=Step.IDLE;
     private Step lastSpecific=Step.IDLE;
+    private String probe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -97,6 +98,15 @@ final class AssistFeedback {
             step=next;
             if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION&&next!=Step.LINE_LOGIN_WAIT)lastSpecific=next;
         }
+    }
+    synchronized void clearProbe(long now){expire(now);if(active)probe="";}
+    /** Counts and fixed semantic flags only: no URL, actual text or personal data. */
+    synchronized void pageProbe(int total,int visible,boolean manager,int titles,boolean traffic,boolean military,
+            int newActions,int chooserTitles,int formMarkers,long now){
+        expire(now);
+        if(active)probe="安全頁辨識：節點 "+total+"／可見 "+visible+"；管理 "+(manager?1:0)+"／頁首 "+titles+
+            "；舊商品 "+((traffic?1:0)+(military?1:0))+"；新增控制 "+newActions+"；類型頁首 "+chooserTitles+
+            "；表單標記 "+formMarkers;
     }
     synchronized void finish(Step next,long now) {
         expire(now);
@@ -110,8 +120,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message;
-        return current.message;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe);
+        return current.message+(probe.isEmpty()?"":"\n"+probe);
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

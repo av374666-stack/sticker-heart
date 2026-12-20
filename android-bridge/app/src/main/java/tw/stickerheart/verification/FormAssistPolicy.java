@@ -251,6 +251,27 @@ final class FormAssistPolicy {
     }
     static final int DETAILS_HEADING=1, TYPE_MARKER=2, LANGUAGE_MARKER=4, TITLE_MARKER=8,
         DESCRIPTION_MARKER=16, COPYRIGHT_MARKER=32, SALES_MARKER=64, EDIT_MARKER=128;
+    /** Normalize only exact control labels, allowing the official New icon's
+     * plus prefix. Never use a substring, position or unlabelled action. */
+    static boolean actionLabel(String raw,String a,String b){
+        String label=markerText(raw),one=markerText(a),two=markerText(b);
+        if(label.equals(one)||label.equals(two))return true;
+        return one.equals("新增")&&two.equals("new")&&label.startsWith("+")
+            &&(label.substring(1).trim().equals(one)||label.substring(1).trim().equals(two));
+    }
+    static boolean actionDecoration(String raw,String a,String b){
+        return markerText(raw).isEmpty()||(markerText(a).equals("新增")&&markerText(b).equals("new")&&markerText(raw).equals("+"));
+    }
+    static boolean managerSurface(int unlinkedTitles,boolean title,boolean traffic,boolean military,
+            boolean threeFilters,boolean search,boolean chooser,boolean details){
+        if(chooser||details||unlinkedTitles>1)return false;
+        return unlinkedTitles==1||(title&&(traffic||military||threeFilters&&search))||(traffic&&military);
+    }
+    static boolean knownTraffic(String raw){return markerText(raw).equals("sticker heart - traffic life");}
+    static boolean knownMilitary(String raw){
+        String label=markerText(raw);
+        return label.equals("軍人日常篇")||label.equals("貼圖傳心 - 軍人日常篇")||label.equals("貼圖傳心-軍人日常篇");
+    }
     static int detailMarker(String raw){
         String label=markerText(raw);
         if(label.equals("貼圖詳細內容")||label.equals("貼圖詳細資訊")||label.equals("sticker details"))return DETAILS_HEADING;
