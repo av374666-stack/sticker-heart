@@ -70,6 +70,18 @@ public class AssistFeedbackTest {
         f.start(1200,1000);
         assertFalse(f.description(1201).contains(AssistFeedback.Step.HTTPS_PROOF.message));
     }
+    @Test public void returningToBridgeShowsLastBrowserReasonImmediately(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.note(AssistFeedback.Step.HTTPS_PROOF,200);
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,300);
+        assertTrue(f.description(301).contains(AssistFeedback.Step.HTTPS_PROOF.message));
+        f.note(AssistFeedback.Step.TREE_LIMIT,400);
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,500);
+        assertTrue(f.description(501).contains(AssistFeedback.Step.TREE_LIMIT.message));
+        f.start(600,1000);
+        assertFalse(f.description(601).contains(AssistFeedback.Step.TREE_LIMIT.message));
+    }
     @Test public void invalidDurationFailsClosed(){
         AssistFeedback f=new AssistFeedback();
         try {f.start(0,0);fail("zero duration");}catch(IllegalArgumentException expected){}

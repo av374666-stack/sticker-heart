@@ -19,7 +19,8 @@ final class FormAssistPolicy {
     // Still require a complete bounded tree: no operations against partial snapshots.
     static final int MAX_NODES=1200, MAX_DEPTH=64;
     private FormAssistPolicy() {}
-    static final String OFFICIAL_ENTRY = "https://creator.line.me/";
+    // LINE Creators Market official 個人頁面 link; existing Chrome session may redirect to manager.
+    static final String OFFICIAL_ENTRY = "https://creator.line.me/signup/line_auth";
     enum BrowserRoute { BLOCK, CHROME_OFFICIAL, MANUAL_OFFICIAL }
     static BrowserRoute browserRoute(boolean chromeAvailable,boolean armed,boolean resume){
         // A remembered series is not evidence of the foreground Chrome tab's origin.
@@ -32,6 +33,10 @@ final class FormAssistPolicy {
         if(eventPackage==null || !eventPackage.equals(rootPackage))return false;
         if(CHROME.equals(eventPackage))return true;
         return awaitingPicker&&("com.android.documentsui".equals(eventPackage)||"com.google.android.documentsui".equals(eventPackage));
+    }
+    // Recovery is limited to one active, focused application window. Never use a background tab.
+    static boolean recoverForegroundWindow(int activeCount,boolean application,boolean focused){
+        return activeCount==1&&application&&focused;
     }
     static boolean official(String address, boolean secureIndicator) {
         if(address==null || address.isEmpty() || address.indexOf('\\')>=0 || address.indexOf('%')>=0) return false;
