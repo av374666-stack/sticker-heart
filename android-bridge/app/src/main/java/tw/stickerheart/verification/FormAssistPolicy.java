@@ -197,12 +197,19 @@ final class FormAssistPolicy {
             &&!existing&&retries==0&&requestedAt>0&&confirmedAt>=requestedAt
             &&now>=confirmedAt&&now-requestedAt>=5000&&now-confirmedAt>=1500&&now<expires;
     }
-    // Only a navigation control in the same foreground official document may
-    // receive one semantically anchored tap. All ambiguous/obscured points fail.
-    static boolean navigationTapAllowed(int stage,int activeCount,boolean foreground,boolean contained,
+    // Active (touch) and input-focus are different Android flags. Require
+    // a unique identified target application, matching fresh active Chrome root,
+    // one positive foreground signal, no competing foreground app, and the actual
+    // touchable point rather than the entire possibly clipped control rectangle.
+    static boolean navigationWindowAllowed(int stage,int matches,boolean app,boolean display,
+            boolean active,boolean focused,boolean rootMatches,boolean touchable,int otherApps,
             int competing,int overlays,int subtreeCount,int conflicts){
-        return (stage==1||stage==2)&&activeCount==1&&foreground&&contained
-            &&competing==0&&overlays==0&&subtreeCount>=1&&subtreeCount<=8&&conflicts==0;
+        return (stage==1||stage==2)&&matches==1&&app&&display&&(active||focused)&&rootMatches&&touchable
+            &&otherApps==0&&competing==0&&overlays==0&&subtreeCount>=1&&subtreeCount<=8&&conflicts==0;
+    }
+    // A missing proof may be re-observed briefly without ever issuing a gesture.
+    static boolean navigationProofRetryAllowed(boolean transientProof,boolean dispatched,long now,long until,long expires){
+        return transientProof&&!dispatched&&now>=0&&now<until&&now<expires;
     }
     enum Navigation { WAIT, NEW, STICKER_TYPE, EXISTING }
     // These transitions only open a form; no Save, purchase, terms, or submission action.
