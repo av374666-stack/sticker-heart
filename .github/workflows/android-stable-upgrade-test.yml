@@ -2,6 +2,7 @@ name: Android signed upgrade and migration verification
 on:
   push:
     paths:
+      - '.github/workflows/android-stable-release.yml'
       - 'android-bridge/**'
       - 'tools/stickerbridge_stable_signing.py'
       - 'tools/test_stickerbridge_stable_signing.py'
