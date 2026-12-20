@@ -47,6 +47,17 @@ final class FormAssistPolicy {
                 && u.getRawUserInfo()==null && u.getPort()==-1 && u.getPath()!=null;
         } catch(Exception e) { return false; }
     }
+    // Stop-only classification. Chrome may elide the scheme and OAuth queries may be
+    // percent encoded. This never grants permission to interact with the login page.
+    static boolean lineLoginRedirect(String address){
+        if(address==null||address.isEmpty()||address.indexOf('\\')>=0)return false;
+        for(int i=0;i<address.length();i++)if(address.charAt(i)<=32||address.charAt(i)==127)return false;
+        try{
+            URI u=URI.create(address.contains("://")?address:"https://"+address);
+            return "https".equals(u.getScheme())&&"access.line.me".equals(u.getHost())
+                &&u.getRawUserInfo()==null&&u.getPort()==-1;
+        }catch(Exception e){return false;}
+    }
     // A native URL-bar accessibility description can expose the full HTTPS value
     // when its displayed text elides only the scheme. Never repair a truncated host.
     static String originAddress(String text,String description){

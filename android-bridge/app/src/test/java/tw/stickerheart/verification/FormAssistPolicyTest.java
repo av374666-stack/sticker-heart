@@ -8,6 +8,13 @@ public class FormAssistPolicyTest {
   for(String url:new String[]{"http://creator.line.me","creator.line.me","https://access.line.me","https://creator.line.me.evil.example","https://creator.line.me@evil.example","https://evil.example@creator.line.me","https://creator.line.me:444","https://creator.line.me/%2e%2e"})
    assertFalse(url,FormAssistPolicy.official(url,false));
  }
+ @Test public void lineLoginIsStopOnlyAndNeverAnAuthorizedCreatorOrigin(){
+  for(String url:new String[]{"https://access.line.me/oauth2/v2.1/login?redirect_uri=https%3A%2F%2Fcreator.line.me","access.line.me","access.line.me/oauth2/v2.1/login"}){
+   assertTrue(url,FormAssistPolicy.lineLoginRedirect(url));
+   assertFalse(url,FormAssistPolicy.official(url,true));
+  }
+  for(String url:new String[]{"https://creator.line.me/","https://access.line.me.evil.example","https://access.line.me@evil.example","https://evil.example@access.line.me","https://access.line.me:444","http://access.line.me","cess.line.me"})assertFalse(url,FormAssistPolicy.lineLoginRedirect(url));
+ }
  @Test public void nativeUrlBarNeverRepairsAClippedOrConflictingHost(){
   assertEquals("https://creator.line.me/my",FormAssistPolicy.originAddress("creator.line.me/my","https://creator.line.me/my"));
   assertEquals("https://creator.line.me/my",FormAssistPolicy.originAddress("","https://creator.line.me/my"));

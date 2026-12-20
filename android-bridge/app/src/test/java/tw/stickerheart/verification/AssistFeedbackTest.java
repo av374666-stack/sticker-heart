@@ -82,6 +82,16 @@ public class AssistFeedbackTest {
         f.start(600,1000);
         assertFalse(f.description(601).contains(AssistFeedback.Step.TREE_LIMIT.message));
     }
+    @Test public void loginInterruptionStopsConsentAndDoesNotClaimUpload(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.note(AssistFeedback.Step.NEW_REQUESTED,200);
+        f.finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED,300);
+        f.note(AssistFeedback.Step.FILL_REQUESTED,400);
+        assertEquals(AssistFeedback.Step.LINE_LOGIN_REQUIRED,f.snapshot(401));
+        assertTrue(f.description(401).contains(AssistFeedback.Step.NEW_REQUESTED.message));
+        assertEquals(AssistFeedback.Step.LINE_LOGIN_REQUIRED,f.snapshot(1200));
+    }
     @Test public void invalidDurationFailsClosed(){
         AssistFeedback f=new AssistFeedback();
         try {f.start(0,0);fail("zero duration");}catch(IllegalArgumentException expected){}

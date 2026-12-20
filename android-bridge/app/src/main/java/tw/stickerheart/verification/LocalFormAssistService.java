@@ -208,6 +208,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                     &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
             }
             if(address==null){note(AssistFeedback.Step.URL_UNAVAILABLE);return;}
+            // Login is an explicit stop condition, never a page to read or fill credentials.
+            if(FormAssistPolicy.lineLoginRedirect(address)){finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);return;}
             if(!FormAssistPolicy.official(address,secure)){
                 note(FormAssistPolicy.official(address,true)?AssistFeedback.Step.HTTPS_PROOF:AssistFeedback.Step.ORIGIN);
                 return;

@@ -11,6 +11,7 @@ final class AssistFeedback {
         URL_UNAVAILABLE("Chrome 完整網址尚未可安全讀取；等待切換完成，未操作"),
         HTTPS_PROOF("已辨識官方主機名稱，尚缺 Chrome 明確 HTTPS 安全證據；未操作"),
         ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
+        LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
         NEW_REQUESTED("已請求開啟新增表單；尚未建立商品"),
@@ -74,7 +75,7 @@ final class AssistFeedback {
     }
     synchronized String description(long now){
         Step current=snapshot(now);
-        if((current==Step.WINDOW_TRANSITION||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
+        if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_REQUIRED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
             return current.message+"\n最後具體辨識狀態："+lastSpecific.message;
         return current.message;
