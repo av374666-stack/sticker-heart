@@ -33,6 +33,8 @@ final class AssistFeedback {
         PAGE_TREE_RECHECK("官方頁的可辨識內容不足；已限次切換 Android 結構讀取模式，等待全新安全快照，未操作網頁"),
         FORM_PARTIAL("已辨識部分貼圖表單標籤，尚缺官方表單完整證據；不操作或重開新增頁"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
+        MANAGER_LOADING("已辨識官方項目管理頁；等待既有商品清單完整呈現及連續安全核對，未新增商品"),
+        NAV_ACTION_REJECTED("Android 未接受開啟頁面的請求；等待全新官方畫面核對，最多一次安全備援，不重複新增"),
         NEW_REQUESTED("已請求開啟新增表單；尚未建立商品"),
         TYPE_REQUESTED("已請求選擇貼圖類型；尚未建立商品"),
         EXISTING_DRAFT("發現同名商品，禁止再新增；等待核對唯一草稿"),

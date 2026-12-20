@@ -300,6 +300,22 @@ final class FormAssistPolicy {
         if(chooser||details||unlinkedTitles>1)return false;
         return unlinkedTitles==1||(title&&(traffic||military||threeFilters&&search))||(traffic&&military);
     }
+    // This account has two pre-existing products. A manager heading alone is
+    // not a populated list: LINE can expose the New control over loading cards.
+    // Require recognizable existing product evidence and either both known
+    // titles or at least two exact preview labels, then a separate stable read.
+    static int managerListEvidence(boolean traffic,boolean military,int previews){
+        if(previews<0||previews>32||(!traffic&&!military)||(!(traffic&&military)&&previews<2))return 0;
+        return (traffic?1:0)|(military?2:0)|(previews<<2);
+    }
+    static boolean managerListStable(int evidence,boolean sameWindowPackPhase,long since,long now,long expires){
+        return evidence>0&&sameWindowPackPhase&&since>=0&&now>=since&&now-since>=1500&&now<expires;
+    }
+    static boolean rejectedNavigationMayObserve(Navigation action,boolean smart,boolean verifyOnly,int stage,
+            int fillRequested,boolean uncertain,long now,long expires){
+        return (action==Navigation.NEW||action==Navigation.STICKER_TYPE)&&smart&&!verifyOnly
+            &&stage==0&&fillRequested==0&&!uncertain&&now>=0&&now<expires;
+    }
     static boolean knownTraffic(String raw){return markerText(raw).equals("sticker heart - traffic life");}
     static boolean knownMilitary(String raw){
         String label=markerText(raw);

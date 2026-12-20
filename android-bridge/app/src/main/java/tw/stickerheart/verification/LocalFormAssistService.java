@@ -123,6 +123,24 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int treeRecoveryMask,unknownWindow=-1,unknownPhase;
     private long unknownSince;
     private boolean unknownSeenThisScan;
+    private int managerWindow=-1,managerPhase,managerEvidence;
+    private long managerSince;
+    private boolean managerSeenThisScan;
+    private void clearManagerObservation(){managerWindow=-1;managerPhase=0;managerEvidence=0;managerSince=0;}
+    /** The manager title and New button can precede actual item cards. A
+     * new navigation request or a fallback must see a stable populated list
+     * on two fresh verified snapshots, never count grey loading placeholders.
+     * Existing same-title drafts still use their separate exact card check. */
+    private boolean stableManagerList(int pack,int evidence){
+        if(evidence==0||verifiedDocument==null){clearManagerObservation();return false;}
+        int window=verifiedDocument.getWindowId(),phase=FormAssistPolicy.treeRecoveryBit(pack,navigationStage);
+        if(window<0||phase==0){clearManagerObservation();return false;}
+        managerSeenThisScan=true;
+        long now=SystemClock.elapsedRealtime();
+        boolean same=managerWindow==window&&managerPhase==phase&&managerEvidence==evidence;
+        if(!same){managerWindow=window;managerPhase=phase;managerEvidence=evidence;managerSince=now;return false;}
+        return FormAssistPolicy.managerListStable(evidence,same,managerSince,now,expires);
+    }
     private void clearUnknownSurfaceObservation(){unknownWindow=-1;unknownPhase=0;unknownSince=0;}
     private final java.util.IdentityHashMap<AccessibilityNodeInfo,AccessibilityNodeInfo> scanParents=new java.util.IdentityHashMap<>();
     private AssistFeedback.Step webRootIssue=AssistFeedback.Step.TLS_WEBVIEW_ABSENT;
@@ -137,7 +155,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private void resetTlsSession(){
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
-        treeRecoveryMask=0;clearUnknownSurfaceObservation();
+        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();
         restoreNormalTree();
     }
     private void restoreNormalTree(){
@@ -292,7 +310,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
-        busy=true;unknownSeenThisScan=false;
+        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -432,7 +450,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!unknownSeenThisScan)clearUnknownSurfaceObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A different, pre-consented pack may start only after exact official review
      * observation of the current dispatched pack. Never re-arm the current pack,
@@ -504,9 +522,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean managerLabel=hasReadableLabel(nodes,"項目管理","Manage Items");
         int managerTitles=unlinkedPageTitles(nodes,"項目管理","Manage Items");
         boolean traffic=false,military=false,search=false,filterSticker=false,filterEmoji=false,filterTheme=false;
-        int visibleNodes=0;
+        int visibleNodes=0,previewLabels=0;
         for(AccessibilityNodeInfo n:nodes)if(readable(n)){
             visibleNodes++;
+            if(readLabel(n,"預覽","Preview"))previewLabels++;
             for(String label:new String[]{value(n.getText()),value(n.getContentDescription()),Build.VERSION.SDK_INT>=26?value(n.getHintText()):""}){
                 traffic|=FormAssistPolicy.knownTraffic(label);military|=FormAssistPolicy.knownMilitary(label);
                 search|=FormAssistPolicy.actionLabel(label,"搜尋","Search");
@@ -540,6 +559,16 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean existing=hasReadableLabel(nodes,FormAssistPolicy.TITLES[pack],FormAssistPolicy.SERIES[pack]);
         feedback.pageProbe(nodes.size(),visibleNodes,managerLabel,managerTitles,traffic,military,newActions.size(),chooserTitles,detailMarkers(nodes),SystemClock.elapsedRealtime());
         if(batchNeedsManager&&!managerBody){if(!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.BATCH_NEXT);return true;}
+        // Without materialized items, "not found" is not evidence that the
+        // target does not exist. Block both initial New and its fallback.
+        if(managerBody&&!type&&!existing&&(navigationStage==0||navigationStage==1)){
+            int evidence=FormAssistPolicy.managerListEvidence(traffic,military,previewLabels);
+            if(!stableManagerList(pack,evidence)){
+                clearNavigationObservation();
+                if(evidence>0||(!requestExpandedTree()&&!recoverUnknownTree(pack)))note(AssistFeedback.Step.MANAGER_LOADING);
+                return true;
+            }
+        }
         boolean chooserHeading=actualChooser;
         if(Build.VERSION.SDK_INT>=28&&type){
             int headings=0;
@@ -620,10 +649,20 @@ public final class LocalFormAssistService extends AccessibilityService {
         navigationStage=action==FormAssistPolicy.Navigation.NEW?1:2;
         resetNavigationRecovery();navigationRequestedAt=SystemClock.elapsedRealtime();
         note(action==FormAssistPolicy.Navigation.NEW?AssistFeedback.Step.NEW_REQUESTED:AssistFeedback.Step.TYPE_REQUESTED);
-        if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+        if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK)){
+            // A false result is not proof that the page remained unchanged.
+            // Keep the pending navigation phase; never repeat the semantic click.
+            // A later fresh snapshot may observe the destination, or use the
+            // existing one-shot guarded fallback on the same proven prior page.
+            SaleCheckpoint state=new SaleCheckpoint(this);
+            if(FormAssistPolicy.rejectedNavigationMayObserve(action,smart,verifyOnly,stage,fillRequestedMask,
+                    state.uncertain(pack)||state.observed(pack),SystemClock.elapsedRealtime(),expires))
+                note(AssistFeedback.Step.NAV_ACTION_REJECTED);
+            else finish(AssistFeedback.Step.ACTION_FAILED);
+        }
         return true;
     }
-    /** One bounded fallback for an accepted semantic navigation click that did not
+    /** One bounded fallback for a semantic navigation request that did not
      * leave the same independently verified page. Never tap a fixed coordinate:
      * derive a point only from the live, exact, unique web control and its label.
      * A touched point must be unobscured inside the foreground Chrome document.
