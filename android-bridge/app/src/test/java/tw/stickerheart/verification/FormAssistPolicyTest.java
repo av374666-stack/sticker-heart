@@ -31,6 +31,20 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.isolatedAction(true,true,false,3,1,0,1));
   assertFalse(FormAssistPolicy.isolatedAction(true,true,true,3,1,0,0));
  }
+ @Test public void emptyInputsCanUseOnlyAnUnambiguousScopedFieldRow(){
+  assertTrue(FormAssistPolicy.fieldMetadataAllowsRow(0,"","English"));
+  assertTrue(FormAssistPolicy.fieldMetadataAllowsRow(1,"貼圖說明 English"));
+  assertFalse(FormAssistPolicy.fieldLabelsAllowed(0,"English"));
+  assertFalse(FormAssistPolicy.fieldMetadataAllowsRow(2,"English"));
+  assertFalse(FormAssistPolicy.fieldMetadataAllowsRow(0,"密碼"));
+  assertFalse(FormAssistPolicy.fieldMetadataAllowsRow(0,"貼圖說明"));
+  assertTrue(FormAssistPolicy.fieldRowAllowed(true,1,1,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(false,1,1,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,2,1,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,1,0,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,1,2,0));
+  assertFalse(FormAssistPolicy.fieldRowAllowed(true,1,1,1));
+ }
  @Test public void linkedFieldAndCountLabelsRequireExactIdentity(){
   assertTrue(FormAssistPolicy.fieldLabelsAllowed(0,"","標題",""));
   assertFalse(FormAssistPolicy.fieldLabelsAllowed(0,"標題","版權"));

@@ -475,7 +475,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static AccessibilityNodeInfo field(List<AccessibilityNodeInfo> nodes,int type){
         AccessibilityNodeInfo result=null;
         for(AccessibilityNodeInfo n:nodes){
-            if(!visible(n)||!n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
+            if(!visible(n)||!n.isEditable()||!inWebTree(n)||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
             String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"";
             String linkedText="",linkedDescription="";
             AccessibilityNodeInfo label=n.getLabeledBy();
@@ -484,10 +484,45 @@ public final class LocalFormAssistService extends AccessibilityService {
                     linkedText=value(label.getText());linkedDescription=value(label.getContentDescription());
                 }
             }finally{if(label!=null)label.recycle();}
-            if(!FormAssistPolicy.fieldLabelsAllowed(type,hint,value(n.getContentDescription()),linkedText,linkedDescription))continue;
+            String[] metadata={hint,value(n.getContentDescription()),linkedText,linkedDescription};
+            if(!FormAssistPolicy.fieldLabelsAllowed(type,metadata)&&
+                !(FormAssistPolicy.fieldMetadataAllowsRow(type,metadata)&&scopedFieldRow(n,type)))continue;
             if(result!=null)return null;result=n;
         }
         return result;
+    }
+    /** Safe fallback for real LINE table rows where the empty input has no linked label.
+     * One bounded complete web scope, one editable target, one exact semantic label;
+     * never choose based on coordinates, position or an unknown/conflicting label. */
+    private static boolean scopedFieldRow(AccessibilityNodeInfo input,int type){
+        AccessibilityNodeInfo scope=input.getParent();
+        try{
+            for(int depth=0;scope!=null&&depth<4;depth++){
+                ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+                try{
+                    if(!collectFieldScope(AccessibilityNodeInfo.obtain(scope),local,0)||!local.contains(input))return false;
+                    int editables=0,labels=0,conflicts=0;
+                    for(AccessibilityNodeInfo n:local)if(visible(n)&&inWebTree(n)){
+                        if(n.isEditable()){editables++;continue;}
+                        String text=value(n.getText()),description=value(n.getContentDescription());
+                        if(FormAssistPolicy.matchField(text,type)||FormAssistPolicy.matchField(description,type))labels++;
+                        for(int other=0;other<3;other++)if(other!=type&&
+                            (FormAssistPolicy.matchField(text,other)||FormAssistPolicy.matchField(description,other)))conflicts++;
+                    }
+                    if(FormAssistPolicy.fieldRowAllowed(true,editables,labels,conflicts))return true;
+                    if(editables>1||labels>1||conflicts>0)return false;
+                }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+                AccessibilityNodeInfo parent=scope.getParent();scope.recycle();scope=parent;
+            }
+            return false;
+        }finally{if(scope!=null)scope.recycle();}
+    }
+    private static boolean collectFieldScope(AccessibilityNodeInfo n,List<AccessibilityNodeInfo> out,int depth){
+        if(n==null)return false;
+        if(depth>5||out.size()>=32){n.recycle();return false;}
+        out.add(n);
+        for(int i=0;i<n.getChildCount();i++)if(!collectFieldScope(n.getChild(i),out,depth+1))return false;
+        return true;
     }
     private static String current(AccessibilityNodeInfo n){
         if(Build.VERSION.SDK_INT>=26 && n.isShowingHintText())return "";

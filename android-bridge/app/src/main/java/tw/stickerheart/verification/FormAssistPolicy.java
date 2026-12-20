@@ -78,6 +78,20 @@ final class FormAssistPolicy {
         }
         return matched;
     }
+    // Blank metadata or an explicit English language qualifier may need a scoped
+    // row label, but unknown/conflicting metadata can never be overridden.
+    static boolean fieldMetadataAllowsRow(int type,String... labels){
+        if(type<0||type>2)return false;
+        for(String label:labels){
+            if(label==null||label.trim().isEmpty()||matchField(label,type))continue;
+            if(type<2&&label.trim().equalsIgnoreCase("English"))continue;
+            return false;
+        }
+        return true;
+    }
+    static boolean fieldRowAllowed(boolean compatible,int editableCount,int exactLabels,int conflictingLabels){
+        return compatible&&editableCount==1&&exactLabels==1&&conflictingLabels==0;
+    }
     static boolean countLabel(int pack,String label){
         if(!validPack(pack)||label==null)return false;
         String count=Integer.toString(COUNTS[pack]);
@@ -132,10 +146,10 @@ final class FormAssistPolicy {
     static boolean validPack(int pack) {return pack>=0 && pack<4;}
     static boolean matchField(String name, int field) {
         if(name==null) return false;
-        String label=name.trim().toLowerCase(Locale.ROOT);
+        String label=name.trim().toLowerCase(Locale.ROOT).replaceAll("\\s+"," ");
         switch(field) {
-            case 0:return label.equals("標題")||label.equals("title")||label.equals("貼圖名稱");
-            case 1:return label.equals("貼圖說明")||label.equals("description")||label.equals("sticker description");
+            case 0:return label.equals("標題")||label.equals("title")||label.equals("貼圖名稱")||label.equals("標題 english")||label.equals("title english");
+            case 1:return label.equals("貼圖說明")||label.equals("description")||label.equals("sticker description")||label.equals("貼圖說明 english")||label.equals("description english")||label.equals("sticker description english");
             case 2:return label.equals("版權")||label.equals("copyright");
             default:return false;
         }
