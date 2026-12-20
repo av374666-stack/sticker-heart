@@ -80,6 +80,16 @@ public class FormAssistPolicyTest {
    assertFalse(FormAssistPolicy.pickerAllowed(i,"tw.stickerheart.verification",FormAssistPolicy.STABLE_ROOT,FormAssistPolicy.FILES[i]));
   }
  }
+ @Test public void actualNewChooserNeedsExactNonActionTitleAndThreeDistinctOptions(){
+  assertTrue(FormAssistPolicy.actualChooserAllowed(1,true,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(0,true,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(2,true,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,false,1,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,true,0,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,true,2,0));
+  assertFalse(FormAssistPolicy.actualChooserAllowed(1,true,1,1));
+  assertEquals(FormAssistPolicy.Navigation.STICKER_TYPE,FormAssistPolicy.navigation(true,true,false,false,false,1,FormAssistPolicy.actualChooserAllowed(1,true,1,0)));
+ }
  @Test public void persistentManagementSidebarCannotBlockAnExplicitTypeHeadingOrAuthorizeAnAmbiguousOne(){
   assertEquals(FormAssistPolicy.Navigation.STICKER_TYPE,FormAssistPolicy.navigation(true,true,false,false,false,1,true));
   assertEquals(FormAssistPolicy.Navigation.WAIT,FormAssistPolicy.navigation(true,true,false,false,false,0,true));

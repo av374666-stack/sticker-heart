@@ -72,6 +72,11 @@ final class FormAssistPolicy {
         String count=Integer.toString(COUNTS[pack]);
         return label.equals(count+"張")||label.equals(count+" 張")||label.equals(count+" stickers");
     }
+    // The real LINE chooser may say only 新增/New. Match its complete action group,
+    // not the similarly labelled persistent sidebar or management filter row.
+    static boolean actualChooserAllowed(int stage,boolean threeDistinctOptions,int unlinkedTitles,int competingActions){
+        return stage==1&&threeDistinctOptions&&unlinkedTitles==1&&competingActions==0;
+    }
     enum Navigation { WAIT, NEW, STICKER_TYPE, EXISTING }
     // These transitions only open a form; no Save, purchase, terms, or submission action.
     // A matching visible draft always wins over navigation. A blank new form still requires owner review.
