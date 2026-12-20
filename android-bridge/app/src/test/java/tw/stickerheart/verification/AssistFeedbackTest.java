@@ -106,4 +106,16 @@ public class AssistFeedbackTest {
         f.note(AssistFeedback.Step.LINE_LOGIN_WAIT,1000);
         assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
     }
+    @Test public void probeOnlyReportsCountsAndResetsWithNewConsent(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.pageProbe(50,30,true,1,true,true,1,0,0,200);
+        f.note(AssistFeedback.Step.PAGE,210);
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,220);
+        assertTrue(f.description(221).contains("新增控制 1"));
+        assertTrue(f.description(221).contains("舊商品 2"));
+        assertTrue(f.description(221).contains(AssistFeedback.Step.PAGE.message));
+        f.start(300,1000);
+        assertFalse(f.description(301).contains("安全頁辨識"));
+    }
 }

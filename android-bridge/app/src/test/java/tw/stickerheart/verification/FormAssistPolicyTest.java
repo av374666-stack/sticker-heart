@@ -247,4 +247,28 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.matchField("其他貼圖說明",1));
   assertEquals(FormAssistPolicy.SmartAction.WAIT,FormAssistPolicy.smartAction(true,true,false));
  }
+ @Test public void managerEvidenceDoesNotRequireEnabledHeadingAndRejectsOtherPages(){
+  assertTrue(FormAssistPolicy.managerSurface(1,true,false,false,false,false,false,false));
+  assertTrue(FormAssistPolicy.managerSurface(0,true,true,false,false,false,false,false));
+  assertTrue(FormAssistPolicy.managerSurface(0,false,true,true,false,false,false,false));
+  assertTrue(FormAssistPolicy.managerSurface(0,true,false,false,true,true,false,false));
+  assertFalse(FormAssistPolicy.managerSurface(0,true,false,false,false,false,false,false));
+  assertFalse(FormAssistPolicy.managerSurface(0,false,true,false,false,false,false,false));
+  assertFalse(FormAssistPolicy.managerSurface(1,true,true,true,true,true,true,false));
+  assertFalse(FormAssistPolicy.managerSurface(1,true,true,true,true,true,false,true));
+  assertFalse(FormAssistPolicy.managerSurface(2,true,true,true,true,true,false,false));
+  assertTrue(FormAssistPolicy.knownTraffic("Sticker Heart - Traffic Life"));
+  assertTrue(FormAssistPolicy.knownMilitary("貼圖傳心－軍人日常篇"));
+  assertFalse(FormAssistPolicy.knownTraffic("Other Traffic Life"));
+ }
+ @Test public void newLabelHandlesOnlyPresentationDecorations(){
+  assertTrue(FormAssistPolicy.actionLabel("＋ 新增","新增","New"));
+  assertTrue(FormAssistPolicy.actionLabel(" New　","新增","New"));
+  assertTrue(FormAssistPolicy.actionLabel("貼圖","貼圖","Stickers"));
+  assertFalse(FormAssistPolicy.actionLabel("+","新增","New"));
+  assertFalse(FormAssistPolicy.actionLabel("新增商品及送審","新增","New"));
+  assertFalse(FormAssistPolicy.actionLabel("＋ 主題","貼圖","Stickers"));
+  assertTrue(FormAssistPolicy.actionDecoration("+","新增","New"));
+  assertFalse(FormAssistPolicy.actionDecoration("+","貼圖","Stickers"));
+ }
 }
