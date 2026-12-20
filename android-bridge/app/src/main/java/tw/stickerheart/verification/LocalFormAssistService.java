@@ -55,7 +55,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
         pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
-        if(liveService!=null)liveService.scanHandler.removeCallbacks(liveService.scanTick);
+        if(liveService!=null){liveService.resetTlsSession();liveService.scanHandler.removeCallbacks(liveService.scanTick);}
     }
     private static volatile boolean connected;
     @Override protected void onServiceConnected(){
@@ -65,6 +65,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     @Override public boolean onUnbind(android.content.Intent intent){
         connected=false;
+        resetTlsSession();
         scanHandler.removeCallbacks(scanTick);
         if(liveService==this)liveService=null;
         finish(AssistFeedback.Step.CONNECTION_LOST);
@@ -93,13 +94,22 @@ public final class LocalFormAssistService extends AccessibilityService {
         return AssistConnectionState.resolve(pkg,cls,listed,managerMatch,connected);
     }
     private boolean busy;
+    private NativeTlsProof tlsProof;
+    private AccessibilityNodeInfo tlsWebView;
+    private String lastTlsKey;
+    private int tlsAttempts;
+    private void resetTlsProof(){
+        tlsProof=null;
+        if(tlsWebView!=null){tlsWebView.recycle();tlsWebView=null;}
+    }
+    private void resetTlsSession(){resetTlsProof();lastTlsKey=null;tlsAttempts=0;}
     private boolean truncated;
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
         pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
-        if(liveService!=null)liveService.scheduleScan();
+        if(liveService!=null){liveService.resetTlsSession();liveService.scheduleScan();}
     }
     static synchronized void armSmart(int pack){
         if(!FormAssistPolicy.validPack(pack))return;
@@ -140,6 +150,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     @Override public void onInterrupt(){finish(AssistFeedback.Step.INTERRUPTED);}
     @Override public void onDestroy(){
         connected=false;
+        resetTlsSession();
         scanHandler.removeCallbacks(scanTick);
         if(liveService==this)liveService=null;
         finish(AssistFeedback.Step.CONNECTION_LOST);
@@ -189,29 +200,48 @@ public final class LocalFormAssistService extends AccessibilityService {
             // or missing root is never traversed; wait for the next event in the same consent window.
             String name=value(root.getPackageName());
             if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,upload&&stage==1)){
-                root.recycle();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
+                root.recycle();resetTlsProof();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
             }
             truncated=false;
             collect(root,nodes,0);
             if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
-            if(!FormAssistPolicy.CHROME.equals(name)){pick(nodes,pack);return;}
+            if(!FormAssistPolicy.CHROME.equals(name)){resetTlsProof();pick(nodes,pack);return;}
             if(stage==1){
                 if(SystemClock.elapsedRealtime()>=pickerDeadline)finish(AssistFeedback.Step.EXPIRED);
                 else note(AssistFeedback.Step.PICKER);
                 return;
             }
             String address=chromeAddress(nodes);
-            boolean secure=false;
-            for(AccessibilityNodeInfo n:nodes) {
-                String id=n.getViewIdResourceName();
-                if(("com.android.chrome:id/security_button".equals(id)||"com.android.chrome:id/location_bar_status_icon".equals(id))
-                    &&(exact(n,"Connection is secure")||exact(n,"連線安全")||exact(n,"連線是安全的"))) secure=true;
-            }
-            if(address==null){note(AssistFeedback.Step.URL_UNAVAILABLE);return;}
+            long now=SystemClock.elapsedRealtime();
             // Login is an explicit stop condition, never a page to read or fill credentials.
             if(FormAssistPolicy.lineLoginRedirect(address)){finish(AssistFeedback.Step.LINE_LOGIN_REQUIRED);return;}
+            if(tlsProof!=null&&tlsProof.expired(now)){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+            if(tlsProof!=null&&!tlsProof.verified()){
+                inspectTlsPanel(nodes,now);
+                return;
+            }
+            if(address==null){note(AssistFeedback.Step.URL_UNAVAILABLE);return;}
+            boolean secure=false,negative=false;
+            for(AccessibilityNodeInfo n:nodes) {
+                String id=n.getViewIdResourceName();
+                if(!statusId(id)&&!"com.android.chrome:id/location_bar_verbose_status".equals(id))continue;
+                if(!nativeChrome(n))continue;
+                secure|=positiveTls(n);
+                negative|=negativeTls(n);
+            }
+            if(negative){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+            if(tlsProof!=null){
+                AccessibilityNodeInfo web=uniqueWebView(nodes);
+                boolean matching=web!=null&&tlsWebView!=null&&tlsWebView.equals(web);
+                boolean proved=tlsProof.consume(address,root.getWindowId(),pack,navigationStage,stage,matching,now);
+                resetTlsProof();
+                if(!proved){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+                secure=true;
+            }
             if(!FormAssistPolicy.official(address,secure)){
-                note(FormAssistPolicy.official(address,true)?AssistFeedback.Step.HTTPS_PROOF:AssistFeedback.Step.ORIGIN);
+                if(FormAssistPolicy.needsNativeTlsProof(address)){
+                    startTlsPanel(nodes,address,root.getWindowId(),pack,now);
+                }else note(AssistFeedback.Step.ORIGIN);
                 return;
             }
             if(verifyOnly){
@@ -458,9 +488,85 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static String value(CharSequence v){return v==null?"":v.toString();}
     private static boolean visible(AccessibilityNodeInfo n){return n.isVisibleToUser()&&n.isEnabled()&&!n.isPassword();}
+    private static boolean nativeChrome(AccessibilityNodeInfo n){
+        return visible(n)&&FormAssistPolicy.CHROME.equals(value(n.getPackageName()))&&!inWebTree(n);
+    }
+    private static boolean statusId(String id){
+        return "com.android.chrome:id/security_button".equals(id)
+            ||"com.android.chrome:id/location_bar_status_icon".equals(id)
+            ||"com.android.chrome:id/location_bar_status_icon_view".equals(id)
+            ||"com.android.chrome:id/location_bar_status".equals(id);
+    }
+    private static boolean positiveTls(AccessibilityNodeInfo n){
+        return FormAssistPolicy.secureLabel(value(n.getText()))||FormAssistPolicy.secureLabel(value(n.getContentDescription()));
+    }
+    private static boolean negativeTls(AccessibilityNodeInfo n){
+        return FormAssistPolicy.insecureLabel(value(n.getText()))||FormAssistPolicy.insecureLabel(value(n.getContentDescription()));
+    }
+    private static AccessibilityNodeInfo uniqueWebView(List<AccessibilityNodeInfo> nodes){
+        AccessibilityNodeInfo web=null;
+        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&FormAssistPolicy.CHROME.equals(value(n.getPackageName()))&&"android.webkit.WebView".equals(value(n.getClassName()))){
+            if(web!=null)return null;web=n;
+        }
+        return web;
+    }
+    private void startTlsPanel(List<AccessibilityNodeInfo> nodes,String address,int window,int pack,long now){
+        AccessibilityNodeInfo control=null;
+        for(AccessibilityNodeInfo n:nodes)if(statusId(n.getViewIdResourceName())&&nativeChrome(n)&&n.isClickable()&&!n.isEditable()
+            &&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){
+            if(control!=null){note(AssistFeedback.Step.HTTPS_PROOF);return;}
+            control=n;
+        }
+        AccessibilityNodeInfo web=uniqueWebView(nodes);
+        String key=address+"|"+window+"|"+pack+"|"+navigationStage+"|"+stage;
+        if(!key.equals(lastTlsKey)){lastTlsKey=key;tlsAttempts=0;}
+        if(control==null||web==null||tlsAttempts>=2||now>=expires){note(AssistFeedback.Step.HTTPS_PROOF);return;}
+        tlsAttempts++;
+        tlsProof=new NativeTlsProof(address,window,pack,navigationStage,stage,now,expires);
+        tlsWebView=AccessibilityNodeInfo.obtain(web);
+        note(AssistFeedback.Step.TLS_CHECKING);
+        if(!control.performAction(AccessibilityNodeInfo.ACTION_CLICK)){finish(AssistFeedback.Step.TLS_REJECTED);}
+    }
+    private static boolean belongsTo(AccessibilityNodeInfo node,String id){
+        AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(node);
+        try{
+            for(int i=0;parent!=null&&i<8;i++){
+                if(id.equals(parent.getViewIdResourceName()))return true;
+                AccessibilityNodeInfo next=parent.getParent();parent.recycle();parent=next;
+            }
+            return false;
+        }finally{if(parent!=null)parent.recycle();}
+    }
+    private void inspectTlsPanel(List<AccessibilityNodeInfo> nodes,long now){
+        int headers=0,rows=0,positives=0,negatives=0,closes=0;
+        AccessibilityNodeInfo close=null;
+        for(AccessibilityNodeInfo n:nodes){
+            String id=n.getViewIdResourceName();
+            if(id==null||!id.startsWith("com.android.chrome:id/page_info_")||!nativeChrome(n))continue;
+            if("com.android.chrome:id/page_info_url".equals(id)||"com.android.chrome:id/page_info_truncated_url".equals(id)){
+                String header=FormAssistPolicy.originAddress(value(n.getText()),value(n.getContentDescription()));
+                if(!FormAssistPolicy.official(header,true)){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+                headers++;
+            }
+            if("com.android.chrome:id/page_info_connection_row".equals(id))rows++;
+            if("com.android.chrome:id/page_info_row_title".equals(id)&&belongsTo(n,"com.android.chrome:id/page_info_connection_row")){
+                if(positiveTls(n))positives++;
+            }
+            if(negativeTls(n))negatives++;
+            if("com.android.chrome:id/page_info_close".equals(id)&&n.isClickable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){close=n;closes++;}
+        }
+        if(negatives>0||headers>2||rows>1||positives>1||closes>1){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+        if(!FormAssistPolicy.nativePanelAllowed(headers,rows,positives,negatives)){note(AssistFeedback.Step.TLS_CHECKING);return;}
+        if(now>=expires||!tlsProof.verify(now)){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+        // Close only a positively identified native page info panel. No web actions.
+        if(!(close!=null?close.performAction(AccessibilityNodeInfo.ACTION_CLICK):performGlobalAction(GLOBAL_ACTION_BACK))){
+            finish(AssistFeedback.Step.TLS_REJECTED);return;
+        }
+        note(AssistFeedback.Step.TLS_CHECKING);
+    }
     private static String chromeAddress(List<AccessibilityNodeInfo> nodes){
         AccessibilityNodeInfo bar=null;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&"com.android.chrome:id/url_bar".equals(n.getViewIdResourceName())){
+        for(AccessibilityNodeInfo n:nodes)if(nativeChrome(n)&&"com.android.chrome:id/url_bar".equals(n.getViewIdResourceName())){
             if(bar!=null||n.isFocused()||!FormAssistPolicy.CHROME.equals(value(n.getPackageName())))return null;
             bar=n;
         }
