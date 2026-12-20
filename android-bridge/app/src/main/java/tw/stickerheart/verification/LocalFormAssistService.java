@@ -2,6 +2,9 @@ package tw.stickerheart.verification;
 
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
+import android.accessibilityservice.GestureDescription;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -504,11 +507,16 @@ public final class LocalFormAssistService extends AccessibilityService {
                         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
                         navigationRetries++;clearNavigationObservation();
                         note(navigationStage==1?AssistFeedback.Step.NEW_RETRY:AssistFeedback.Step.TYPE_RETRY);
-                        if(!again.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+                        AssistFeedback.Step failure=navigationTap(again,nodes,pack,navigationStage);
+                        if(failure!=null)finish(failure);
+                        else navigationRequestedAt=SystemClock.elapsedRealtime();
                         return true;
                     }
-                    note(navigationRetries>0?(navigationStage==1?AssistFeedback.Step.NEW_RETRY_EXHAUSTED:AssistFeedback.Step.TYPE_RETRY_EXHAUSTED):
-                        (navigationStage==1?AssistFeedback.Step.NEW_STILL_MANAGER:AssistFeedback.Step.TYPE_STILL_CHOOSER));
+                    if(navigationRetries>0){
+                        if(now-navigationRequestedAt>=12000&&now-navigationConfirmedAt>=1500)
+                            finish(navigationStage==1?AssistFeedback.Step.NEW_RETRY_EXHAUSTED:AssistFeedback.Step.TYPE_RETRY_EXHAUSTED);
+                        else note(navigationStage==1?AssistFeedback.Step.NEW_TAP_REQUESTED:AssistFeedback.Step.TYPE_TAP_REQUESTED);
+                    }else note(navigationStage==1?AssistFeedback.Step.NEW_STILL_MANAGER:AssistFeedback.Step.TYPE_STILL_CHOOSER);
                 }else{
                     clearNavigationObservation();
                     note(navigationStage==1?AssistFeedback.Step.CHOOSER_WAIT:
@@ -530,6 +538,88 @@ public final class LocalFormAssistService extends AccessibilityService {
         note(action==FormAssistPolicy.Navigation.NEW?AssistFeedback.Step.NEW_REQUESTED:AssistFeedback.Step.TYPE_REQUESTED);
         if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
         return true;
+    }
+    /** One bounded fallback for an accepted semantic navigation click that did not
+     * leave the same independently verified page. Never tap a fixed coordinate:
+     * derive a point only from the live, exact, unique web control and its label.
+     * A touched point must be unobscured inside the foreground Chrome document.
+     * No fallback is available for edit, form input, upload, picker or submission. */
+    private AssistFeedback.Step navigationTap(AccessibilityNodeInfo target,List<AccessibilityNodeInfo> nodes,int pack,int nav){
+        if(Build.VERSION.SDK_INT<24||stage!=0||!smart||verifyOnly||pending!=pack||navigationRetries!=1
+            ||(nav!=1&&nav!=2)||SystemClock.elapsedRealtime()>=expires
+            ||!webScope(target)||!visible(target)||target.isEditable()||!target.isClickable()
+            ||(target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0||verifiedDocument==null)return AssistFeedback.Step.NAV_TAP_BLOCKED;
+        AccessibilityServiceInfo info=getServiceInfo();
+        if(info==null||(info.getCapabilities()&AccessibilityServiceInfo.CAPABILITY_CAN_PERFORM_GESTURES)==0)return AssistFeedback.Step.NAV_TAP_CAPABILITY;
+        String a=nav==1?"新增":"貼圖",b=nav==1?"New":"Stickers";
+        Rect targetBounds=new Rect(),documentBounds=new Rect();
+        target.getBoundsInScreen(targetBounds);verifiedDocument.getBoundsInScreen(documentBounds);
+        if(targetBounds.isEmpty()||documentBounds.isEmpty()||!documentBounds.contains(targetBounds)
+            ||targetBounds.equals(documentBounds))return AssistFeedback.Step.NAV_TAP_BOUNDS;
+        AccessibilityNodeInfo label=null;
+        int conflicting=0,subtreeCount=0;
+        for(AccessibilityNodeInfo n:nodes)if(snapshotWithin(n,target)){
+            if(++subtreeCount>8||n.isEditable()||n.isPassword())return AssistFeedback.Step.NAV_TAP_AMBIGUOUS;
+            if(!n.equals(target)&&(n.isClickable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0))return AssistFeedback.Step.NAV_TAP_AMBIGUOUS;
+            for(String t:new String[]{value(n.getText()),value(n.getContentDescription())})
+                if(!FormAssistPolicy.actionLabel(t,a,b)&&!FormAssistPolicy.actionDecoration(t,a,b))conflicting++;
+            if(readLabel(n,a,b)&&(label==null||n.equals(target)))label=n;
+        }
+        if(label==null||conflicting!=0)return AssistFeedback.Step.NAV_TAP_AMBIGUOUS;
+        Rect labelBounds=new Rect();label.getBoundsInScreen(labelBounds);
+        if(labelBounds.isEmpty()||!targetBounds.contains(labelBounds))return AssistFeedback.Step.NAV_TAP_BOUNDS;
+        int x=labelBounds.centerX(),y=labelBounds.centerY();
+        if(!targetBounds.contains(x,y)||!documentBounds.contains(x,y))return AssistFeedback.Step.NAV_TAP_BOUNDS;
+        // Reject competing enabled web/native actions or editable controls at the
+        // actual point, even if their labels do not match the desired action.
+        int competing=0;
+        for(AccessibilityNodeInfo n:scanParents.keySet())if(!n.equals(target)&&visible(n)&&
+            (n.isClickable()||n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)){
+            Rect bounds=new Rect();n.getBoundsInScreen(bounds);
+            if(bounds.contains(x,y))competing++;
+        }
+        List<AccessibilityWindowInfo> windows=getWindows();
+        if(windows==null)return AssistFeedback.Step.NAV_TAP_WINDOW;
+        int activeCount=0,overlays=0;
+        AccessibilityWindowInfo own=null;
+        try{
+            for(AccessibilityWindowInfo w:windows)if(w!=null){
+                if(w.isActive())activeCount++;
+                if(w.getId()==target.getWindowId()){if(own!=null)return AssistFeedback.Step.NAV_TAP_WINDOW;own=w;}
+            }
+            if(own==null)return AssistFeedback.Step.NAV_TAP_WINDOW;
+            Rect wb=new Rect();own.getBoundsInScreen(wb);
+            boolean foreground=own.isActive()&&own.isFocused()&&own.getType()==AccessibilityWindowInfo.TYPE_APPLICATION
+                &&(Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY);
+            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()!=own.getId()
+                &&(Build.VERSION.SDK_INT<30||w.getDisplayId()==own.getDisplayId())&&w.getLayer()>=own.getLayer()){
+                Rect other=new Rect();w.getBoundsInScreen(other);
+                if(other.contains(x,y))overlays++;
+            }
+            if(!FormAssistPolicy.navigationTapAllowed(nav,activeCount,foreground,wb.contains(targetBounds),
+                    competing,overlays,subtreeCount,conflicting))return competing>0||overlays>0?AssistFeedback.Step.NAV_TAP_OVERLAP:AssistFeedback.Step.NAV_TAP_WINDOW;
+        }finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
+        // Check refreshed identities and geometry before dispatch; never reuse the
+        // previous scan's coordinates or perform an unverified retry.
+        AccessibilityNodeInfo activeRoot=getRootInActiveWindow();
+        try{
+            if(activeRoot==null||activeRoot.getWindowId()!=target.getWindowId()
+                ||!FormAssistPolicy.CHROME.equals(value(activeRoot.getPackageName())))return AssistFeedback.Step.NAV_TAP_WINDOW;
+        }finally{if(activeRoot!=null)activeRoot.recycle();}
+        if(!target.refresh()||!visible(target)||target.isEditable()||!target.isClickable()||
+            (target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0)return AssistFeedback.Step.NAV_TAP_STALE;
+        Rect refreshed=new Rect();target.getBoundsInScreen(refreshed);
+        if(!targetBounds.equals(refreshed)||!label.refresh()||!readLabel(label,a,b))return AssistFeedback.Step.NAV_TAP_STALE;
+        label.getBoundsInScreen(refreshed);
+        if(!labelBounds.equals(refreshed)||!approved(this,pack)||pending!=pack||navigationStage!=nav
+            ||SystemClock.elapsedRealtime()>=expires)return AssistFeedback.Step.NAV_TAP_STALE;
+        // The sole touch is a short tap on the proven label. Completion is merely
+        // dispatch evidence; subsequent scans must independently prove the next page.
+        Path path=new Path();path.moveTo(x,y);
+        GestureDescription gesture=new GestureDescription.Builder()
+            .addStroke(new GestureDescription.StrokeDescription(path,0,65)).build();
+        note(nav==1?AssistFeedback.Step.NEW_TAP_REQUESTED:AssistFeedback.Step.TYPE_TAP_REQUESTED);
+        return dispatchGesture(gesture,null,null)?null:AssistFeedback.Step.NAV_TAP_BLOCKED;
     }
     /** Non-action title in the verified page snapshot, never a clickable sidebar link. */
     private int unlinkedPageTitles(List<AccessibilityNodeInfo> nodes,String a,String b){

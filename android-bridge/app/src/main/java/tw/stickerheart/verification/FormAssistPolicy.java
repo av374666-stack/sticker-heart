@@ -197,6 +197,13 @@ final class FormAssistPolicy {
             &&!existing&&retries==0&&requestedAt>0&&confirmedAt>=requestedAt
             &&now>=confirmedAt&&now-requestedAt>=5000&&now-confirmedAt>=1500&&now<expires;
     }
+    // Only a navigation control in the same foreground official document may
+    // receive one semantically anchored tap. All ambiguous/obscured points fail.
+    static boolean navigationTapAllowed(int stage,int activeCount,boolean foreground,boolean contained,
+            int competing,int overlays,int subtreeCount,int conflicts){
+        return (stage==1||stage==2)&&activeCount==1&&foreground&&contained
+            &&competing==0&&overlays==0&&subtreeCount>=1&&subtreeCount<=8&&conflicts==0;
+    }
     enum Navigation { WAIT, NEW, STICKER_TYPE, EXISTING }
     // These transitions only open a form; no Save, purchase, terms, or submission action.
     // A matching visible draft always wins over navigation. A blank new form still requires owner review.
