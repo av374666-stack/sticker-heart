@@ -126,6 +126,26 @@ final class FormAssistPolicy {
     static boolean fieldRowAllowed(boolean compatible,int editableCount,int exactLabels,int conflictingLabels){
         return compatible&&editableCount==1&&exactLabels==1&&conflictingLabels==0;
     }
+    static int displayCount(String text,String description){
+        int found=0;
+        for(int n:new int[]{8,16,24,32,40}){
+            String value=Integer.toString(n);
+            for(String label:new String[]{text,description})
+                if((value+"張").equals(label)||(value+" 張").equals(label)||(value+" stickers").equals(label)){
+                    if(found!=0&&found!=n)return -1;
+                    found=n;
+                }
+        }
+        return found;
+    }
+    static boolean countEvidenceAllowed(int desired,int other,int interactive,int selected,int selectedDesired){
+        if(desired!=1)return false;
+        if(interactive>0)return selected==1&&selectedDesired==1;
+        return other==0&&selected==0&&selectedDesired==0;
+    }
+    static boolean pickerDrawerLabel(String label){
+        return "顯示根目錄".equals(label)||"Show roots".equals(label);
+    }
     static boolean countLabel(int pack,String label){
         if(!validPack(pack)||label==null)return false;
         String count=Integer.toString(COUNTS[pack]);
@@ -160,7 +180,7 @@ final class FormAssistPolicy {
     }
     // Narrow exact labels only; screen observation is not a LINE-issued receipt.
     static boolean reviewLabel(String label){
-        return "審查中".equals(label)||"審核中".equals(label)||"In Review".equals(label)||"Under Review".equals(label);
+        return "審查中".equals(label)||"審核中".equals(label)||"In Review".equals(label)||"Under Review".equals(label)||"等待審核".equals(label)||"Waiting for Review".equals(label);
     }
     static boolean reviewCardAllowed(int titles,int reviews,int editing,int previews,boolean other){
         return titles==1&&reviews==1&&editing==0&&previews==1&&!other;

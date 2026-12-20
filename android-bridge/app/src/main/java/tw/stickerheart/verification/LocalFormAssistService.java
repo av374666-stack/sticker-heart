@@ -40,6 +40,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         scanHandler.postDelayed(scanTick,500);
     }
     private static volatile long pickerDeadline;
+    private static volatile int pickerNavigationStage;
     private static final AssistFeedback feedback=new AssistFeedback();
     static synchronized AssistFeedback.Step result(){
         long now=SystemClock.elapsedRealtime();
@@ -55,7 +56,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static void note(AssistFeedback.Step step){feedback.note(step,SystemClock.elapsedRealtime());}
     private static synchronized void finish(AssistFeedback.Step step){
         feedback.finish(step,SystemClock.elapsedRealtime());
-        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
+        pending=-1;expires=0;stage=0;navigationStage=0;pickerDeadline=0;pickerNavigationStage=0;reviewQueue=0;batchMask=0;batchNeedsManager=false;
         if(liveService!=null){liveService.resetTlsSession();liveService.scanHandler.removeCallbacks(liveService.scanTick);}
     }
     private static volatile boolean connected;
@@ -148,7 +149,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
         long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;navigationStage=0;pickerDeadline=0;expires=now+WINDOW;
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;batchMask=0;batchNeedsManager=false;stage=0;navigationStage=0;pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
         feedback.start(now,WINDOW);
         if(liveService!=null){liveService.resetTlsSession();liveService.scheduleScan();}
     }
@@ -336,6 +337,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                     fill(pageNodes,pack);
                 }
                 else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(pageNodes,pack);
+                else if(stage==2&&details&&!stickers)verifyFilled(pageNodes,pack);
                 else if(stage!=2)note(AssistFeedback.Step.PAGE);
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
@@ -353,7 +355,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(next<0||!state.select(next)){finish(AssistFeedback.Step.BATCH_PAUSED);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         batchMask=remaining;batchNeedsManager=true;pending=next;smart=true;verifyOnly=false;upload=true;
-        stage=0;navigationStage=0;pickerDeadline=0;
+        stage=0;navigationStage=0;pickerDeadline=0;pickerNavigationStage=0;
         note(AssistFeedback.Step.BATCH_NEXT);
         // Existing scan polling will use a fresh official window on the next tick.
     }
@@ -388,13 +390,12 @@ public final class LocalFormAssistService extends AccessibilityService {
                 ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
                 try{
                     if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return false;
-                    int titles=0,reviews=0,editing=0,previews=0;
+                    int titles=0,reviews=0,editing=0,previews=chromeActions(local,"預覽","Preview").size();
                     boolean other=false;
                     for(AccessibilityNodeInfo n:local){
                         if(exact(n,FormAssistPolicy.TITLES[pack]))titles++;
                         if(visible(n)&&(FormAssistPolicy.reviewLabel(value(n.getText()))||FormAssistPolicy.reviewLabel(value(n.getContentDescription()))))reviews++;
                         if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
-                        if(n.isClickable()&&(exact(n,"預覽")||exact(n,"Preview")))previews++;
                         for(int i=0;i<4;i++)if(i!=pack&&(exact(n,FormAssistPolicy.TITLES[i])||exact(n,FormAssistPolicy.SERIES[i])))other=true;
                         if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇"))other=true;
                     }
@@ -409,7 +410,8 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
         boolean manager=has(nodes,"項目管理")||has(nodes,"Manage Items");
-        boolean actualChooser=actualTypeChooser(nodes);
+        AccessibilityNodeInfo chooser=resolveTypeChooser(nodes);
+        boolean actualChooser=chooser!=null;
         boolean type=actualChooser||has(nodes,"選擇商品類型")||has(nodes,"Select item type");
         boolean existing=has(nodes,FormAssistPolicy.TITLES[pack])||has(nodes,FormAssistPolicy.SERIES[pack]);
         boolean chooserHeading=actualChooser;
@@ -439,7 +441,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         // Exact unique action; a single labelled web control may wrap a text child.
         AccessibilityNodeInfo target=action==FormAssistPolicy.Navigation.NEW
-            ?uniqueChromeAction(nodes,"新增","New"):uniqueChromeAction(nodes,"貼圖","Stickers");
+            ?uniqueChromeAction(nodes,"新增","New"):(actualChooser?chooser:(chooserHeading?uniqueChromeAction(nodes,"貼圖","Stickers"):null));
         if(target==null){note(AssistFeedback.Step.NEW_BUTTON);return true;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
@@ -452,33 +454,39 @@ public final class LocalFormAssistService extends AccessibilityService {
      * It is distinguishable from the management filter only inside a small complete scope.
      * Require stage 1 (we already requested New), unique web actions, no other actions,
      * and an unlinked title; never click the sidebar or infer a chooser by coordinates. */
-    private boolean actualTypeChooser(List<AccessibilityNodeInfo> nodes){
-        if(navigationStage!=1)return false;
-        AccessibilityNodeInfo stickers=uniqueChromeAction(nodes,"貼圖","Stickers");
-        AccessibilityNodeInfo emoji=uniqueChromeAction(nodes,"表情貼","Emoji");
-        AccessibilityNodeInfo themes=uniqueChromeAction(nodes,"主題","Themes");
-        if(stickers==null||emoji==null||themes==null||stickers.equals(emoji)||stickers.equals(themes)||emoji.equals(themes))return false;
-        AccessibilityNodeInfo scope=stickers.getParent();
-        try{
-            for(int depth=0;scope!=null&&depth<5;depth++){
-                ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
-                try{
-                    if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return false;
-                    if(local.contains(stickers)&&local.contains(emoji)&&local.contains(themes)){
-                        int titles=0,otherActions=0;
-                        for(AccessibilityNodeInfo n:local)if(visible(n)){
-                            if((exact(n,"新增")||exact(n,"New"))&&unlinkedTitle(n,scope))titles++;
-                            if((n.isClickable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0||n.isEditable())
-                                &&!n.equals(stickers)&&!n.equals(emoji)&&!n.equals(themes))otherActions++;
+    private AccessibilityNodeInfo resolveTypeChooser(List<AccessibilityNodeInfo> nodes){
+        if(navigationStage!=1)return null;
+        AccessibilityNodeInfo result=null;
+        for(AccessibilityNodeInfo stickers:chromeActions(nodes,"貼圖","Stickers")){
+            AccessibilityNodeInfo scope=stickers.getParent();
+            try{
+                for(int depth=0;scope!=null&&depth<5;depth++){
+                    ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
+                    try{
+                        if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))break;
+                        AccessibilityNodeInfo localSticker=uniqueChromeAction(local,"貼圖","Stickers");
+                        AccessibilityNodeInfo emoji=uniqueChromeAction(local,"表情貼","Emoji");
+                        AccessibilityNodeInfo themes=uniqueChromeAction(local,"主題","Themes");
+                        if(localSticker!=null&&localSticker.equals(stickers)&&emoji!=null&&themes!=null
+                            &&!stickers.equals(emoji)&&!stickers.equals(themes)&&!emoji.equals(themes)){
+                            int titles=0,otherActions=0;
+                            for(AccessibilityNodeInfo n:local)if(visible(n)){
+                                if((exact(n,"新增")||exact(n,"New"))&&unlinkedTitle(n,scope))titles++;
+                                if((n.isClickable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0||n.isEditable())
+                                    &&!n.equals(stickers)&&!n.equals(emoji)&&!n.equals(themes))otherActions++;
+                            }
+                            if(FormAssistPolicy.actualChooserAllowed(navigationStage,true,titles,otherActions)){
+                                if(result!=null&&!result.equals(stickers))return null;
+                                result=stickers;break;
+                            }
+                            if(titles>1||otherActions>0)break;
                         }
-                        if(FormAssistPolicy.actualChooserAllowed(navigationStage,true,titles,otherActions))return true;
-                        if(titles>1||otherActions>0)return false;
-                    }
-                }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
-                AccessibilityNodeInfo parent=scope.getParent();scope.recycle();scope=parent;
-            }
-            return false;
-        }finally{if(scope!=null)scope.recycle();}
+                    }finally{for(AccessibilityNodeInfo n:local)n.recycle();}
+                    AccessibilityNodeInfo parent=scope.getParent();scope.recycle();scope=parent;
+                }
+            }finally{if(scope!=null)scope.recycle();}
+        }
+        return result;
     }
     private static boolean unlinkedTitle(AccessibilityNodeInfo node,AccessibilityNodeInfo scope){
         if(!inWebTree(node))return false;
@@ -507,13 +515,13 @@ public final class LocalFormAssistService extends AccessibilityService {
             ArrayList<AccessibilityNodeInfo> local=new ArrayList<>();
             try{
                 if(!collectCard(AccessibilityNodeInfo.obtain(scope),local,0))return null;
-                int titles=0,editing=0,edits=0;
+                List<AccessibilityNodeInfo> editActions=chromeActions(local,"編輯","Edit");
+                int titles=0,editing=0,edits=editActions.size();
                 boolean other=false;
-                AccessibilityNodeInfo target=null;
+                AccessibilityNodeInfo target=edits==1?editActions.get(0):null;
                 for(AccessibilityNodeInfo n:local){
                     if(exact(n,FormAssistPolicy.TITLES[pack]))titles++;
                     if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
-                    if(n.isClickable()&&(exact(n,"編輯")||exact(n,"Edit"))){edits++;target=n;}
                     for(int i=0;i<FormAssistPolicy.TITLES.length;i++)
                         if(i!=pack&&(exact(n,FormAssistPolicy.TITLES[i])||exact(n,FormAssistPolicy.SERIES[i])))other=true;
                     if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇"))other=true;
@@ -827,6 +835,15 @@ public final class LocalFormAssistService extends AccessibilityService {
         }else finish(outcome);
         Toast.makeText(this,outcome.message,Toast.LENGTH_LONG).show();
     }
+    /** Fresh readback, never another write, and never a successful submission claim. */
+    private void verifyFilled(List<AccessibilityNodeInfo> nodes,int pack){
+        String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
+        for(int i=0;i<3;i++){
+            AccessibilityNodeInfo n=field(nodes,i);
+            if(n==null||!values[i].equals(current(n))){note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;}
+        }
+        note(AssistFeedback.Step.FILL_VERIFIED);
+    }
     private static boolean inWebTree(AccessibilityNodeInfo node){
         AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(node);
         try{
@@ -842,7 +859,11 @@ public final class LocalFormAssistService extends AccessibilityService {
      * Resolve only one immediate parent inside the verified web tree, with a small,
      * fully traversed subtree and no competing action/text. Never use coordinates. */
     private AccessibilityNodeInfo uniqueChromeAction(List<AccessibilityNodeInfo> nodes,String a,String b){
-        AccessibilityNodeInfo result=null;
+        List<AccessibilityNodeInfo> actions=chromeActions(nodes,a,b);
+        return actions.size()==1?actions.get(0):null;
+    }
+    private List<AccessibilityNodeInfo> chromeActions(List<AccessibilityNodeInfo> nodes,String a,String b){
+        ArrayList<AccessibilityNodeInfo> result=new ArrayList<>();
         for(AccessibilityNodeInfo n:nodes){
             if(!(exact(n,a)||exact(n,b)))continue;
             AccessibilityNodeInfo candidate=null;
@@ -857,10 +878,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                     }
                 }finally{if(parent!=null)parent.recycle();}
             }
-            if(candidate!=null){
-                if(result!=null&&!result.equals(candidate))return null;
-                result=candidate;
-            }
+            if(candidate!=null&&!result.contains(candidate))result.add(candidate);
         }
         return result;
     }
@@ -903,40 +921,95 @@ public final class LocalFormAssistService extends AccessibilityService {
         String title=FormAssistPolicy.TITLES[pack], count=Integer.toString(FormAssistPolicy.COUNTS[pack]);
         String status=has(nodes,"編輯中")?"編輯中":has(nodes,"Editing")?"Editing":"";
         if(!(has(nodes,"編輯貼圖")||has(nodes,"Edit Stickers"))){note(AssistFeedback.Step.PAGE);return;}
-        int titles=0,counts=0;
+        int titles=0,counts=0,otherCounts=0,interactiveCounts=0,selectedCounts=0,selectedDesired=0;
         for(AccessibilityNodeInfo n:nodes)if(visible(n)){
             if(exact(n,title))titles++;
-            if(FormAssistPolicy.countLabel(pack,value(n.getText()))||FormAssistPolicy.countLabel(pack,value(n.getContentDescription())))counts++;
+            int displayCount=FormAssistPolicy.displayCount(value(n.getText()),value(n.getContentDescription()));
+            if(displayCount!=0){
+                if(displayCount==FormAssistPolicy.COUNTS[pack])counts++;else otherCounts++;
+                if(n.isCheckable()||n.isSelected()){
+                    interactiveCounts++;
+                    if(n.isChecked()||n.isSelected()){selectedCounts++;if(displayCount==FormAssistPolicy.COUNTS[pack])selectedDesired++;}
+                }
+            }
             for(int i=0;i<4;i++)if(i!=pack&&exact(n,FormAssistPolicy.TITLES[i])){note(AssistFeedback.Step.DRAFT);return;}
             if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇")){note(AssistFeedback.Step.DRAFT);return;}
         }
-        if(titles!=1||counts!=1||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")){note(AssistFeedback.Step.DRAFT);return;}
+        if(titles!=1||!FormAssistPolicy.countEvidenceAllowed(counts,otherCounts,interactiveCounts,selectedCounts,selectedDesired)||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")){note(AssistFeedback.Step.DRAFT);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         AccessibilityNodeInfo button=uniqueChromeAction(nodes,"上傳壓縮檔","Upload ZIP File");
         if(button==null){note(AssistFeedback.Step.UPLOAD_BUTTON);return;}
-        stage=1;pickerDeadline=SystemClock.elapsedRealtime()+45000;
+        stage=1;pickerNavigationStage=0;pickerDeadline=SystemClock.elapsedRealtime()+45000;
         note(AssistFeedback.Step.PICKER);
         if(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+    }
+    private static boolean nativePicker(AccessibilityNodeInfo n){
+        String pkg=value(n.getPackageName());
+        return "com.android.documentsui".equals(pkg)||"com.google.android.documentsui".equals(pkg);
+    }
+    private static AccessibilityNodeInfo uniqueNativeRoot(List<AccessibilityNodeInfo> nodes,String root){
+        AccessibilityNodeInfo result=null;
+        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)&&exact(n,root)){
+            String id=value(n.getPackageName())+":id/roots_list";
+            if(!belongsTo(n,id))continue;
+            AccessibilityNodeInfo cur=AccessibilityNodeInfo.obtain(n);
+            try{
+                for(int depth=0;cur!=null&&depth<4;depth++){
+                    if(id.equals(cur.getViewIdResourceName())||!nativePicker(cur)||cur.isEditable())break;
+                    if(cur.isClickable()&&(cur.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){
+                        int index=nodes.indexOf(cur);
+                        if(index<0)break;
+                        AccessibilityNodeInfo candidate=nodes.get(index);
+                        if(result!=null&&!result.equals(candidate))return null;
+                        result=candidate;break;
+                    }
+                    AccessibilityNodeInfo parent=cur.getParent();cur.recycle();cur=parent;
+                }
+            }finally{if(cur!=null)cur.recycle();}
+        }
+        return result;
     }
     private void pick(List<AccessibilityNodeInfo> nodes,int pack){
         if(SystemClock.elapsedRealtime()>=pickerDeadline){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
-        // A matching file name alone is insufficient: require the provider as the system toolbar title.
-        boolean rootVerified=false;
-        for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.root(getPackageName()))){
-            AccessibilityNodeInfo parent=n.getParent();
-            try{
-                if(parent!=null){
-                    String id=parent.getViewIdResourceName();
-                    if("com.android.documentsui:id/toolbar".equals(id)||"com.google.android.documentsui:id/toolbar".equals(id))rootVerified=true;
-                }
-            }finally{if(parent!=null)parent.recycle();}
+        // Navigate only the native Android picker to the app's exact approved provider.
+        // Do not use coordinates, other roots, arbitrary files, or repeated clicks.
+        String root=FormAssistPolicy.root(getPackageName());
+        int rootTitles=0,drawers=0;
+        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)){
+            String pkg=value(n.getPackageName()),id=n.getViewIdResourceName();
+            if((pkg+":id/roots_list").equals(id))drawers++;
+            if(exact(n,root)&&belongsTo(n,pkg+":id/toolbar"))rootTitles++;
         }
-        if(!rootVerified){note(AssistFeedback.Step.PICKER_ROOT);return;}
+        boolean rootVerified=rootTitles==1&&drawers==0;
+        if(!rootVerified){
+            if(drawers==1&&pickerNavigationStage<2){
+                AccessibilityNodeInfo target=uniqueNativeRoot(nodes,root);
+                if(target!=null){
+                    pickerNavigationStage=2;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
+                    if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+                    return;
+                }
+            }else if(drawers==0&&pickerNavigationStage==0){
+                AccessibilityNodeInfo target=null;
+                for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)&&n.isClickable()
+                    &&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0
+                    &&belongsTo(n,value(n.getPackageName())+":id/toolbar")
+                    &&FormAssistPolicy.pickerDrawerLabel(value(n.getContentDescription()))){
+                    if(target!=null&&!target.equals(n)){target=null;break;}target=n;
+                }
+                if(target!=null){
+                    pickerNavigationStage=1;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
+                    if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+                    return;
+                }
+            }
+            note(AssistFeedback.Step.PICKER_ROOT);return;
+        }
         String file=FormAssistPolicy.FILES[pack];
         if(!FormAssistPolicy.pickerAllowed(pack,getPackageName(),FormAssistPolicy.root(getPackageName()),file))return;
         AccessibilityNodeInfo button=uniqueClick(nodes,file,file);
-        if(button==null){note(AssistFeedback.Step.PICKER_FILE);return;}
+        if(button==null||!nativePicker(button)){note(AssistFeedback.Step.PICKER_FILE);return;}
         // Persist ambiguity before dispatch so process death cannot trigger a repeat.
         SaleCheckpoint checkpoint=new SaleCheckpoint(this);
         if(checkpoint.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
@@ -945,7 +1018,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         // prevents reentrant accessibility callbacks from observing an intermediate state.
         // The persistent uncertainty bit remains set even if Android rejects the click.
         boolean follow=smart;
-        verifyOnly=true; smart=false; upload=false; stage=0; navigationStage=0; pickerDeadline=0;
+        verifyOnly=true; smart=false; upload=false; stage=0; navigationStage=0; pickerDeadline=0;pickerNavigationStage=0;
         boolean clicked=button.performAction(AccessibilityNodeInfo.ACTION_CLICK);
         if(FormAssistPolicy.followReviewAfterPicker(follow,clicked,SystemClock.elapsedRealtime(),expires)){
             // Same original consent deadline, same series, Chrome only. No click or replay
