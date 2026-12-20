@@ -24,6 +24,7 @@ final class AssistFeedback {
         TLS_RETURN_WAIT("已取得安全連線證據，等待回到相同官方頁；尚未操作表單"),
         TLS_REJECTED("Chrome 網站資訊未提供可驗證安全連線；已安全停止，ZIP 與續接紀錄保留"),
         ORIGIN("尚未確認 LINE 官方安全網址；未操作"),
+        LINE_LOGIN_WAIT("LINE 需要本人登入；本機輔助不讀取或填入登入資料，原授權時間內唯讀等待登入完成"),
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
@@ -75,7 +76,7 @@ final class AssistFeedback {
         expire(now);
         if(active){
             step=next;
-            if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION)lastSpecific=next;
+            if(next!=Step.WAITING&&next!=Step.WINDOW_TRANSITION&&next!=Step.LINE_LOGIN_WAIT)lastSpecific=next;
         }
     }
     synchronized void finish(Step next,long now) {
@@ -88,7 +89,7 @@ final class AssistFeedback {
     }
     synchronized String description(long now){
         Step current=snapshot(now);
-        if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_REQUIRED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
+        if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
             return current.message+"\n最後具體辨識狀態："+lastSpecific.message;
         return current.message;

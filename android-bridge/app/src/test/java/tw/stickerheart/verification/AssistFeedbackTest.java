@@ -98,4 +98,12 @@ public class AssistFeedbackTest {
         try {f.start(Long.MAX_VALUE,10);fail("overflow");}catch(IllegalArgumentException expected){}
         assertEquals(AssistFeedback.Step.IDLE,f.snapshot(1));
     }
+    @Test public void ownerLoginWaitNeverExtendsConsent(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.note(AssistFeedback.Step.LINE_LOGIN_WAIT,300);
+        assertEquals(AssistFeedback.Step.LINE_LOGIN_WAIT,f.snapshot(400));
+        f.note(AssistFeedback.Step.LINE_LOGIN_WAIT,1000);
+        assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
+    }
 }

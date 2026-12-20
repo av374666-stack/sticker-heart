@@ -369,8 +369,16 @@ public class MainActivity extends FragmentActivity {
                 status.setText("本機輔助僅支援 Chrome；已停止，未操作官方資料");
                 refreshAssistReadiness();return;
             }
-            // The current Chrome tab is not a trusted continuation target. Re-enter the
-            // official site; the service identifies the saved series by exact title.
+            if(route==FormAssistPolicy.BrowserRoute.CHROME_EXISTING){
+                // Bring the existing Chrome task forward WITHOUT a URL, OAuth
+                // request, tab replacement, or credential access. Its current
+                // page remains untrusted until a fresh native origin/TLS check.
+                if(existing==null){LocalFormAssistService.browserLaunchFailed();refreshAssistReadiness();return;}
+                existing.setPackage(FormAssistPolicy.CHROME);
+                startActivity(existing);
+                return;
+            }
+            // Explicit manual LINE entry may start the official login flow.
             Intent line=new Intent(Intent.ACTION_VIEW,Uri.parse(FormAssistPolicy.OFFICIAL_ENTRY));
             if(route==FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL){
                 line.setPackage(FormAssistPolicy.CHROME);
