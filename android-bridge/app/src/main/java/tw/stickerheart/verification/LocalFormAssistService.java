@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
 import android.graphics.Rect;
+import android.graphics.Region;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.SystemClock;
@@ -34,8 +35,10 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static volatile long navigationConfirmedAt;
     private static volatile int navigationConfirmedWindow=-1;
     private static volatile int navigationRetries;
+    private static volatile long navigationGuardUntil;
+    private static volatile AssistFeedback.Step navigationGuardFailure;
     private static void resetNavigationRecovery(){
-        navigationRequestedAt=0;navigationConfirmedAt=0;navigationConfirmedWindow=-1;navigationRetries=0;
+        navigationRequestedAt=0;navigationConfirmedAt=0;navigationConfirmedWindow=-1;navigationRetries=0;navigationGuardUntil=0;navigationGuardFailure=null;
     }
     private static void clearNavigationObservation(){
         navigationConfirmedAt=0;navigationConfirmedWindow=-1;
@@ -505,17 +508,29 @@ public final class LocalFormAssistService extends AccessibilityService {
                     if(FormAssistPolicy.navigationRetryAllowed(navigationStage,managerBody,standalone,existing,navigationRetries,
                             navigationRequestedAt,navigationConfirmedAt,now,expires)){
                         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
+                        if(navigationGuardUntil==0)navigationGuardUntil=Math.min(expires,now+12000);
+                        if(now>=navigationGuardUntil){finish(navigationGuardFailure==null?AssistFeedback.Step.NAV_TAP_WINDOW:navigationGuardFailure);return true;}
                         navigationRetries++;clearNavigationObservation();
                         note(navigationStage==1?AssistFeedback.Step.NEW_RETRY:AssistFeedback.Step.TYPE_RETRY);
                         AssistFeedback.Step failure=navigationTap(again,nodes,pack,navigationStage);
-                        if(failure!=null)finish(failure);
-                        else navigationRequestedAt=SystemClock.elapsedRealtime();
+                        if(failure==null){
+                            navigationRequestedAt=SystemClock.elapsedRealtime();
+                            navigationGuardUntil=0;navigationGuardFailure=null;
+                        }else if(FormAssistPolicy.navigationProofRetryAllowed(
+                            failure==AssistFeedback.Step.NAV_TAP_WINDOW||failure==AssistFeedback.Step.NAV_TAP_OVERLAP||failure==AssistFeedback.Step.NAV_TAP_STALE,
+                            false,SystemClock.elapsedRealtime(),navigationGuardUntil,expires)){
+                            // No gesture was dispatched. Only re-observe fresh evidence, not another click.
+                            navigationRetries=0;navigationGuardFailure=failure;note(failure);
+                        }else finish(failure);
                         return true;
                     }
                     if(navigationRetries>0){
                         if(now-navigationRequestedAt>=12000&&now-navigationConfirmedAt>=1500)
                             finish(navigationStage==1?AssistFeedback.Step.NEW_RETRY_EXHAUSTED:AssistFeedback.Step.TYPE_RETRY_EXHAUSTED);
                         else note(navigationStage==1?AssistFeedback.Step.NEW_TAP_REQUESTED:AssistFeedback.Step.TYPE_TAP_REQUESTED);
+                    }else if(navigationGuardFailure!=null){
+                        if(now>=navigationGuardUntil)finish(navigationGuardFailure);
+                        else note(navigationGuardFailure);
                     }else note(navigationStage==1?AssistFeedback.Step.NEW_STILL_MANAGER:AssistFeedback.Step.TYPE_STILL_CHOOSER);
                 }else{
                     clearNavigationObservation();
@@ -578,34 +593,10 @@ public final class LocalFormAssistService extends AccessibilityService {
             Rect bounds=new Rect();n.getBoundsInScreen(bounds);
             if(bounds.contains(x,y))competing++;
         }
-        List<AccessibilityWindowInfo> windows=getWindows();
-        if(windows==null)return AssistFeedback.Step.NAV_TAP_WINDOW;
-        int activeCount=0,overlays=0;
-        AccessibilityWindowInfo own=null;
-        try{
-            for(AccessibilityWindowInfo w:windows)if(w!=null){
-                if(w.isActive())activeCount++;
-                if(w.getId()==target.getWindowId()){if(own!=null)return AssistFeedback.Step.NAV_TAP_WINDOW;own=w;}
-            }
-            if(own==null)return AssistFeedback.Step.NAV_TAP_WINDOW;
-            Rect wb=new Rect();own.getBoundsInScreen(wb);
-            boolean foreground=own.isActive()&&own.isFocused()&&own.getType()==AccessibilityWindowInfo.TYPE_APPLICATION
-                &&(Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY);
-            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()!=own.getId()
-                &&(Build.VERSION.SDK_INT<30||w.getDisplayId()==own.getDisplayId())&&w.getLayer()>=own.getLayer()){
-                Rect other=new Rect();w.getBoundsInScreen(other);
-                if(other.contains(x,y))overlays++;
-            }
-            if(!FormAssistPolicy.navigationTapAllowed(nav,activeCount,foreground,wb.contains(targetBounds),
-                    competing,overlays,subtreeCount,conflicting))return competing>0||overlays>0?AssistFeedback.Step.NAV_TAP_OVERLAP:AssistFeedback.Step.NAV_TAP_WINDOW;
-        }finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
+        AssistFeedback.Step windowFailure=proveTapWindow(target.getWindowId(),x,y,competing,nav,subtreeCount,conflicting);
+        if(windowFailure!=null)return windowFailure;
         // Check refreshed identities and geometry before dispatch; never reuse the
         // previous scan's coordinates or perform an unverified retry.
-        AccessibilityNodeInfo activeRoot=getRootInActiveWindow();
-        try{
-            if(activeRoot==null||activeRoot.getWindowId()!=target.getWindowId()
-                ||!FormAssistPolicy.CHROME.equals(value(activeRoot.getPackageName())))return AssistFeedback.Step.NAV_TAP_WINDOW;
-        }finally{if(activeRoot!=null)activeRoot.recycle();}
         if(!target.refresh()||!visible(target)||target.isEditable()||!target.isClickable()||
             (target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0)return AssistFeedback.Step.NAV_TAP_STALE;
         Rect refreshed=new Rect();target.getBoundsInScreen(refreshed);
@@ -613,6 +604,12 @@ public final class LocalFormAssistService extends AccessibilityService {
         label.getBoundsInScreen(refreshed);
         if(!labelBounds.equals(refreshed)||!approved(this,pack)||pending!=pack||navigationStage!=nav
             ||SystemClock.elapsedRealtime()>=expires)return AssistFeedback.Step.NAV_TAP_STALE;
+        // Re-prove the exact same foreground and touchable point after refreshing
+        // the control. The live active root must still be the original Chrome window.
+        windowFailure=proveTapWindow(target.getWindowId(),x,y,competing,nav,subtreeCount,conflicting);
+        if(windowFailure!=null)return windowFailure;
+        if(!approved(this,pack)||pending!=pack||navigationStage!=nav||SystemClock.elapsedRealtime()>=expires)
+            return AssistFeedback.Step.NAV_TAP_STALE;
         // The sole touch is a short tap on the proven label. Completion is merely
         // dispatch evidence; subsequent scans must independently prove the next page.
         Path path=new Path();path.moveTo(x,y);
@@ -620,6 +617,51 @@ public final class LocalFormAssistService extends AccessibilityService {
             .addStroke(new GestureDescription.StrokeDescription(path,0,65)).build();
         note(nav==1?AssistFeedback.Step.NEW_TAP_REQUESTED:AssistFeedback.Step.TYPE_TAP_REQUESTED);
         return dispatchGesture(gesture,null,null)?null:AssistFeedback.Step.NAV_TAP_BLOCKED;
+    }
+    /** Android exposes active (touch or input focus) and input-focused window state
+     * separately. Prove the same Chrome root, unique target application window,
+     * no other active/focused application on its display and the exact touchable
+     * point. Non-overlapping system windows cannot invalidate the Chrome proof.
+     * No window title, bounds or private contents are retained in diagnostics. */
+    private AssistFeedback.Step proveTapWindow(int id,int x,int y,int competing,int nav,int subtreeCount,int conflicting){
+        List<AccessibilityWindowInfo> windows=getWindows();
+        if(windows==null){feedback.windowProbe(0,0,false,false,false,false,false,false,0,0,competing,SystemClock.elapsedRealtime());return AssistFeedback.Step.NAV_TAP_WINDOW;}
+        int matches=0,otherApps=0,overlays=0;
+        boolean app=false,display=false,active=false,focused=false,rootMatches=false,point=false;
+        AccessibilityWindowInfo own=null;
+        try{
+            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()==id){matches++;own=w;}
+            if(matches==1&&own!=null){
+                app=own.getType()==AccessibilityWindowInfo.TYPE_APPLICATION;
+                display=Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY;
+                active=own.isActive();focused=own.isFocused();
+                point=touchablePoint(own,x,y);
+                // A root with the matching window id and Chrome identity is required
+                // even if WindowInfo flags disagree during an Android transition.
+                AccessibilityNodeInfo root=getRootInActiveWindow();
+                try{
+                    rootMatches=root!=null&&root.getWindowId()==id
+                        &&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));
+                }finally{if(root!=null)root.recycle();}
+                for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()!=id
+                    &&(Build.VERSION.SDK_INT<30||w.getDisplayId()==own.getDisplayId())){
+                    if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&(w.isActive()||w.isFocused()))otherApps++;
+                    if(w.getLayer()>=own.getLayer()&&touchablePoint(w,x,y))overlays++;
+                }
+            }
+            feedback.windowProbe(windows.size(),matches,app,display,active,focused,rootMatches,point,
+                otherApps,overlays,competing,SystemClock.elapsedRealtime());
+            if(!FormAssistPolicy.navigationWindowAllowed(nav,matches,app,display,active,focused,rootMatches,point,
+                otherApps,competing,overlays,subtreeCount,conflicting))
+                return competing>0||overlays>0?AssistFeedback.Step.NAV_TAP_OVERLAP:AssistFeedback.Step.NAV_TAP_WINDOW;
+            return null;
+        }finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
+    }
+    private static boolean touchablePoint(AccessibilityWindowInfo window,int x,int y){
+        if(Build.VERSION.SDK_INT>=30){
+            Region region=new Region();window.getRegionInScreen(region);return region.contains(x,y);
+        }
+        Rect bounds=new Rect();window.getBoundsInScreen(bounds);return bounds.contains(x,y);
     }
     /** Non-action title in the verified page snapshot, never a clickable sidebar link. */
     private int unlinkedPageTitles(List<AccessibilityNodeInfo> nodes,String a,String b){

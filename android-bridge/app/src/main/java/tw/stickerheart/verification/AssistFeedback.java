@@ -55,7 +55,7 @@ final class AssistFeedback {
         NAV_TAP_CAPABILITY("系統未提供本機輔助的手勢能力；未執行備援導航"),
         NAV_TAP_BOUNDS("唯一官方控制或標籤的即時可見範圍不完整；未執行備援導航"),
         NAV_TAP_AMBIGUOUS("唯一官方控制內含其他操作或不明文字；未執行備援導航"),
-        NAV_TAP_WINDOW("官方 Chrome 視窗非唯一前景或目標未完整位於視窗；未執行備援導航"),
+        NAV_TAP_WINDOW("官方 Chrome 前景或控制可觸點未獲安全證明；未執行備援導航"),
         NAV_TAP_OVERLAP("唯一官方控制與其他操作／視窗重疊；未執行備援導航"),
         NAV_TAP_STALE("官方控制在觸控前已改變或原授權已逾時；未執行備援導航"),
         NEW_TAP_REQUESTED("已請求唯一新增控制的安全短觸；等待官方類型頁，尚未建立商品"),
@@ -95,11 +95,12 @@ final class AssistFeedback {
     private Step step=Step.IDLE;
     private Step lastSpecific=Step.IDLE;
     private String probe="";
+    private String windowProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -117,6 +118,13 @@ final class AssistFeedback {
             "；舊商品 "+((traffic?1:0)+(military?1:0))+"；新增控制 "+newActions+"；類型頁首 "+chooserTitles+
             "；表單標記 "+formMarkers;
     }
+    synchronized void windowProbe(int windows,int matches,boolean app,boolean display,boolean active,boolean focused,
+            boolean root,boolean touchable,int otherApps,int overlaps,int competing,long now){
+        expire(now);
+        if(active)windowProbe="\n視窗核驗：視窗 "+windows+"／相符 "+matches+"；應用 "+(app?1:0)+"／主螢幕 "+(display?1:0)
+            +"；活動 "+(active?1:0)+"／焦點 "+(focused?1:0)+"；根相符 "+(root?1:0)+"／可觸點 "+(touchable?1:0)
+            +"；其他前景 "+otherApps+"／遮擋 "+overlaps+"／其他控制 "+competing;
+    }
     synchronized void finish(Step next,long now) {
         expire(now);
         if(active){active=false;step=next;}
@@ -129,8 +137,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe);
-        return current.message+(probe.isEmpty()?"":"\n"+probe);
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}
