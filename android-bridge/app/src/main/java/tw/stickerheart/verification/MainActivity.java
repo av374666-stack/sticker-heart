@@ -13,6 +13,7 @@ public class MainActivity extends FragmentActivity {
     private TextView status;
     private TextView assistReadiness;
     private PendingSourceStore pendingSources;
+    private LocalSourceVault sourceVault;
     private SaleCheckpoint checkpoint;
     private long authorizedUntil;
     private boolean checking;
@@ -26,7 +27,7 @@ public class MainActivity extends FragmentActivity {
     private final Runnable assistTick=new Runnable(){
         @Override public void run(){
             if(!foreground)return;
-            refreshAssistReadiness();
+            if(!checking)refreshAssistReadiness();
             long now=android.os.SystemClock.elapsedRealtime();
             if(resumeChoiceUntil!=0){
                 if(now>=resumeChoiceUntil){
@@ -46,6 +47,8 @@ public class MainActivity extends FragmentActivity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         pendingSources=new PendingSourceStore(this);
+        sourceVault=new LocalSourceVault(new File(getNoBackupFilesDir(),"pending-source-vault"));
+        sourceVault.pruneInterruptedCopies();
         checkpoint=new SaleCheckpoint(this);
         purgeExpiredZips();
         ApprovedZipProvider.purgeExpired(this);
@@ -101,6 +104,7 @@ public class MainActivity extends FragmentActivity {
             LocalFormAssistService.disarm();
             ApprovedZipProvider.clear(this);
             pendingSources.forget();
+            sourceVault.clear();
             ApprovedZipProvider.refresh(this);
             status.setText("已撤除交接副本及記住來源；原始 ZIP 不變");
             refreshAssistReadiness();
@@ -151,7 +155,13 @@ public class MainActivity extends FragmentActivity {
             if(!SourceRecoveryPolicy.authorizationActive(android.os.SystemClock.elapsedRealtime(),readDeadline)){
                 status.setText("本機授權已逾時；原始來源保留，未交接");return;
             }
-            if(refs.size()==4){
+            java.util.List<LocalSourceVault.Entry> local=sourceVault.ready();
+            SourceRecoveryPolicy.SourcePlan plan=SourceRecoveryPolicy.sourcePlan(local.size(),sourceVault.hasRecord(),refs.size(),pendingSources.hasRecord());
+            if(plan==SourceRecoveryPolicy.SourcePlan.PRIVATE_COPY){
+                validateBatch(new java.util.ArrayList<>(),true,java.util.Collections.emptyMap(),false,readDeadline,0,local);
+                return;
+            }
+            if(plan==SourceRecoveryPolicy.SourcePlan.EXTERNAL_GRANTS){
                 java.util.ArrayList<Uri> inputs=new java.util.ArrayList<>();
                 java.util.HashMap<Uri,String> expected=new java.util.HashMap<>();
                 for(PendingSourceStore.Ref ref:refs){inputs.add(ref.uri);expected.put(ref.uri,ref.sha256);}
@@ -160,16 +170,23 @@ public class MainActivity extends FragmentActivity {
             }
             // An unavailable grant is not permission to forget the remaining
             // valid references or to silently replace their expected digests.
-            if(pendingSources.rememberedCount()==4){
+            if(plan==SourceRecoveryPolicy.SourcePlan.RECOVERY_REQUIRED){
                 if(isFinishing()||isDestroyed())return;
                 new android.app.AlertDialog.Builder(this)
                     .setTitle("原始 ZIP 來源暫不可用")
-                    .setMessage("已保留原始來源紀錄。部分 Android 唯讀授權目前無法使用，未修改或上傳任何素材。可重新驗證後再檢查，或由您選擇重新核准四套。")
+                    .setMessage("已保留原始來源紀錄或本機私密副本，但目前未能安全確認全部四套，未修改或上傳任何素材。可重新檢查，或由您明確重新核准四套。")
                     .setPositiveButton("重新檢查來源",(d,w)->startAuthorization(true))
                     .setNeutralButton("改選四套 ZIP",(d,w)->replaceSourcesWithinAuthorization(readDeadline))
                     .setNegativeButton("取消",null).show();
                 return;
             }
+            // No surprise picker indistinguishable from the upload picker.
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("尚無可用原始 ZIP")
+                .setMessage("需要一次核准 LINE_2 至 LINE_5 四套88張。請勿選 LINE_1 或全部貼圖。確認後會保留本機私密原始副本供下次安全續接，不上傳至雲端。")
+                .setPositiveButton("選取四套 ZIP",(d,w)->replaceSourcesWithinAuthorization(readDeadline))
+                .setNegativeButton("取消",null).show();
+            return;
         }
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         i.addCategory(Intent.CATEGORY_OPENABLE);
@@ -236,7 +253,8 @@ public class MainActivity extends FragmentActivity {
         if(assistReadiness==null)return;
         int ready=0;
         for(int i=0;i<4;i++)if(LocalFormAssistService.approved(this,i))ready++;
-        assistReadiness.setText("版本 "+installedVersionName()+"\n本機輔助 "+assistState().message+"｜核准 ZIP "+ready+"/4\n記住來源 "+pendingSources.ready().size()+"/4\n"
+        int originals=pendingSources.ready().size(),local=sourceVault.ready().size();
+        assistReadiness.setText("版本 "+installedVersionName()+"\n本機輔助 "+assistState().message+"｜核准 ZIP "+ready+"/4\n記住來源 "+Math.max(originals,local)+"/4\n原始授權 "+originals+"/4｜本機私密備份 "+local+"/4｜來源紀錄 "+pendingSources.rememberedCount()+"/4\n"
             +LocalFormAssistService.resultMessage()
             +(checkpoint.selected()>=0?"\n續接系列："+FormAssistPolicy.SERIES[checkpoint.selected()]:"")+queueSummary());
     }
@@ -480,9 +498,19 @@ public class MainActivity extends FragmentActivity {
     }
     private void validateBatch(java.util.ArrayList<Uri> inputs,boolean four,
             java.util.Map<Uri,String> expected,boolean mayRemember,long readDeadline,int retryCount){
+        validateBatch(inputs,four,expected,mayRemember,readDeadline,retryCount,java.util.Collections.emptyList());
+    }
+    private void validateBatch(java.util.ArrayList<Uri> inputs,boolean four,
+            java.util.Map<Uri,String> expected,boolean mayRemember,long readDeadline,int retryCount,
+            java.util.List<LocalSourceVault.Entry> local){
         if(checking)return;
-        final boolean reused=!expected.isEmpty();
-        if((four && inputs.size()!=4) || (!four && inputs.size()!=1 && inputs.size()!=5)) {
+        final boolean fromVault=!local.isEmpty();
+        final boolean reused=fromVault||!expected.isEmpty();
+        final int inputCount=fromVault?local.size():inputs.size();
+        if(fromVault&&(!four||!SourceRecoveryPolicy.authorizationActive(android.os.SystemClock.elapsedRealtime(),readDeadline))){
+            status.setText("本機授權已逾時；私密來源保留，未交接");return;
+        }
+        if((four && inputCount!=4) || (!four && inputCount!=1 && inputCount!=5)) {
             status.setText(four ? "請只選 LINE_2.zip 至 LINE_5.zip（四套）" : "請選擇一個 ZIP 或五套不同 ZIP"); return;
         }
         purgeExpiredZips();
@@ -493,42 +521,49 @@ public class MainActivity extends FragmentActivity {
             java.util.ArrayList<String> names=new java.util.ArrayList<>();
             java.util.ArrayList<Integer> counts=new java.util.ArrayList<>();
             java.util.ArrayList<PendingSourceStore.Ref> refs=new java.util.ArrayList<>();
+            java.util.ArrayList<String> originalNames=new java.util.ArrayList<>(), fileHashes=new java.util.ArrayList<>();
             try {
                 File dir=new File(getCacheDir(),"private-zips");
                 if(!dir.exists() && !dir.mkdirs()) throw new IOException("Cache unavailable");
                 long batchTotal=0;
                 java.util.HashSet<String> hashes=new java.util.HashSet<>();
                 java.util.HashSet<String> pendingNames=new java.util.HashSet<>();
-                for(Uri input:inputs) {
-                    if(!"content".equals(input.getScheme())) throw new IOException("Invalid source");
+                for(int position=0;position<inputCount;position++) {
+                    if(reused&&!SourceRecoveryPolicy.authorizationActive(android.os.SystemClock.elapsedRealtime(),readDeadline))throw new IOException("Source read authorization expired");
+                    LocalSourceVault.Entry entry=fromVault?local.get(position):null;
+                    Uri input=fromVault?null:inputs.get(position);
+                    if(!fromVault&&!"content".equals(input.getScheme())) throw new IOException("Invalid source");
                     File file=File.createTempFile("sticker-", ".zip",dir);
                     files.add(file);
                     java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
-                    try(InputStream in=openSource(input); OutputStream out=new FileOutputStream(file)){
+                    try(InputStream in=fromVault?new FileInputStream(entry.file):openSource(input); OutputStream out=new FileOutputStream(file)){
                         byte[] b=new byte[8192]; long total=0; int n;
                         while((n=readSource(in,b))!=-1){
+                            if(reused&&!SourceRecoveryPolicy.authorizationActive(android.os.SystemClock.elapsedRealtime(),readDeadline))throw new IOException("Source read authorization expired");
                             total+=n; batchTotal+=n;
                             if(total>=60000000L || batchTotal>250L*1024*1024) throw new IOException("ZIP too large");
                             digest.update(b,0,n); out.write(b,0,n);
                         }
                     }
+                    if(reused&&!SourceRecoveryPolicy.authorizationActive(android.os.SystemClock.elapsedRealtime(),readDeadline))throw new IOException("Source read authorization expired");
                     StringBuilder hex=new StringBuilder(64);
                     for(byte b:digest.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
                     String hash=hex.toString();
                     if(!hashes.add(hash))throw new IOException("Duplicate ZIP");
-                    if(reused && !SourceRecoveryPolicy.sameDigest(hash,expected.get(input)))throw new IOException("Source has changed");
+                    if(reused && !SourceRecoveryPolicy.sameDigest(hash,fromVault?entry.sha256:expected.get(input)))throw new IOException("Source has changed");
                     try(InputStream check=new FileInputStream(file)){ZipPolicy.validate(check);}
                     int count=0;
                     for(int candidate:new int[]{8,16,24,32,40}) {
                         if(tw.stickerheart.StaticZipValidator.INSTANCE.validate(file,candidate)){ count=candidate;break; }
                     }
                     if(count==0) throw new IOException("Static sticker ZIP invalid");
-                    String original=sourceName(input);
+                    String original=fromVault?entry.name:sourceName(input);
                     if(four) {
                         String label=PendingSaleBatch.label(original,count);
                         if(!pendingNames.add(original)) throw new IOException("Duplicate series");
                         names.add(label);
-                        refs.add(new PendingSourceStore.Ref(input,hash));
+                        if(!fromVault)refs.add(new PendingSourceStore.Ref(input,hash));
+                        originalNames.add(original);fileHashes.add(hash);
                     } else {
                         names.add(displayName(original,files.size())+"-"+count);
                     }
@@ -544,10 +579,19 @@ public class MainActivity extends FragmentActivity {
                     if(isFinishing() || isDestroyed()){for(File f:files)f.delete();checking=false;return;}
                     new android.app.AlertDialog.Builder(this)
                         .setTitle("LINE 私密交接確認")
-                        .setMessage(four ? "四套88張已預檢。LINE_1 交通篇已送審，不重送；軍人日常篇亦排除。LINE_2 宗教16、LINE_3 生活8、LINE_4 神明一40、LINE_5 神明二24。請核對素材與官方待送審商品，售價目標 NT$42 起。交接15分鐘有效；仍需官方上傳及本人確認，尚未送審。"+(mayRemember?"確認後將記住四個唯讀來源；下次授權重新檢查，不必重新選檔。":"") : "已預檢 "+files.size()+" 個 ZIP。僅核准在 Android 系統文件選取器中選取，15 分鐘內有效。開啟官方管理頁後，在既有未送審商品的上傳欄位選擇 StickerBridge 私密 ZIP；請核對商品，不含已販售軍人日常篇。尚未送審。")
+                        .setMessage(four ? "四套88張已預檢。LINE_1 交通篇已送審，不重送；軍人日常篇亦排除。LINE_2 宗教16、LINE_3 生活8、LINE_4 神明一40、LINE_5 神明二24。請核對素材與官方待送審商品，售價目標 NT$42 起。交接15分鐘有效；仍需官方上傳及本人確認，尚未送審。"+"確認後在本機私密資料區保存四個已核准原始副本（不經雲端／不對外公開），以原始 SHA256 核驗，下次授權後重新驗證，不必重新選檔。可使用清除來源手動刪除。" : "已預檢 "+files.size()+" 個 ZIP。僅核准在 Android 系統文件選取器中選取，15 分鐘內有效。開啟官方管理頁後，在既有未送審商品的上傳欄位選擇 StickerBridge 私密 ZIP；請核對商品，不含已販售軍人日常篇。尚未送審。")
                         .setNegativeButton("取消",(d,w)->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
                         .setOnCancelListener(d->{for(File f:files)f.delete();checking=false;status.setText("已取消交接");})
-                        .setPositiveButton(four?"確認並接續智慧販售":"開啟 LINE 官方頁",(d,w)->{
+                        .setPositiveButton(four?"確認並接續智慧販售":"開啟 LINE 官方頁",(d,w)->new Thread(()->{
+                             // Copy and digest verification off the UI thread.
+                             boolean saved=!four||fromVault||sourceVault.save(files,originalNames,fileHashes);
+                             runOnUiThread(()->{
+                             if(isFinishing()||isDestroyed()){for(File f:files)f.delete();checking=false;return;}
+                             if(!saved){
+                                 for(File f:files)f.delete();checking=false;
+                                 status.setText("本機私密備份未能安全保存；原有來源保留，未交接或上傳");
+                                 refreshAssistReadiness();return;
+                             }
                             try{
                                 ApprovedZipProvider.clear(this);
                                 File approved=ApprovedZipProvider.directory(this);
@@ -557,9 +601,12 @@ public class MainActivity extends FragmentActivity {
                                     if(!files.get(i).renameTo(target) || !target.setLastModified(System.currentTimeMillis()))throw new IOException();
                                 }
                                 ApprovedZipProvider.refresh(this);
-                                boolean remembered=reused || (four && mayRemember && pendingSources.remember(refs));
+                                // A fresh approved vault is authoritative; avoid
+                                 // incompatible older URI metadata after replacement.
+                                 if(four&&!reused&&!(mayRemember&&pendingSources.remember(refs)))pendingSources.forget();
+                                 boolean remembered=four&&sourceVault.ready().size()==4;
                                 refreshAssistReadiness();
-                                status.setText(four ? "剩餘四套已核准交接；尚未正式送審"+(remembered?"\n已記住唯讀原始來源":"\n本次交接有效；未保存來源授權") : "私密 ZIP 已核准交接；尚未上傳或送審");
+                                status.setText(four ? "剩餘四套已核准交接；尚未正式送審"+(remembered?"\n已保存本機私密原始副本":"\n本次交接有效；未保存來源授權") : "私密 ZIP 已核准交接；尚未上傳或送審");
                                 if(four)showAssist(true);else openLine();
                             }catch(Exception e){
                                 ApprovedZipProvider.clear(this);
@@ -567,7 +614,8 @@ public class MainActivity extends FragmentActivity {
                                 for(File f:files)f.delete();
                                 status.setText("交接準備失敗；未送審");
                             }finally{checking=false;}
-                        }).show();
+                             });
+                        }).start()).show();
                 });
             } catch(Exception e) {
                 for(File f:files)f.delete();
@@ -580,7 +628,7 @@ public class MainActivity extends FragmentActivity {
                             checking=false;
                             if(!isFinishing()&&!isDestroyed()&&foreground
                                 &&SourceRecoveryPolicy.retryAllowed(reused,true,retryCount,android.os.SystemClock.elapsedRealtime(),readDeadline))
-                                validateBatch(inputs,four,expected,mayRemember,readDeadline,retryCount+1);
+                                validateBatch(inputs,four,expected,mayRemember,readDeadline,retryCount+1,local);
                             else if(!isFinishing()&&!isDestroyed())rememberedSourceFailure();
                         },500);
                         return;

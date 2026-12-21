@@ -4,6 +4,15 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SourceRecoveryPolicyTest {
+    @Test public void routePrivateSnapshotBeforeExternalGrantAndFailClosed(){
+        assertEquals(SourceRecoveryPolicy.SourcePlan.PRIVATE_COPY,SourceRecoveryPolicy.sourcePlan(4,true,0,false));
+        assertEquals(SourceRecoveryPolicy.SourcePlan.PRIVATE_COPY,SourceRecoveryPolicy.sourcePlan(4,true,4,true));
+        assertEquals(SourceRecoveryPolicy.SourcePlan.EXTERNAL_GRANTS,SourceRecoveryPolicy.sourcePlan(0,false,4,true));
+        assertEquals(SourceRecoveryPolicy.SourcePlan.RECOVERY_REQUIRED,SourceRecoveryPolicy.sourcePlan(0,true,4,true));
+        assertEquals(SourceRecoveryPolicy.SourcePlan.RECOVERY_REQUIRED,SourceRecoveryPolicy.sourcePlan(0,false,0,true));
+        assertEquals(SourceRecoveryPolicy.SourcePlan.RECOVERY_REQUIRED,SourceRecoveryPolicy.sourcePlan(2,true,4,true));
+        assertEquals(SourceRecoveryPolicy.SourcePlan.FIRST_SELECTION,SourceRecoveryPolicy.sourcePlan(0,false,0,false));
+    }
     @Test public void oneRetryOnlyWithinOriginalAuthentication(){
         assertTrue(SourceRecoveryPolicy.retryAllowed(true,true,0,100,200));
         assertFalse(SourceRecoveryPolicy.retryAllowed(true,true,1,100,200));
