@@ -145,4 +145,13 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("補辨識："));
     }
+    @Test public void desktopFormProbeDistinguishesStructureAndVisibility(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.geometryFormProbe(true,false,true,200);
+        f.note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT,210);
+        assertTrue(f.description(211).contains("雙欄 1／標題可見 0／說明可見 1"));
+        assertTrue(f.description(211).contains("尚未填寫"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("表單補辨識"));
+    }
 }

@@ -175,7 +175,31 @@ final class FormAssistPolicy {
         return multiLine==(type==1)&&(maxLength==expected||(maxLength==-1&&exactCounter));
     }
     static boolean fieldCounter(String label,int length,int maximum){
-        return length>=0&&length<=maximum&&(Integer.toString(length)+"/"+maximum).equals(label);
+        if(label==null||length<0||length>maximum)return false;
+        String normalized=java.text.Normalizer.normalize(label,java.text.Normalizer.Form.NFKC).trim();
+        // Chrome may expose the visible character count as "0 / 40".
+        // Permit only whitespace adjacent to the slash, not different numbers.
+        return normalized.matches(java.util.regex.Pattern.quote(Integer.toString(length))+"[\\s\\p{Z}]*/[\\s\\p{Z}]*"+maximum);
+    }
+    // Desktop LINE table can expose labels, inputs and counters as independent
+    // sibling branches rather than one semantic row. Geometry is a corroborating
+    // proof only: exact field label, individual exact live counter and shape.
+    static boolean fieldGeometryRow(int labelLeft,int labelTop,int labelRight,int labelBottom,
+            int fieldLeft,int fieldTop,int fieldRight,int fieldBottom,
+            int counterLeft,int counterTop,int counterRight,int counterBottom){
+        return labelLeft<labelRight&&labelTop<labelBottom&&fieldLeft<fieldRight&&fieldTop<fieldBottom
+            &&counterLeft<counterRight&&counterTop<counterBottom
+            &&labelRight<=fieldLeft&&fieldRight<=counterLeft
+            &&labelBottom>fieldTop&&labelTop<fieldBottom
+            &&counterBottom>fieldTop&&counterTop<fieldBottom;
+    }
+    static boolean fieldGeometryShape(int type,boolean compatible,boolean multiline,int max){
+        return (type==0||type==1)&&compatible&&multiline==(type==1)&&(max==-1||max==(type==0?40:160));
+    }
+    static boolean fieldGeometryStable(boolean smart,boolean verifyOnly,boolean pair,boolean same,int pack,int stage,
+            boolean uncertain,boolean approved,long first,long now,long expires){
+        return smart&&!verifyOnly&&pair&&same&&validPack(pack)&&(stage==0||stage==2)&&!uncertain&&approved
+            &&first>=0&&now>=first&&now-first>=1500&&now<expires;
     }
     static boolean fieldLabelsAllowed(int type,String... labels){
         boolean matched=false;
