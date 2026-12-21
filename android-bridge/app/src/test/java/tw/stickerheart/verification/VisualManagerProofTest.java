@@ -84,4 +84,13 @@ public class VisualManagerProofTest {
         assertFalse(VisualManagerProof.eligible(true,false,0,0,0,0,false,true,true,1000,2000));
         assertFalse(VisualManagerProof.eligible(true,false,0,0,0,0,false,true,false,2000,2000));
     }
+    @org.junit.Test public void interruptionRetryRequiresOriginalLiveUndispatchedScopeAndOneAttempt(){
+        assertTrue(VisualManagerProof.retryInterrupted(true,true,1,100,200));
+        assertFalse(VisualManagerProof.retryInterrupted(false,true,1,100,200));
+        assertFalse(VisualManagerProof.retryInterrupted(true,false,1,100,200));
+        assertFalse(VisualManagerProof.retryInterrupted(true,true,0,100,200));
+        assertFalse(VisualManagerProof.retryInterrupted(true,true,2,100,200));
+        assertFalse(VisualManagerProof.retryInterrupted(true,true,1,200,200));
+        assertFalse(VisualManagerProof.retryInterrupted(true,true,1,-1,200));
+    }
 }
