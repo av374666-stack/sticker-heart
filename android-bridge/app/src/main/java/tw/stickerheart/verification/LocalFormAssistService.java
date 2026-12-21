@@ -121,6 +121,10 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int homeWindow=-1,homePack=-1;
     private long homeSince;
     private void clearHomeObservation(){homeWindow=-1;homePack=-1;homeSince=0;}
+    private int directChooserWindow=-1,directChooserPhase=-1;
+    private long directChooserSince,directChooserGuardUntil;
+    private boolean directChooserSeenThisScan;
+    private void clearDirectChooserObservation(){directChooserWindow=-1;directChooserPhase=-1;directChooserSince=0;}
     private boolean busy;
     private boolean expandedTreeAttempted;
     private boolean expandedTreeActive;
@@ -161,6 +165,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();
         homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
+        directChooserGuardUntil=0;clearDirectChooserObservation();
         restoreNormalTree();
     }
     private void restoreNormalTree(){
@@ -315,7 +320,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
-        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;homeSeenThisScan=false;
+        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -461,7 +466,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
      * Not a web click, not a typed URL, never a login replay or a draft reload. */
@@ -670,6 +675,13 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         FormAssistPolicy.Navigation action=FormAssistPolicy.navigation(manager,type,existing,false,false,navigationStage,chooserHeading);
         if(standalone&&!existing&&(navigationStage==0||navigationStage==1))action=FormAssistPolicy.Navigation.STICKER_TYPE;
+        // Independently verified standalone chooser, including a fresh arm
+        // resuming on this screen. Use ONE guarded gesture as the type choice
+        // instead of a semantic click followed by a delayed physical retry.
+        if(action==FormAssistPolicy.Navigation.STICKER_TYPE&&standalone&&chooser!=null
+                &&(navigationStage==0||navigationStage==1)){
+            return navigateDirectChooser(chooser,nodes,pack,existing);
+        }
         if(action==FormAssistPolicy.Navigation.EXISTING){
             if(navigationStage!=0||!manager||type){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
             AccessibilityNodeInfo edit=uniqueDraftEdit(nodes,pack);
@@ -703,7 +715,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                         if(now>=navigationGuardUntil){finish(navigationGuardFailure==null?AssistFeedback.Step.NAV_TAP_WINDOW:navigationGuardFailure);return true;}
                         navigationRetries++;clearNavigationObservation();
                         note(navigationStage==1?AssistFeedback.Step.NEW_RETRY:AssistFeedback.Step.TYPE_RETRY);
-                        AssistFeedback.Step failure=navigationTap(again,nodes,pack,navigationStage);
+                        AssistFeedback.Step failure=navigationTap(again,nodes,pack,navigationStage,false);
                         if(failure==null){
                             navigationRequestedAt=SystemClock.elapsedRealtime();
                             navigationGuardUntil=0;navigationGuardFailure=null;
@@ -738,6 +750,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(target==null){if(!requestExpandedTree())note(AssistFeedback.Step.NEW_BUTTON);return true;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
+        directChooserGuardUntil=0;clearDirectChooserObservation();
         navigationStage=action==FormAssistPolicy.Navigation.NEW?1:2;
         resetNavigationRecovery();navigationRequestedAt=SystemClock.elapsedRealtime();
         note(action==FormAssistPolicy.Navigation.NEW?AssistFeedback.Step.NEW_REQUESTED:AssistFeedback.Step.TYPE_REQUESTED);
@@ -754,14 +767,49 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         return true;
     }
+    /** A standalone type screen with three exact options and one unlinked
+     * page heading has already been independently identified by navigate().
+     * Observe it again in the same Chrome window/phase before using one
+     * point-proven gesture. Retry only reading/proving, never a dispatched tap. */
+    private boolean navigateDirectChooser(AccessibilityNodeInfo target,List<AccessibilityNodeInfo> nodes,int pack,boolean existing){
+        long now=SystemClock.elapsedRealtime();
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.directChooserEligible(true,existing,smart,verifyOnly,navigationStage,stage,fillRequestedMask,
+                navigationRetries,batchNeedsManager,checkpoint.uncertain(pack)||checkpoint.observed(pack),approved(this,pack),now,expires)){
+            note(AssistFeedback.Step.CHOOSER_DIRECT_WAIT);return true;
+        }
+        int window=target.getWindowId(),phase=navigationStage;
+        if(window<0){note(AssistFeedback.Step.CHOOSER_DIRECT_WAIT);return true;}
+        directChooserSeenThisScan=true;
+        if(directChooserGuardUntil!=0&&now>=directChooserGuardUntil){finish(AssistFeedback.Step.CHOOSER_PROOF_TIMEOUT);return true;}
+        boolean same=directChooserWindow==window&&directChooserPhase==phase;
+        if(!same){directChooserWindow=window;directChooserPhase=phase;directChooserSince=now;}
+        if(!FormAssistPolicy.directChooserStable(same,directChooserSince,now,expires)){
+            note(AssistFeedback.Step.CHOOSER_DIRECT_WAIT);return true;
+        }
+        if(directChooserGuardUntil==0)directChooserGuardUntil=Math.min(expires,now+20000);
+        if(now>=directChooserGuardUntil){finish(AssistFeedback.Step.CHOOSER_PROOF_TIMEOUT);return true;}
+        AssistFeedback.Step failure=navigationTap(target,nodes,pack,2,true);
+        if(failure==null){directChooserGuardUntil=0;clearDirectChooserObservation();return true;}
+        // navigationTap consumes the phase before dispatching. Even if Android
+        // rejects a dispatch, never send a second gesture for this choice.
+        boolean dispatched=navigationStage==2;
+        if(FormAssistPolicy.navigationProofRetryAllowed(
+                failure==AssistFeedback.Step.NAV_TAP_WINDOW||failure==AssistFeedback.Step.NAV_TAP_OVERLAP||failure==AssistFeedback.Step.NAV_TAP_STALE,
+                dispatched,SystemClock.elapsedRealtime(),directChooserGuardUntil,expires)){
+            clearDirectChooserObservation();note(failure);
+        }else finish(failure);
+        return true;
+    }
     /** One bounded fallback for a semantic navigation request that did not
      * leave the same independently verified page. Never tap a fixed coordinate:
      * derive a point only from the live, exact, unique web control and its label.
      * A touched point must be unobscured inside the foreground Chrome document.
      * No fallback is available for edit, form input, upload, picker or submission. */
-    private AssistFeedback.Step navigationTap(AccessibilityNodeInfo target,List<AccessibilityNodeInfo> nodes,int pack,int nav){
-        if(Build.VERSION.SDK_INT<24||stage!=0||!smart||verifyOnly||pending!=pack||navigationRetries!=1
-            ||(nav!=1&&nav!=2)||SystemClock.elapsedRealtime()>=expires
+    private AssistFeedback.Step navigationTap(AccessibilityNodeInfo target,List<AccessibilityNodeInfo> nodes,int pack,int nav,boolean directChooser){
+        int fromPhase=navigationStage;
+        if(Build.VERSION.SDK_INT<24||stage!=0||!smart||verifyOnly||pending!=pack||fillRequestedMask!=0
+            ||!FormAssistPolicy.navigationTapPhase(nav,fromPhase,navigationRetries,directChooser)||SystemClock.elapsedRealtime()>=expires
             ||!webScope(target)||!visible(target)||target.isEditable()||!target.isClickable()
             ||(target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0||verifiedDocument==null)return AssistFeedback.Step.NAV_TAP_BLOCKED;
         AccessibilityServiceInfo info=getServiceInfo();
@@ -800,22 +848,30 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!target.refresh()||!visible(target)||target.isEditable()||!target.isClickable()||
             (target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0)return AssistFeedback.Step.NAV_TAP_STALE;
         Rect refreshed=new Rect();target.getBoundsInScreen(refreshed);
-        if(!targetBounds.equals(refreshed)||!label.refresh()||!readLabel(label,a,b))return AssistFeedback.Step.NAV_TAP_STALE;
+        if(!targetBounds.equals(refreshed)||(!label.equals(target)&&!label.refresh())||!readLabel(label,a,b))return AssistFeedback.Step.NAV_TAP_STALE;
         label.getBoundsInScreen(refreshed);
-        if(!labelBounds.equals(refreshed)||!approved(this,pack)||pending!=pack||navigationStage!=nav
+        if(!labelBounds.equals(refreshed)||!approved(this,pack)||pending!=pack||navigationStage!=fromPhase
             ||SystemClock.elapsedRealtime()>=expires)return AssistFeedback.Step.NAV_TAP_STALE;
         // Re-prove the exact same foreground and touchable point after refreshing
         // the control. The live active root must still be the original Chrome window.
         windowFailure=proveTapWindow(target.getWindowId(),x,y,competing,nav,subtreeCount,conflicting);
         if(windowFailure!=null)return windowFailure;
-        if(!approved(this,pack)||pending!=pack||navigationStage!=nav||SystemClock.elapsedRealtime()>=expires)
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        if(!approved(this,pack)||pending!=pack||navigationStage!=fromPhase
+            ||!FormAssistPolicy.navigationTapPhase(nav,fromPhase,navigationRetries,directChooser)
+            ||checkpoint.uncertain(pack)||checkpoint.observed(pack)||fillRequestedMask!=0||SystemClock.elapsedRealtime()>=expires)
             return AssistFeedback.Step.NAV_TAP_STALE;
         // The sole touch is a short tap on the proven label. Completion is merely
         // dispatch evidence; subsequent scans must independently prove the next page.
         Path path=new Path();path.moveTo(x,y);
         GestureDescription gesture=new GestureDescription.Builder()
             .addStroke(new GestureDescription.StrokeDescription(path,0,65)).build();
-        note(nav==1?AssistFeedback.Step.NEW_TAP_REQUESTED:AssistFeedback.Step.TYPE_TAP_REQUESTED);
+        if(directChooser){
+            // Consume BEFORE the only gesture, just as the semantic path does.
+            navigationStage=2;resetNavigationRecovery();navigationRetries=1;
+            navigationRequestedAt=SystemClock.elapsedRealtime();
+            note(AssistFeedback.Step.CHOOSER_DIRECT_REQUESTED);
+        }else note(nav==1?AssistFeedback.Step.NEW_TAP_REQUESTED:AssistFeedback.Step.TYPE_TAP_REQUESTED);
         return dispatchGesture(gesture,null,null)?null:AssistFeedback.Step.NAV_TAP_BLOCKED;
     }
     /** Android exposes active (touch or input focus) and input-focused window state
@@ -825,7 +881,7 @@ public final class LocalFormAssistService extends AccessibilityService {
      * No window title, bounds or private contents are retained in diagnostics. */
     private AssistFeedback.Step proveTapWindow(int id,int x,int y,int competing,int nav,int subtreeCount,int conflicting){
         List<AccessibilityWindowInfo> windows=getWindows();
-        if(windows==null){feedback.windowProbe(0,0,false,false,false,false,false,false,0,0,competing,SystemClock.elapsedRealtime());return AssistFeedback.Step.NAV_TAP_WINDOW;}
+        if(windows==null){feedback.windowProbe(0,0,false,false,false,false,false,false,0,0,competing,nav,subtreeCount,conflicting,false,SystemClock.elapsedRealtime());return AssistFeedback.Step.NAV_TAP_WINDOW;}
         int matches=0,otherApps=0,overlays=0;
         boolean app=false,display=false,active=false,focused=false,rootMatches=false,point=false;
         AccessibilityWindowInfo own=null;
@@ -839,6 +895,9 @@ public final class LocalFormAssistService extends AccessibilityService {
                 // A root with the matching window id and Chrome identity is required
                 // even if WindowInfo flags disagree during an Android transition.
                 AccessibilityNodeInfo root=getRootInActiveWindow();
+                // Only a missing root may use the established unique-active,
+                // focused window recovery. Never override an explicit foreign root.
+                if(root==null&&active&&focused)root=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
                 try{
                     rootMatches=root!=null&&root.getWindowId()==id
                         &&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));
@@ -849,10 +908,11 @@ public final class LocalFormAssistService extends AccessibilityService {
                     if(w.getLayer()>=own.getLayer()&&touchablePoint(w,x,y))overlays++;
                 }
             }
+            boolean allowed=FormAssistPolicy.navigationWindowAllowed(nav,matches,app,display,active,focused,rootMatches,point,
+                otherApps,competing,overlays,subtreeCount,conflicting);
             feedback.windowProbe(windows.size(),matches,app,display,active,focused,rootMatches,point,
-                otherApps,overlays,competing,SystemClock.elapsedRealtime());
-            if(!FormAssistPolicy.navigationWindowAllowed(nav,matches,app,display,active,focused,rootMatches,point,
-                otherApps,competing,overlays,subtreeCount,conflicting))
+                otherApps,overlays,competing,nav,subtreeCount,conflicting,allowed,SystemClock.elapsedRealtime());
+            if(!allowed)
                 return competing>0||overlays>0?AssistFeedback.Step.NAV_TAP_OVERLAP:AssistFeedback.Step.NAV_TAP_WINDOW;
             return null;
         }finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}

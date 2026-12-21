@@ -237,6 +237,21 @@ final class FormAssistPolicy {
     static boolean standaloneChooser(int stage,int newTitles,int managerTitles,boolean distinctOptions,boolean editable){
         return stage>=0&&stage<=2&&newTitles==1&&managerTitles==0&&distinctOptions&&!editable;
     }
+    // A standalone chooser is a navigation-only page. Instead of first issuing
+    // an accessibility click that Chrome may acknowledge without navigating,
+    // a fresh consent may use one point-proven gesture as the FIRST type choice.
+    static boolean directChooserEligible(boolean standalone,boolean existing,boolean smart,boolean verifyOnly,
+            int navigation,int stage,int fillRequested,int retries,boolean batchNeedsManager,boolean uncertain,boolean approved,long now,long expires){
+        return standalone&&!existing&&smart&&!verifyOnly&&(navigation==0||navigation==1)&&stage==0
+            &&fillRequested==0&&(retries==0||navigation==1&&retries==1)&&!batchNeedsManager&&!uncertain&&approved&&now>=0&&now<expires;
+    }
+    static boolean directChooserStable(boolean sameWindowPhase,long since,long now,long expires){
+        return sameWindowPhase&&since>=0&&now>=since&&now-since>=1500&&now<expires;
+    }
+    static boolean navigationTapPhase(int targetPhase,int currentPhase,int retries,boolean directChooser){
+        if(directChooser)return targetPhase==2&&(currentPhase==0&&retries==0||currentPhase==1&&(retries==0||retries==1));
+        return (targetPhase==1||targetPhase==2)&&targetPhase==currentPhase&&retries==1;
+    }
     // Two fresh observations of the same verified screen are required. Retry only
     // the navigation that opens a page, never fill, Save, ZIP selection or submission.
     static boolean navigationRetryAllowed(int stage,boolean managerBody,boolean chooserBody,
