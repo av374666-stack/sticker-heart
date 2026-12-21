@@ -56,6 +56,7 @@ final class PendingSourceStore {
         }catch(Exception invalid){return new ArrayList<>();}
         return refs;
     }
+    int rememberedCount(){return recorded().size();}
     List<Ref> ready(){
         List<Ref> refs=recorded();
         Set<Uri> granted=grants();
