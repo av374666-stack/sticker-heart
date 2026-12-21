@@ -17,6 +17,7 @@ public class MainActivity extends FragmentActivity {
     private long authorizedUntil;
     private boolean checking;
     private boolean autoPick;
+    private boolean replaceRememberedSources;
     private final android.os.Handler assistHandler=new android.os.Handler(android.os.Looper.getMainLooper());
     private long refreshUntil;
     private long resumeChoiceUntil;
@@ -110,23 +111,25 @@ public class MainActivity extends FragmentActivity {
         setContentView(scroll);
         button.setOnClickListener(v -> { if (!checking) startAuthorization(false); });
     }
-    private void startAuthorization(boolean automatic) {
+    private void startAuthorization(boolean automatic) {startAuthorization(automatic,false);}
+    private void startAuthorization(boolean automatic,boolean replaceSources) {
             resumeChoiceUntil=0;
             LocalFormAssistService.disarm();
             authorizedUntil=0;
             autoPick=automatic;
+            replaceRememberedSources=automatic&&replaceSources;
             int mode = BiometricManager.Authenticators.BIOMETRIC_STRONG;
             if (BiometricManager.from(this).canAuthenticate(mode) != BiometricManager.BIOMETRIC_SUCCESS) {
                 android.app.KeyguardManager keyguard=(android.app.KeyguardManager)getSystemService(KEYGUARD_SERVICE);
                 if(keyguard!=null && keyguard.isDeviceSecure()){
                     Intent credential=keyguard.createConfirmDeviceCredentialIntent("本機安全驗證","僅授權本機素材，不代表 LINE 登入");
-                    if(credential!=null){startActivityForResult(credential,automatic ? 45 : 43);return;}
+                    if(credential!=null){startActivityForResult(credential,automatic ? (replaceRememberedSources ? 46 : 45) : 43);return;}
                 }
                 status.setText("裝置未提供可用的本機安全授權"); return;
             }
             BiometricPrompt prompt = new BiometricPrompt(this, ContextCompat.getMainExecutor(this), new BiometricPrompt.AuthenticationCallback() {
                 @Override public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult result) { authorizationSucceeded(); }
-                @Override public void onAuthenticationError(int code, CharSequence message) { authorizedUntil=0; autoPick=false; status.setText("授權未完成：" + message); }
+                @Override public void onAuthenticationError(int code, CharSequence message) { authorizedUntil=0; autoPick=false; replaceRememberedSources=false; status.setText("授權未完成：" + message); }
                 @Override public void onAuthenticationFailed() { authorizedUntil=0; status.setText("辨識未成功"); }
             });
             prompt.authenticate(new BiometricPrompt.PromptInfo.Builder().setTitle("本機安全驗證").setAllowedAuthenticators(mode).setNegativeButtonText("取消").build());
@@ -135,19 +138,36 @@ public class MainActivity extends FragmentActivity {
     private void authorizationSucceeded() {
         authorizedUntil=android.os.SystemClock.elapsedRealtime()+AUTH_WINDOW_MS;
         status.setText("本機授權成功，並非 LINE 登入");
-        boolean launch=autoPick;
-        autoPick=false;
-        if(launch) launchPicker(true);
+        boolean launch=autoPick,replace=replaceRememberedSources;
+        autoPick=false;replaceRememberedSources=false;
+        if(launch) launchPicker(true,replace);
     }
-    private void launchPicker(boolean onlyPendingFour) {
+    private void launchPicker(boolean onlyPendingFour) {launchPicker(onlyPendingFour,false);}
+    private void launchPicker(boolean onlyPendingFour,boolean replaceSources) {
+        long readDeadline=authorizedUntil;
         authorizedUntil=0;
-        if(onlyPendingFour){
+        if(onlyPendingFour&&!replaceSources){
             java.util.List<PendingSourceStore.Ref> refs=pendingSources.ready();
+            if(!SourceRecoveryPolicy.authorizationActive(android.os.SystemClock.elapsedRealtime(),readDeadline)){
+                status.setText("本機授權已逾時；原始來源保留，未交接");return;
+            }
             if(refs.size()==4){
                 java.util.ArrayList<Uri> inputs=new java.util.ArrayList<>();
                 java.util.HashMap<Uri,String> expected=new java.util.HashMap<>();
                 for(PendingSourceStore.Ref ref:refs){inputs.add(ref.uri);expected.put(ref.uri,ref.sha256);}
-                validateBatch(inputs,true,expected,false);
+                validateBatch(inputs,true,expected,false,readDeadline,0);
+                return;
+            }
+            // An unavailable grant is not permission to forget the remaining
+            // valid references or to silently replace their expected digests.
+            if(pendingSources.rememberedCount()==4){
+                if(isFinishing()||isDestroyed())return;
+                new android.app.AlertDialog.Builder(this)
+                    .setTitle("原始 ZIP 來源暫不可用")
+                    .setMessage("已保留原始來源紀錄。部分 Android 唯讀授權目前無法使用，未修改或上傳任何素材。可重新驗證後再檢查，或由您選擇重新核准四套。")
+                    .setPositiveButton("重新檢查來源",(d,w)->startAuthorization(true))
+                    .setNeutralButton("改選四套 ZIP",(d,w)->replaceSourcesWithinAuthorization(readDeadline))
+                    .setNegativeButton("取消",null).show();
                 return;
             }
         }
@@ -420,9 +440,9 @@ public class MainActivity extends FragmentActivity {
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if(request==43 || request==45){
-            if(result==RESULT_OK) { autoPick=request==45; authorizationSucceeded(); }
-            else { authorizedUntil=0; autoPick=false; status.setText("授權未完成"); }
+        if(request==43 || request==45 || request==46){
+            if(result==RESULT_OK) { autoPick=request!=43; replaceRememberedSources=request==46; authorizationSucceeded(); }
+            else { authorizedUntil=0; autoPick=false; replaceRememberedSources=false; status.setText("授權未完成"); }
             return;
         }
         if((request!=42 && request!=44) || result!=RESULT_OK || data==null) return;
@@ -440,6 +460,26 @@ public class MainActivity extends FragmentActivity {
     }
     private void validateBatch(java.util.ArrayList<Uri> inputs,boolean four,
             java.util.Map<Uri,String> expected,boolean mayRemember){
+        validateBatch(inputs,four,expected,mayRemember,0,0);
+    }
+    // Source reads can fail transiently (provider loading or temporary I/O).
+    // Distinguish them from mismatched bytes, invalid ZIPs and cache writes.
+    private static final class SourceReadException extends IOException {
+        SourceReadException(IOException cause){super(cause);}
+    }
+    private InputStream openSource(Uri input) throws IOException {
+        try{
+            InputStream in=getContentResolver().openInputStream(input);
+            if(in==null)throw new IOException("Missing input");
+            return in;
+        }catch(IOException unavailable){throw new SourceReadException(unavailable);}
+    }
+    private static int readSource(InputStream in,byte[] buffer) throws IOException {
+        try{return in.read(buffer);}
+        catch(IOException unavailable){throw new SourceReadException(unavailable);}
+    }
+    private void validateBatch(java.util.ArrayList<Uri> inputs,boolean four,
+            java.util.Map<Uri,String> expected,boolean mayRemember,long readDeadline,int retryCount){
         if(checking)return;
         final boolean reused=!expected.isEmpty();
         if((four && inputs.size()!=4) || (!four && inputs.size()!=1 && inputs.size()!=5)) {
@@ -464,10 +504,9 @@ public class MainActivity extends FragmentActivity {
                     File file=File.createTempFile("sticker-", ".zip",dir);
                     files.add(file);
                     java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
-                    try(InputStream in=getContentResolver().openInputStream(input); OutputStream out=new FileOutputStream(file)){
-                        if(in==null) throw new IOException("Missing input");
+                    try(InputStream in=openSource(input); OutputStream out=new FileOutputStream(file)){
                         byte[] b=new byte[8192]; long total=0; int n;
-                        while((n=in.read(b))!=-1){
+                        while((n=readSource(in,b))!=-1){
                             total+=n; batchTotal+=n;
                             if(total>=60000000L || batchTotal>250L*1024*1024) throw new IOException("ZIP too large");
                             digest.update(b,0,n); out.write(b,0,n);
@@ -477,7 +516,7 @@ public class MainActivity extends FragmentActivity {
                     for(byte b:digest.digest())hex.append(String.format(java.util.Locale.ROOT,"%02x",b&255));
                     String hash=hex.toString();
                     if(!hashes.add(hash))throw new IOException("Duplicate ZIP");
-                    if(reused && !hash.equals(expected.get(input)))throw new IOException("Source has changed");
+                    if(reused && !SourceRecoveryPolicy.sameDigest(hash,expected.get(input)))throw new IOException("Source has changed");
                     try(InputStream check=new FileInputStream(file)){ZipPolicy.validate(check);}
                     int count=0;
                     for(int candidate:new int[]{8,16,24,32,40}) {
@@ -533,12 +572,48 @@ public class MainActivity extends FragmentActivity {
             } catch(Exception e) {
                 for(File f:files)f.delete();
                 runOnUiThread(() -> {
+                    if(isFinishing()||isDestroyed()){checking=false;return;}
+                    if(SourceRecoveryPolicy.retryAllowed(reused,e instanceof SourceReadException,retryCount,
+                            android.os.SystemClock.elapsedRealtime(),readDeadline)&&foreground){
+                        status.setText("原始 ZIP 暫時無法讀取，正在安全重試一次");
+                        assistHandler.postDelayed(()->{
+                            checking=false;
+                            if(!isFinishing()&&!isDestroyed()&&foreground
+                                &&SourceRecoveryPolicy.retryAllowed(reused,true,retryCount,android.os.SystemClock.elapsedRealtime(),readDeadline))
+                                validateBatch(inputs,four,expected,mayRemember,readDeadline,retryCount+1);
+                            else if(!isFinishing()&&!isDestroyed())rememberedSourceFailure();
+                        },500);
+                        return;
+                    }
                     checking=false;
-                    if(reused){pendingSources.forget();refreshAssistReadiness();}
-                    status.setText(reused?"原始來源已變更或無法讀取；原檔不變，再按一次準備重新選檔":"批次 ZIP 未通過安全檢查，未交接任何檔案");
+                    if(reused)rememberedSourceFailure();
+                    else status.setText("批次 ZIP 未通過安全檢查，未交接任何檔案");
                 });
             }
         }).start();
+    }
+
+    private void replaceSourcesWithinAuthorization(long readDeadline){
+        // The owner explicitly picked replacement while preparing the same
+        // batch. Reuse only the still-valid original device authentication.
+        if(SourceRecoveryPolicy.authorizationActive(android.os.SystemClock.elapsedRealtime(),readDeadline)){
+            authorizedUntil=readDeadline;launchPicker(true,true);
+        }else startAuthorization(true,true);
+    }
+
+    private void rememberedSourceFailure(){
+        // The recorded digests and existing OS grants remain intact even when
+        // access or validation fails. Never approve changed bytes or auto-open
+        // the file picker; only an explicitly confirmed new batch replaces them.
+        refreshAssistReadiness();
+        status.setText("未通過原始 ZIP 檢查；素材、來源紀錄及送審進度均保留，未交接或上傳");
+        if(!foreground)return;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("原始來源保留")
+            .setMessage("本次未能確認四套 ZIP。原本的唯讀來源及檢查雜湊不會被清除。可重新驗證後重試；只有素材確實已變更或授權無法恢復時才改選。")
+            .setPositiveButton("重新檢查來源",(d,w)->startAuthorization(true))
+            .setNeutralButton("改選四套 ZIP",(d,w)->startAuthorization(true,true))
+            .setNegativeButton("取消",null).show();
     }
 }
 
