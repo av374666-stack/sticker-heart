@@ -464,4 +464,31 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,false,false,true,true,100,200));
   assertFalse(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,false,false,false,true,200,200));
  }
+
+    @Test public void nativePairAcceptsObservedDuplicateRowsAndMissingDescriptionCounter(){
+        // Approximate synthetic geometry of the reported desktop form.
+        assertTrue(FormAssistPolicy.pairedRowLabel(185,437,215,447,286,435,500,448));
+        assertFalse(FormAssistPolicy.pairedRowLabel(185,437,215,447,286,452,500,495));
+        assertTrue(FormAssistPolicy.pairedRowLabel(185,465,224,480,286,452,500,495));
+        assertTrue(FormAssistPolicy.pairedRowLabels(2,0,0));
+        assertFalse(FormAssistPolicy.pairedRowLabels(0,0,0));
+        assertFalse(FormAssistPolicy.pairedRowLabels(2,1,0));
+        assertFalse(FormAssistPolicy.pairedRowLabels(2,0,1));
+        assertFalse(FormAssistPolicy.pairedRowLabels(5,0,0));
+        assertTrue(FormAssistPolicy.pairedVisibleShape(true,true,false,false,-1,-1,true,false,286,435,500,448,286,452,500,495));
+        assertTrue(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,true,false,286,435,500,448,286,452,500,475));
+    }
+    @Test public void nativePairRejectsWrongRoleLimitsGeometryAndNoTitleAnchor(){
+        assertFalse(FormAssistPolicy.pairedVisibleShape(false,true,false,true,-1,-1,true,false,286,435,500,448,286,452,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,false,false,true,-1,-1,true,false,286,435,500,448,286,452,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,true,true,-1,-1,true,false,286,435,500,448,286,452,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,false,true,286,435,500,448,286,452,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,160,-1,true,false,286,435,500,448,286,452,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,40,true,true,286,435,500,448,286,452,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,false,-1,-1,true,false,286,435,500,448,286,452,500,470));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,true,false,286,435,500,448,286,440,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,true,false,286,435,500,448,360,452,500,495));
+        assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,true,false,286,452,500,495,286,435,500,448));
+        assertFalse(FormAssistPolicy.pairedRowLabel(500,437,525,447,286,435,500,448));
+    }
 }

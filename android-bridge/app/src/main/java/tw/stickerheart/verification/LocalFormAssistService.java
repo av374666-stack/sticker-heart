@@ -1972,10 +1972,14 @@ public final class LocalFormAssistService extends AccessibilityService {
     private static final class GeometryField {
         final AccessibilityNodeInfo input,label,counter;
         final Rect box,labelBox,counterBox;
+        final int pairedKey;
         GeometryField(AccessibilityNodeInfo i,AccessibilityNodeInfo l,AccessibilityNodeInfo c,Rect b,Rect lb,Rect cb){
-            input=i;label=l;counter=c;box=new Rect(b);labelBox=new Rect(lb);counterBox=new Rect(cb);
+            this(i,l,c,b,lb,cb,0);
         }
-        int key(){return java.util.Objects.hash(input,label,counter,box,labelBox,counterBox);}
+        GeometryField(AccessibilityNodeInfo i,AccessibilityNodeInfo l,AccessibilityNodeInfo c,Rect b,Rect lb,Rect cb,int proofKey){
+            input=i;label=l;counter=c;box=new Rect(b);labelBox=new Rect(lb);counterBox=new Rect(cb);pairedKey=proofKey;
+        }
+        int key(){return pairedKey!=0?java.util.Objects.hash(input,box,pairedKey):java.util.Objects.hash(input,label,counter,box,labelBox,counterBox);}
     }
     private boolean exactFieldMetadata(AccessibilityNodeInfo n,int type,List<AccessibilityNodeInfo> nodes){
         String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"",lt="",ld="";
@@ -2073,6 +2077,106 @@ public final class LocalFormAssistService extends AccessibilityService {
             ||pair[0].label.equals(pair[1].label)||Rect.intersects(pair[0].box,pair[1].box))return null;
         return pair;
     }
+    /** A second, independent native-semantic pair proof for a real Chrome
+     * desktop form with duplicated AX label representations and missing
+     * textarea counter. Both native inputs MUST already be visible, writable,
+     * and geometrically distinct. No form screenshot/OCR, physical tap,
+     * arbitrary position-only match, or guess at a third field. */
+    private GeometryField[] pairedVisibleFields(List<AccessibilityNodeInfo> nodes,boolean report){
+        int[] diagnostic=new int[6];
+        GeometryField[] result=pairedVisibleFieldsInner(nodes,diagnostic);
+        if(report)feedback.pairedFormProbe(diagnostic[0],diagnostic[1],diagnostic[2],diagnostic[3],
+            diagnostic[4],diagnostic[5],result!=null,SystemClock.elapsedRealtime());
+        return result;
+    }
+    private GeometryField[] pairedVisibleFieldsInner(List<AccessibilityNodeInfo> nodes,int[] diagnostic){
+        if(verifiedDocument==null||!smart||verifyOnly||batchNeedsManager)return null;
+        Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
+        if(viewport.isEmpty())return null;
+        ArrayList<AccessibilityNodeInfo> inputs=new ArrayList<>();
+        for(AccessibilityNodeInfo n:nodes){
+            if(n.isPassword())return null;
+            if(textInputRole(n)){
+                diagnostic[0]++;
+                if(!webScope(n)||!writableInput(n)||!geometryInside(n,viewport,new Rect()))return null;
+                inputs.add(n);
+            }
+        }
+        Rect copyrightBox=null;
+        if(inputs.size()==3){
+            // Copyright may appear later, but only its old explicit semantic
+            // proof may exclude it from the title/description pair.
+            List<AccessibilityNodeInfo> copyright=fieldMatches(nodes,2);
+            if(copyright.size()!=1||!inputs.remove(copyright.get(0)))return null;
+            copyrightBox=new Rect();if(!geometryInside(copyright.get(0),viewport,copyrightBox))return null;
+        }
+        if(inputs.size()!=2)return null;
+        GeometryField[] answer=null;
+        for(int orientation=0;orientation<2;orientation++){
+            AccessibilityNodeInfo title=inputs.get(orientation),desc=inputs.get(1-orientation);
+            if(!exactFieldMetadata(title,0,nodes)||!exactFieldMetadata(desc,1,nodes))continue;
+            diagnostic[1]++;
+            Rect tb=new Rect(),db=new Rect();
+            if(!geometryInside(title,viewport,tb)||!geometryInside(desc,viewport,db)||Rect.intersects(tb,db)
+                ||(copyrightBox!=null&&(Rect.intersects(copyrightBox,tb)||Rect.intersects(copyrightBox,db))))continue;
+            AccessibilityNodeInfo[] fields={title,desc};Rect[] bounds={tb,db};
+            GeometryField[] pair=new GeometryField[2];
+            boolean[] counters={false,false};int count=0;
+            for(int type=0;type<2;type++){
+                Rect own=bounds[type],other=bounds[1-type],labelBox=new Rect(),counterBox=new Rect();
+                AccessibilityNodeInfo label=null,counter=null;
+                int aligned=0,conflicts=0,unmatched=0,proof=0,counterCount=0,counterConflicts=0;
+                int max=type==0?40:160,length=current(fields[type]).length();
+                if(length>max){count=-1;break;}
+                for(AccessibilityNodeInfo n:nodes){
+                    if(n.isEditable()||n.isPassword())continue;
+                    Rect b=new Rect();boolean inBounds=geometryInside(n,viewport,b);
+                    if(exactFormLabel(n,type)){
+                        if(!inBounds){if(readable(n))unmatched++;continue;}
+                        boolean same=FormAssistPolicy.pairedRowLabel(b.left,b.top,b.right,b.bottom,own.left,own.top,own.right,own.bottom);
+                        boolean cross=FormAssistPolicy.pairedRowLabel(b.left,b.top,b.right,b.bottom,other.left,other.top,other.right,other.bottom);
+                        if(cross){conflicts++;continue;}
+                        if(!same){unmatched++;continue;}
+                        aligned++;label=n;labelBox.set(b);proof+=java.util.Objects.hash(n,b,1);
+                    }
+                    if(inBounds&&exactCounter(n,length,max)){
+                        boolean same=FormAssistPolicy.fieldCounterAligned(own.left,own.top,own.right,own.bottom,b.left,b.top,b.right,b.bottom);
+                        boolean cross=FormAssistPolicy.fieldCounterAligned(other.left,other.top,other.right,other.bottom,b.left,b.top,b.right,b.bottom);
+                        if(cross||!same){counterConflicts++;continue;}
+                        counterCount++;counter=n;counterBox.set(b);proof+=java.util.Objects.hash(n,b,2);
+                    }
+                }
+                diagnostic[2+type]=Math.max(diagnostic[2+type],aligned);
+                diagnostic[4]|=(counterCount>0?1<<type:0);
+                if(!FormAssistPolicy.pairedRowLabels(aligned,conflicts,unmatched)||counterConflicts!=0||counterCount>4){count=-1;break;}
+                counters[type]=counterCount>0;
+                // All duplicate labels must agree on the same exclusive
+                // row. The key covers every corroborating node's bounds.
+                int key=java.util.Objects.hash(proof,aligned,counterCount,fields[type].getMaxTextLength(),fields[type].isMultiLine());
+                pair[type]=new GeometryField(fields[type],label,counter,own,labelBox,counterBox,key==0?1:key);
+                count++;
+            }
+            if(count!=2||!FormAssistPolicy.pairedVisibleShape(writableInput(title),writableInput(desc),title.isMultiLine(),desc.isMultiLine(),
+                title.getMaxTextLength(),desc.getMaxTextLength(),counters[0],counters[1],tb.left,tb.top,tb.right,tb.bottom,db.left,db.top,db.right,db.bottom))continue;
+            diagnostic[5]++;
+            if(answer!=null)return null;
+            answer=pair;
+        }
+        return answer;
+    }
+    /** Refresh all relevant native evidence, then independently reconstruct
+     * the pair and compare every identity/geometry proof before writing. */
+    private boolean refreshPairedFields(GeometryField[] prior,List<AccessibilityNodeInfo> nodes){
+        for(AccessibilityNodeInfo n:nodes){
+            if(textInputRole(n)||exactFormLabel(n,0)||exactFormLabel(n,1)
+                ||exactCounter(n,current(prior[0].input).length(),40)||exactCounter(n,current(prior[1].input).length(),160)){
+                if(!n.refresh())return false;
+            }
+        }
+        GeometryField[] fresh=pairedVisibleFields(nodes,false);
+        return fresh!=null&&prior[0].input.equals(fresh[0].input)&&prior[1].input.equals(fresh[1].input)
+            &&prior[0].key()==fresh[0].key()&&prior[1].key()==fresh[1].key();
+    }
     private boolean stableFieldGeometry(GeometryField[] pair,int pack){
         int window=verifiedDocument.getWindowId(),key=31*pair[0].key()+pair[1].key();
         long now=SystemClock.elapsedRealtime();
@@ -2111,11 +2215,12 @@ public final class LocalFormAssistService extends AccessibilityService {
         AccessibilityNodeInfo[] fields=new AccessibilityNodeInfo[3];
         int present=0,matching=0,occupied=0,ambiguous=0;
         GeometryField[] geometryPair=null;
-        boolean geometryUsed=false;
+        boolean geometryUsed=false,pairedUsed=false;
         List<AccessibilityNodeInfo> first=fieldMatches(nodes,0),second=fieldMatches(nodes,1);
         if(smart&&(first.isEmpty()||second.isEmpty())&&first.size()<=1&&second.size()<=1){
             formStructureProbe(nodes);
             geometryPair=geometryFieldPair(nodes);
+            if(geometryPair==null){geometryPair=pairedVisibleFields(nodes,true);pairedUsed=geometryPair!=null;}
             if(geometryPair!=null){
                 if((!first.isEmpty()&&!first.get(0).equals(geometryPair[0].input))
                     ||(!second.isEmpty()&&!second.get(0).equals(geometryPair[1].input))){
@@ -2163,8 +2268,9 @@ public final class LocalFormAssistService extends AccessibilityService {
         // immediately before a write. A changed field gets a fresh scan only.
         AccessibilityNodeInfo field=fields[i];
         if(geometryUsed){
-            if(!verifiedDocument.refresh()||!refreshGeometryField(geometryPair[0],0,nodes)
-                ||!refreshGeometryField(geometryPair[1],1,nodes)||(i<2&&!proveGeometryFieldWindow(geometryPair[i]))
+            if(!verifiedDocument.refresh()||(pairedUsed?!refreshPairedFields(geometryPair,nodes):
+                (!refreshGeometryField(geometryPair[0],0,nodes)||!refreshGeometryField(geometryPair[1],1,nodes)))
+                ||(i<2&&!proveGeometryFieldWindow(geometryPair[i]))
                 ||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires
                 ||new SaleCheckpoint(this).uncertain(pack)||new SaleCheckpoint(this).observed(pack)){
                 clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;

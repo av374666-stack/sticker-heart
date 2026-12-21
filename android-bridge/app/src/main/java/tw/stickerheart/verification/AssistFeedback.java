@@ -189,6 +189,11 @@ final class AssistFeedback {
         if(active)probe+="\n欄位結構：節點 "+total+"／文字角色 "+roles+"／編輯 "+editable+"／可設定 "+settable+"／可見 "+visible+"／範圍 "+bounds
             +"；標籤 "+title+"/"+description+"；字數限制 "+limit40+"/"+limit160+"；空白計數 "+counter40+"/"+counter160+"；本次新讀 "+(fresh?1:0);
     }
+    synchronized void pairedFormProbe(int roles,int metadata,int titleRows,int descriptionRows,int counterMask,int shape,boolean verified,long now){
+        expire(now);
+        if(active)probe+="\n雙欄原生核對：角色 "+roles+"／相容配對 "+metadata+"／同行標籤 "+titleRows+"/"+descriptionRows
+            +"／字數證據 "+(counterMask&3)+"／形狀 "+shape+"／證明 "+(verified?1:0);
+    }
     synchronized void geometryFormProbe(boolean pair,boolean titleVisible,boolean descriptionVisible,long now){
         expire(now);
         if(active)probe+="\n表單補辨識：雙欄 "+(pair?1:0)+"／標題可見 "+(titleVisible?1:0)+"／說明可見 "+(descriptionVisible?1:0);

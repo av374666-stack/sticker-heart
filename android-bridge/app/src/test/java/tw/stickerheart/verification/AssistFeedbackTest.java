@@ -183,4 +183,12 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("欄位結構"));
     }
+    @Test public void pairedFormEvidenceReportsCountsNotFieldContent(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.pairedFormProbe(2,2,2,2,1,1,true,200);
+        assertTrue(f.description(201).contains("雙欄原生核對：角色 2／相容配對 2／同行標籤 2/2"));
+        assertTrue(f.description(201).contains("字數證據 1／形狀 1／證明 1"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("雙欄原生核對"));
+    }
 }
