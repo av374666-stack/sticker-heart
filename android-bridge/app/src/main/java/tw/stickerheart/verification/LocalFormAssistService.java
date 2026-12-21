@@ -117,6 +117,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         }catch(RuntimeException ignored){}
         return AssistConnectionState.resolve(pkg,cls,listed,managerMatch,connected);
     }
+    private boolean homeEntryClosed,homeEntryDispatched,homeSeenThisScan;
+    private int homeWindow=-1,homePack=-1;
+    private long homeSince;
+    private void clearHomeObservation(){homeWindow=-1;homePack=-1;homeSince=0;}
     private boolean busy;
     private boolean expandedTreeAttempted;
     private boolean expandedTreeActive;
@@ -156,6 +160,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void resetTlsSession(){
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();
+        homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         restoreNormalTree();
     }
     private void restoreNormalTree(){
@@ -310,7 +315,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
-        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;
+        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;homeSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -340,6 +345,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             // never a dispatched write, saved draft edit or upload/picker step.
             // Do not open another login URL, fill credentials or extend consent.
             if(FormAssistPolicy.lineLoginRedirect(address)){
+                homeEntryClosed=true;clearHomeObservation();
                 resetTlsProof();clearNavigationObservation();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;restoreNormalTree();
                 if(FormAssistPolicy.loginNavigationRecoverable(smart,verifyOnly,navigationStage,stage,fillRequestedMask,
                         loginNavigationRecovered,new SaleCheckpoint(this).uncertain(pack),now,expires)){
@@ -358,7 +364,12 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else inspectTlsPanel(nodes,now);
                 return;
             }
-            if(address==null){note(tlsProof!=null?AssistFeedback.Step.TLS_RETURN_WAIT:AssistFeedback.Step.URL_UNAVAILABLE);return;}
+            // A proven native new tab can otherwise wait forever for a URL:
+            // the launcher restored Chrome, not the official manager. This
+            // exception requests only the same fixed official entry as Manual
+            // Open. It grants no trust to the eventual web surface.
+            if(tlsProof==null&&recoverChromeHome(root,nodes,address,pack,now))return;
+            if(address==null){note(tlsProof!=null?AssistFeedback.Step.TLS_RETURN_WAIT:homeEntryDispatched?AssistFeedback.Step.CHROME_HOME_ENTRY:AssistFeedback.Step.URL_UNAVAILABLE);return;}
             boolean secure=false,negative=false;
             for(AccessibilityNodeInfo n:nodes) {
                 String id=n.getViewIdResourceName();
@@ -450,7 +461,92 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+    }
+    /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
+     * Not a web click, not a typed URL, never a login replay or a draft reload. */
+    private boolean recoverChromeHome(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> nodes,
+            String address,int pack,long now){
+        if(!smart||verifyOnly||stage!=0||navigationStage!=0||fillRequestedMask!=0||batchNeedsManager)return false;
+        if(!FormAssistPolicy.chromeHomeAddress(address)){
+            homeEntryClosed=true;return false;
+        }
+        int markers=0;boolean focusedInput=false,liveWeb=false,webStructure=false;
+        for(AccessibilityNodeInfo n:nodes){
+            if(chromeDocument(n)){webStructure=true;if(n.isVisibleToUser())liveWeb=true;}
+            if(!nativeChrome(n))continue;
+            String id=n.getViewIdResourceName();
+            if(n.isFocused()&&(n.isEditable()||"com.android.chrome:id/url_bar".equals(id)))focusedInput=true;
+            int marker=FormAssistPolicy.chromeHomeMarker(id);
+            markers|=marker;
+        }
+        // A structural WebView may not paint itself but can have visible content.
+        if(webStructure&&!liveWeb)for(AccessibilityNodeInfo n:nodes)if(visible(n)&&inWebTree(n)){liveWeb=true;break;}
+        if(liveWeb){homeEntryClosed=true;return false;}
+        if(homeEntryClosed&&!homeEntryDispatched)return false;
+        if(markers!=3){
+            // Android sometimes omits non-interactive NTP structure. One safe
+            // expanded read can expose it; no generic unknown URL can navigate.
+            if(!homeEntryClosed&&!focusedInput&&requestExpandedTree()){
+                note(AssistFeedback.Step.CHROME_HOME_RECHECK);return true;
+            }
+            return false;
+        }
+        AccessibilityNodeInfo foreground=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        boolean sameForeground=foreground!=null&&foreground.equals(root)&&foreground.getWindowId()==root.getWindowId();
+        if(foreground!=null)foreground.recycle();
+        if(!FormAssistPolicy.chromeHomeSurface(address,markers,focusedInput,false,sameForeground))return false;
+        if(homeEntryDispatched){note(AssistFeedback.Step.CHROME_HOME_ENTRY);return true;}
+        int window=root.getWindowId();
+        if(window<0)return false;
+        homeSeenThisScan=true;
+        boolean same=homeWindow==window&&homePack==pack;
+        if(!same){homeWindow=window;homePack=pack;homeSince=now;note(AssistFeedback.Step.CHROME_HOME_WAIT);return true;}
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.chromeHomeEntryAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                batchNeedsManager,homeEntryClosed,checkpoint.uncertain(pack)||checkpoint.observed(pack),approved(this,pack),
+                same,homeSince,now,expires)){
+            note(AssistFeedback.Step.CHROME_HOME_WAIT);return true;
+        }
+        // Revalidate both marker families, current address/input and active root
+        // in a wholly fresh bounded snapshot immediately before dispatch.
+        if(!freshChromeHome(root,window)||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires){
+            clearHomeObservation();note(AssistFeedback.Step.CHROME_HOME_RECHECK);return true;
+        }
+        // Consume BEFORE attempting the Android intent; even a launch failure
+        // cannot repeat or extend the user's original authorization.
+        homeEntryClosed=true;homeEntryDispatched=true;clearHomeObservation();
+        restoreNormalTree();
+        try{
+            android.content.Intent entry=new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(FormAssistPolicy.OFFICIAL_ENTRY))
+                .setPackage(FormAssistPolicy.CHROME)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(entry);
+            note(AssistFeedback.Step.CHROME_HOME_ENTRY);
+        }catch(RuntimeException ignored){finish(AssistFeedback.Step.BROWSER_LAUNCH_FAILED);}
+        return true;
+    }
+    private boolean freshChromeHome(AccessibilityNodeInfo previous,int window){
+        AccessibilityNodeInfo foreground=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        if(foreground==null)return false;
+        if(!foreground.equals(previous)||foreground.getWindowId()!=window){foreground.recycle();return false;}
+        ArrayList<AccessibilityNodeInfo> fresh=new ArrayList<>();
+        try{
+            // collect() owns all returned nodes; only this separate snapshot
+            // contributes to the final pre-dispatch decision.
+            truncated=false;collect(foreground,fresh,0,null);
+            if(truncated||fresh.size()>=FormAssistPolicy.MAX_NODES)return false;
+            int markers=0;boolean focused=false,web=false;
+            for(AccessibilityNodeInfo n:fresh){
+                if((chromeDocument(n)&&n.isVisibleToUser())||(visible(n)&&inWebTree(n)))web=true;
+                if(!nativeChrome(n))continue;
+                String id=n.getViewIdResourceName();
+                if(n.isFocused()&&(n.isEditable()||"com.android.chrome:id/url_bar".equals(id)))focused=true;
+                markers|=FormAssistPolicy.chromeHomeMarker(id);
+            }
+            return FormAssistPolicy.chromeHomeSurface(chromeAddress(fresh),markers,focused,web,true);
+        }finally{for(AccessibilityNodeInfo n:fresh)n.recycle();}
     }
     /** A different, pre-consented pack may start only after exact official review
      * observation of the current dispatched pack. Never re-arm the current pack,
