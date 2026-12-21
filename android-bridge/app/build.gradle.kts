@@ -56,4 +56,6 @@ dependencies {
     implementation(project(":"))
     implementation("androidx.fragment:fragment:1.8.5")
     implementation("androidx.biometric:biometric:1.1.0")
+    // Bundled Chinese + Latin model; no remote model/download needed.
+    implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }

@@ -65,6 +65,7 @@ jobs:
           roots=[ET.parse(p).getroot() for p in reports]
           assert sum(int(r.attrib.get('tests',0)) for r in roots)>=4
           assert any('ApprovedZipProviderTest' in r.attrib.get('name','') for r in roots), 'Missing approved ZIP policy tests'
+          assert any('VisualManagerProofTest' in r.attrib.get('name','') and int(r.attrib.get('tests',0))>=3 for r in roots), 'Missing visual manager safety tests'
           assert any('AssistFeedbackTest' in r.attrib.get('name','') for r in roots), 'Missing local feedback tests'
           assert any('FormAssistPolicyTest' in r.attrib.get('name','') for r in roots), 'Missing local form-assist policy tests'
           assert all(int(r.attrib.get('failures',0))==0 and int(r.attrib.get('errors',0))==0 for r in roots)

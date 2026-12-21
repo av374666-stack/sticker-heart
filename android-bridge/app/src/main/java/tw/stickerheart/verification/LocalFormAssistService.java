@@ -4,6 +4,13 @@ import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.accessibilityservice.GestureDescription;
 import android.graphics.Path;
+import android.graphics.Bitmap;
+import android.hardware.HardwareBuffer;
+import com.google.mlkit.vision.common.InputImage;
+import com.google.mlkit.vision.text.Text;
+import com.google.mlkit.vision.text.TextRecognizer;
+import com.google.mlkit.vision.text.TextRecognition;
+import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
 import android.graphics.Rect;
 import android.graphics.Region;
 import android.os.Build;
@@ -200,6 +207,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(tlsWebView!=null){tlsWebView.recycle();tlsWebView=null;}
     }
     private void resetTlsSession(){
+        clearVisualScope();visualAttempted=false;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;
@@ -477,6 +485,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
+        if(visualInFlight){
+            if(visualScope!=null&&visualLive(visualScope)&&SystemClock.elapsedRealtime()<visualScope.deadline)return;
+            visualFailed();
+        }
         busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
@@ -932,6 +944,240 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))note(AssistFeedback.Step.MANAGER_GEOMETRY_REJECTED);
         return true;
     }
+    // One optional, on-device, two-frame visual fallback per original arm.
+    // It only opens the unsaved New page; all later writes/ZIP actions still
+    // require their independent semantic proofs. No screenshot or OCR text is
+    // saved, logged, transmitted, or exposed to MainActivity.
+    private static final class VisualScope {
+        final int window,pack;
+        final String address;
+        final Rect bounds,viewport;
+        final long deadline;
+        VisualManagerProof.Evidence first,second;
+        long firstAt,secondAt;
+        VisualScope(int window,int pack,String address,Rect bounds,Rect viewport,long deadline){
+            this.window=window;this.pack=pack;this.address=address;this.bounds=new Rect(bounds);
+            this.viewport=new Rect(viewport);this.deadline=deadline;
+        }
+    }
+    private VisualScope visualScope;
+    private boolean visualAttempted,visualInFlight;
+    private void clearVisualScope(){visualScope=null;visualInFlight=false;}
+    private boolean visualEligible(int pack){
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        return connected&&pending==pack&&VisualManagerProof.eligible(smart,verifyOnly,pack,navigationStage,stage,
+            fillRequestedMask,state.uncertain(pack)||state.observed(pack),approved(this,pack),batchNeedsManager,
+            SystemClock.elapsedRealtime(),expires);
+    }
+    private boolean visualLive(VisualScope scope){
+        return visualScope==scope&&visualEligible(scope.pack)&&SystemClock.elapsedRealtime()<scope.deadline;
+    }
+    private boolean visualReadyForTls(String address,int window,int pack,long now){
+        VisualScope s=visualScope;
+        return s!=null&&s.second!=null&&s.window==window&&s.pack==pack&&s.address.equals(address)
+            &&visualLive(s)&&VisualManagerProof.stable(s.first,s.second,s.firstAt,s.secondAt,now,expires);
+    }
+    private void visualFailed(){
+        clearVisualScope();note(AssistFeedback.Step.VISUAL_BLOCKED);
+    }
+    /** A fresh native URL, unique foreground app, exact default-display window,
+     * and absence of overlays intersecting the document. Never use a global
+     * screen capture or a background window. The original ordinary scan
+     * provides TLS and unique document proof, and repeats it before the tap. */
+    private Rect visualWindow(int id,String address,Rect viewport){
+        if(Build.VERSION.SDK_INT<34||!VisualManagerProof.managerAddress(address)||viewport.isEmpty())return null;
+        List<AccessibilityWindowInfo> windows=getWindows();
+        if(windows==null)return null;
+        AccessibilityNodeInfo root=null;
+        List<AccessibilityNodeInfo> bars=null;
+        try{
+            AccessibilityWindowInfo own=null;
+            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()==id){
+                if(own!=null)return null;own=w;
+            }
+            if(own==null||own.getType()!=AccessibilityWindowInfo.TYPE_APPLICATION
+                ||own.getDisplayId()!=android.view.Display.DEFAULT_DISPLAY||!own.isActive()||!own.isFocused())return null;
+            Rect bounds=new Rect();own.getBoundsInScreen(bounds);
+            if(!bounds.contains(viewport)||viewport.width()<320||viewport.height()<300
+                ||(long)bounds.width()*bounds.height()>4000000L)return null;
+            Region ownRegion=new Region();own.getRegionInScreen(ownRegion);
+            Region absent=new Region(viewport);absent.op(ownRegion,Region.Op.DIFFERENCE);
+            if(!absent.isEmpty())return null;
+            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()!=id&&w.getDisplayId()==own.getDisplayId()){
+                if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&(w.isActive()||w.isFocused()))return null;
+                if(w.getLayer()>=own.getLayer()){
+                    Region overlap=new Region();w.getRegionInScreen(overlap);
+                    if(overlap.op(viewport,Region.Op.INTERSECT))return null;
+                }
+            }
+            root=getRootInActiveWindow();
+            if(root==null||root.getWindowId()!=id||!FormAssistPolicy.CHROME.equals(value(root.getPackageName())))return null;
+            bars=root.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar");
+            if(bars==null||bars.size()!=1)return null;
+            AccessibilityNodeInfo bar=bars.get(0);
+            if(!nativeChrome(bar)||bar.isFocused()||bar.getWindowId()!=id
+                ||!address.equals(FormAssistPolicy.originAddress(value(bar.getText()),value(bar.getContentDescription()))))return null;
+            // Reject any native security warning on the fresh foreground, even
+            // when the address text has not changed.
+            for(String securityId:new String[]{"security_button","location_bar_status_icon","location_bar_status_icon_view",
+                    "location_bar_status","location_bar_icon","location_bar_verbose_status"}){
+                List<AccessibilityNodeInfo> security=root.findAccessibilityNodeInfosByViewId("com.android.chrome:id/"+securityId);
+                if(security!=null)try{
+                    for(AccessibilityNodeInfo n:security)if(nativeChrome(n)&&negativeTls(n))return null;
+                }finally{for(AccessibilityNodeInfo n:security)n.recycle();}
+            }
+            return bounds;
+        }catch(RuntimeException ignored){return null;}
+        finally{
+            if(bars!=null)for(AccessibilityNodeInfo bar:bars)bar.recycle();
+            if(root!=null)root.recycle();
+            for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();
+        }
+    }
+    private boolean visualStillForeground(VisualScope scope){
+        if(!visualLive(scope))return false;
+        Rect bounds=visualWindow(scope.window,scope.address,scope.viewport);
+        return bounds!=null&&bounds.equals(scope.bounds);
+    }
+    private boolean recoverVisualManager(int total,int visible,int pack){
+        if(Build.VERSION.SDK_INT<34||!visualEligible(pack)||verifiedDocument==null
+            ||!VisualManagerProof.managerAddress(verifiedAddress)
+            ||!FormAssistPolicy.sparseCacheEvidence(total,visible,false,false,false))return false;
+        int window=verifiedDocument.getWindowId();Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
+        long now=SystemClock.elapsedRealtime();
+        if(visualScope!=null&&visualScope.second!=null){
+            VisualScope s=visualScope;
+            boolean stable=visualReadyForTls(verifiedAddress,window,pack,now)&&viewport.equals(s.viewport)&&visualStillForeground(s);
+            if(!stable){visualFailed();return false;}
+            int x=viewport.left+(s.second.l+s.second.r)/2,y=viewport.top+(s.second.t+s.second.b)/2;
+            if(!viewport.contains(x,y)){visualFailed();return false;}
+            // Consume both proofs before a single point derived from OCR.
+            // The original consent and independently re-proven TLS are still
+            // required; no semantic fallback may replay this gesture.
+            clearVisualScope();navigationStage=1;resetNavigationRecovery();navigationRetries=1;
+            navigationRequestedAt=SystemClock.elapsedRealtime();
+            Path p=new Path();p.moveTo(x,y);
+            note(AssistFeedback.Step.VISUAL_NEW_REQUESTED);
+            boolean requested=dispatchGesture(new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(p,0,65)).build(),null,null);
+            if(!requested)note(AssistFeedback.Step.VISUAL_BLOCKED);
+            return true;
+        }
+        if(visualAttempted)return false;
+        Rect bounds=visualWindow(window,verifiedAddress,viewport);
+        if(bounds==null)return false;
+        visualAttempted=true;visualInFlight=true;
+        VisualScope scope=new VisualScope(window,pack,verifiedAddress,bounds,viewport,Math.min(expires,now+26000));
+        visualScope=scope;
+        note(AssistFeedback.Step.VISUAL_WAIT);
+        captureVisualFrame(scope,false);
+        scanHandler.postDelayed(()->{if(visualScope==scope&&visualInFlight){visualFailed();scheduleScan();}},26000);
+        return true;
+    }
+    private void captureVisualFrame(VisualScope scope,boolean second){
+        if(Build.VERSION.SDK_INT<34||!visualStillForeground(scope)){if(visualScope==scope)visualFailed();return;}
+        try{
+            takeScreenshotOfWindow(scope.window,getMainExecutor(),new TakeScreenshotCallback(){
+                @Override public void onFailure(int errorCode){
+                    if(visualScope==scope){visualFailed();scheduleScan();}
+                }
+                @Override public void onSuccess(ScreenshotResult result){
+                    HardwareBuffer buffer=result.getHardwareBuffer();
+                    Bitmap wrapped=null,software=null,scaled=null;
+                    TextRecognizer recognizer=null;boolean issued=false;
+                    try{
+                        if(!visualStillForeground(scope))return;
+                        wrapped=Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());
+                        if(wrapped==null||wrapped.getWidth()!=scope.bounds.width()||wrapped.getHeight()!=scope.bounds.height())return;
+                        int left=scope.viewport.left-scope.bounds.left,top=scope.viewport.top-scope.bounds.top;
+                        int w=scope.viewport.width(),h=scope.viewport.height();
+                        // Draw only the verified document into software memory.
+                        int factor=(long)w*h*4<=8000000L?2:1;
+                        scaled=Bitmap.createBitmap(w*factor,h*factor,Bitmap.Config.ARGB_8888);
+                        software=wrapped.copy(Bitmap.Config.ARGB_8888,false);
+                        if(software==null)return;
+                        android.graphics.Canvas canvas=new android.graphics.Canvas(scaled);
+                        canvas.drawBitmap(software,new Rect(left,top,left+w,top+h),new Rect(0,0,w*factor,h*factor),
+                            new android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG));
+                        recognizer=TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
+                        final TextRecognizer client=recognizer;final Bitmap input=scaled;
+                        client.process(InputImage.fromBitmap(input,0)).addOnCompleteListener(getMainExecutor(),task->{
+                            try{
+                                if(visualScope!=scope)return;
+                                if(!visualStillForeground(scope)||!task.isSuccessful()){visualFailed();return;}
+                                ArrayList<VisualManagerProof.Line> lines=new ArrayList<>();
+                                Rect suspect=null;int suspects=0,exactNew=0;
+                                for(Text.TextBlock block:task.getResult().getTextBlocks())for(Text.Line line:block.getLines()){
+                                    appendVisualLine(lines,line.getText(),line.getBoundingBox(),factor);
+                                    if(VisualManagerProof.suspiciousNewDuplicate(line.getText())){
+                                        suspects++;suspect=line.getBoundingBox();
+                                    }
+                                    if(VisualManagerProof.newLabel(line.getText()))exactNew++;
+                                    // Combined rows may contain individual exact action labels;
+                                    // never duplicate a line already recognized as a token.
+                                    if(!VisualManagerProof.actionToken(line.getText())&&!VisualManagerProof.suspiciousNewDuplicate(line.getText()))
+                                        for(Text.Element element:line.getElements())if(VisualManagerProof.actionToken(element.getText())){
+                                            appendVisualLine(lines,element.getText(),element.getBoundingBox(),factor);
+                                            if(VisualManagerProof.newLabel(element.getText()))exactNew++;
+                                        }
+                                }
+                                if(suspects>0){
+                                    if(suspects!=1||exactNew!=0||suspect==null){visualFailed();return;}
+                                    final Rect completeBox=new Rect(suspect);
+                                    // An isolated second recognition of the WHOLE label is
+                                    // mandatory. Duplicate-looking text alone grants nothing.
+                                    VisualOcrRefinement.confirmNew(input,completeBox).addOnCompleteListener(getMainExecutor(),refined->{
+                                        try{
+                                            if(visualScope!=scope)return;
+                                            if(!visualStillForeground(scope)||!refined.isSuccessful()||!Boolean.TRUE.equals(refined.getResult())){
+                                                visualFailed();return;
+                                            }
+                                            for(int i=lines.size()-1;i>=0;i--)
+                                                if(VisualManagerProof.suspiciousNewDuplicate(lines.get(i).text))lines.remove(i);
+                                            appendVisualLine(lines,"新增",completeBox,factor);
+                                            finishVisualEvidence(scope,second,lines,w,h);
+                                        }catch(RuntimeException ignored){if(visualScope==scope)visualFailed();}
+                                        finally{if((visualScope==scope&&!visualInFlight)||visualScope==null)scheduleScan();}
+                                    });
+                                }else finishVisualEvidence(scope,second,lines,w,h);
+                            }catch(RuntimeException ignored){if(visualScope==scope)visualFailed();}
+                            finally{input.recycle();client.close();if((visualScope==scope&&!visualInFlight)||visualScope==null)scheduleScan();}
+                        });
+                        issued=true;
+                    }catch(RuntimeException ignored){}
+                    finally{
+                        if(software!=null)software.recycle();
+                        if(wrapped!=null)wrapped.recycle();
+                        buffer.close();
+                        if(!issued){
+                            if(scaled!=null)scaled.recycle();
+                            if(recognizer!=null)recognizer.close();
+                            if(visualScope==scope){visualFailed();scheduleScan();}
+                        }
+                    }
+                }
+            });
+        }catch(RuntimeException ignored){if(visualScope==scope){visualFailed();scheduleScan();}}
+    }
+    private void finishVisualEvidence(VisualScope scope,boolean second,List<VisualManagerProof.Line> lines,int w,int h){
+        VisualManagerProof.Evidence evidence=VisualManagerProof.classify(lines,w,h);
+        long now=SystemClock.elapsedRealtime();
+        feedback.visualProbe(evidence.headings,evidence.old,evidence.adds,evidence.previews,
+            evidence.pages,evidence.footers,evidence.conflicts,second?2:1,evidence.valid,now);
+        if(!evidence.valid){visualFailed();return;}
+        if(!second){scope.first=evidence;scope.firstAt=now;
+            scanHandler.postDelayed(()->captureVisualFrame(scope,true),900);
+        }else{
+            scope.second=evidence;scope.secondAt=now;visualInFlight=false;
+            if(!VisualManagerProof.stable(scope.first,evidence,scope.firstAt,now,now,expires))visualFailed();
+            else note(AssistFeedback.Step.VISUAL_PROVED);
+        }
+    }
+    private static void appendVisualLine(List<VisualManagerProof.Line> lines,String text,Rect box,int scale){
+        if(box!=null&&lines.size()<=800)
+            lines.add(new VisualManagerProof.Line(text,box.left/scale,box.top/scale,
+                (box.right+scale-1)/scale,(box.bottom+scale-1)/scale));
+    }
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
         boolean managerLabel=hasReadableLabel(nodes,"項目管理","Manage Items");
         int managerTitles=unlinkedPageTitles(nodes,"項目管理","Manage Items");
@@ -973,6 +1219,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean existing=hasReadableLabel(nodes,FormAssistPolicy.TITLES[pack],FormAssistPolicy.SERIES[pack]);
         feedback.pageProbe(nodes.size(),visibleNodes,managerLabel,managerTitles,traffic,military,newActions.size(),chooserTitles,detailMarkers(nodes),SystemClock.elapsedRealtime());
         if(!managerBody&&!type&&!existing&&recoverManagerGeometry(nodes,pack,visibleNodes))return true;
+        if(!managerBody&&!type&&!existing&&newActions.isEmpty()&&!editable&&detailMarkers(nodes)==0
+                &&recoverVisualManager(nodes.size(),visibleNodes,pack))return true;
         if(recoverSparseCache(nodes,pack,visibleNodes,managerBody,type,existing))return true;
         if(batchNeedsManager&&!managerBody){if(!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.BATCH_NEXT);return true;}
         // Without materialized items, "not found" is not evidence that the
@@ -1512,7 +1760,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         String key=address+"|"+window+"|"+pack+"|"+navigationStage+"|"+stage+"|"+fillRequestedMask;
         if(!key.equals(lastTlsKey)){lastTlsKey=key;tlsAttempts=0;}
-        if(control==null||tlsAttempts>=2||now>=expires){note(AssistFeedback.Step.TLS_CONTROL_MISSING);return;}
+        if(control==null||tlsAttempts>=(visualReadyForTls(address,window,pack,now)?3:2)||now>=expires){note(AssistFeedback.Step.TLS_CONTROL_MISSING);return;}
         tlsAttempts++;
         tlsProof=new NativeTlsProof(address,window,pack,navigationStage,stage,now,expires);
         tlsMenuPending=menu;

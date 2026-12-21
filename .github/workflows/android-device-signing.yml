@@ -71,6 +71,11 @@ jobs:
           "$AAPT" dump badging deliver/stickerbridge-unsigned.apk > "$RUNNER_TEMP/local-signer/unsigned.txt"
           grep -q "package: name='tw.stickerheart.verification.stable' versionCode='$V'" "$RUNNER_TEMP/local-signer/unsigned.txt"
           ! grep -q '^application-debuggable' "$RUNNER_TEMP/local-signer/unsigned.txt"
+          # Leave space for the device-owned signature under the updater 64 MiB limit.
+          test "$(stat -c%s deliver/stickerbridge-unsigned.apk)" -lt "$((63*1024*1024))"
+          "$AAPT" dump permissions deliver/stickerbridge-unsigned.apk > "$RUNNER_TEMP/local-signer/permissions.txt"
+          ! grep -Eq "android.permission.(INTERNET|ACCESS_NETWORK_STATE)" "$RUNNER_TEMP/local-signer/permissions.txt"
+          sha256sum deliver/stickerbridge-unsigned.apk
           ! "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify deliver/stickerbridge-unsigned.apk
       - name: Enable emulator acceleration
         run: |

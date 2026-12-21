@@ -5,4 +5,5 @@
     android:notificationTimeout="150"
     android:canRetrieveWindowContent="true"
     android:canPerformGestures="true"
+    android:canTakeScreenshot="true"
     android:packageNames="com.android.chrome,com.android.documentsui,com.google.android.documentsui" />
