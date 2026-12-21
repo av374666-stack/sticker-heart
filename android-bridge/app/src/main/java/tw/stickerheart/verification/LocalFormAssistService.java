@@ -141,6 +141,11 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int treeRecoveryMask,unknownWindow=-1,unknownPhase;
     private long unknownSince;
     private boolean unknownSeenThisScan;
+    private int geometryWindow=-1,geometryPack=-1,geometryControl;
+    private final Rect geometryBounds=new Rect();
+    private long geometrySince;
+    private boolean geometrySeenThisScan;
+    private void clearGeometryObservation(){geometryWindow=-1;geometryPack=-1;geometryControl=0;geometryBounds.setEmpty();geometrySince=0;}
     private int managerWindow=-1,managerPhase,managerEvidence;
     private long managerSince;
     private boolean managerSeenThisScan;
@@ -173,7 +178,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private void resetTlsSession(){
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
-        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();
+        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();
         homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
         formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();
@@ -331,7 +336,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
-        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
+        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -477,7 +482,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
      * Not a web click, not a typed URL, never a login replay or a draft reload. */
@@ -627,6 +632,139 @@ public final class LocalFormAssistService extends AccessibilityService {
         return false;
     }
 
+    private static boolean structuralLabel(AccessibilityNodeInfo n,String a,String b){
+        return !n.isPassword()&&!n.isEditable()&&(FormAssistPolicy.actionLabel(value(n.getText()),a,b)
+            ||FormAssistPolicy.actionLabel(value(n.getContentDescription()),a,b));
+    }
+    private boolean geometryInside(AccessibilityNodeInfo n,Rect viewport,Rect out){
+        n.getBoundsInScreen(out);
+        return !out.isEmpty()&&!viewport.isEmpty()&&viewport.contains(out)&&!out.equals(viewport)
+            &&webScope(n)&&n.getWindowId()==verifiedDocument.getWindowId()
+            &&FormAssistPolicy.CHROME.equals(value(n.getPackageName()))&&!n.isPassword();
+    }
+    private boolean structuralHeading(AccessibilityNodeInfo n){
+        for(AccessibilityNodeInfo cursor=n;cursor!=null;cursor=scanParents.get(cursor)){
+            if(cursor.equals(verifiedDocument))return true;
+            if(cursor.isClickable()||cursor.isEditable()||(cursor.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)return false;
+        }
+        return false;
+    }
+    /** Do not promote invisible structure to ordinary readable/actionable nodes.
+     * Chrome can expose a complete desktop manager with only a handful of
+     * nodes flagged visible. For this one navigation-only transition, prove
+     * the exact manager heading, both known cards, a single isolated New
+     * action and its real geometry. Never coordinate-tap an invisible node.
+     * Recheck on a second independent scan plus fresh native window and
+     * exact control identities, then request ONE semantic New (no mutation).
+     * A rejected request may be observed but is never replayed. */
+    private boolean recoverManagerGeometry(List<AccessibilityNodeInfo> nodes,int pack,int visibleNodes){
+        if(verifiedDocument==null||navigationStage!=0||stage!=0||fillRequestedMask!=0||!smart||verifyOnly
+                ||visibleNodes<=0||visibleNodes>nodes.size()/4)return false;
+        Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
+        int headings=0,markers=0,unresolved=0;
+        boolean existing=false,chooser=false;
+        AccessibilityNodeInfo heading=null,traffic=null,military=null;
+        ArrayList<AccessibilityNodeInfo> controls=new ArrayList<>(),labels=new ArrayList<>();
+        for(AccessibilityNodeInfo n:nodes){
+            if(n.isPassword())return false;
+            if(!n.isEditable()){
+                String t=value(n.getText()),d=value(n.getContentDescription());
+                markers|=FormAssistPolicy.detailMarker(t)|FormAssistPolicy.detailMarker(d);
+                existing|=structuralLabel(n,FormAssistPolicy.TITLES[pack],FormAssistPolicy.SERIES[pack]);
+                chooser|=structuralLabel(n,"選擇商品類型","Select item type");
+                Rect bounds=new Rect();
+                if(structuralLabel(n,"項目管理","Manage Items")&&structuralHeading(n)){
+                    headings++;if(geometryInside(n,viewport,bounds))heading=n;
+                }
+                if((FormAssistPolicy.knownTraffic(t)||FormAssistPolicy.knownTraffic(d))&&geometryInside(n,viewport,bounds))traffic=n;
+                if((FormAssistPolicy.knownMilitary(t)||FormAssistPolicy.knownMilitary(d))&&geometryInside(n,viewport,bounds))military=n;
+            }
+            if(!structuralLabel(n,"新增","New"))continue;
+            AccessibilityNodeInfo control=null;
+            for(AccessibilityNodeInfo cursor=n;cursor!=null&&webScope(cursor);cursor=scanParents.get(cursor)){
+                if(cursor.isEditable()||cursor.isPassword()||cursor.equals(verifiedDocument))break;
+                if(cursor.isClickable()||(cursor.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){
+                    if(cursor.isEnabled()&&cursor.isClickable()&&(cursor.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)control=cursor;
+                    break;
+                }
+            }
+            if(control==null){unresolved++;continue;}
+            if(!controls.contains(control)){controls.add(control);labels.add(n);}
+        }
+        boolean incompatible=chooser||unresolved!=0||FormAssistPolicy.partialDetailsSurface(markers)
+            ||(markers&FormAssistPolicy.EDIT_MARKER)!=0;
+        AccessibilityNodeInfo target=controls.size()==1?controls.get(0):null,label=controls.size()==1?labels.get(0):null;
+        Rect targetBounds=new Rect(),labelBounds=new Rect();
+        boolean geometry=target!=null&&heading!=null&&traffic!=null&&military!=null
+            &&!traffic.equals(military)&&!heading.equals(traffic)&&!heading.equals(military)
+            &&geometryInside(target,viewport,targetBounds)&&geometryInside(label,viewport,labelBounds)&&targetBounds.contains(labelBounds);
+        int subtree=0,conflicts=0;
+        if(target!=null)for(AccessibilityNodeInfo n:nodes)if(snapshotWithin(n,target)){
+            subtree++;
+            if(n.isEditable()||n.isPassword()||(!n.equals(target)&&(n.isClickable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)))conflicts++;
+            for(String t:new String[]{value(n.getText()),value(n.getContentDescription())})
+                if(!FormAssistPolicy.actionDecoration(t,"新增","New")&&!FormAssistPolicy.actionLabel(t,"新增","New"))conflicts++;
+        }
+        geometry=geometry&&subtree>=1&&subtree<=8&&conflicts==0;
+        boolean evidence=FormAssistPolicy.managerGeometryEvidence(nodes.size(),visibleNodes,headings,traffic!=null,military!=null,
+            controls.size(),existing,incompatible,geometry);
+        long now=SystemClock.elapsedRealtime();
+        feedback.geometryProbe(headings,traffic!=null,military!=null,controls.size(),existing,incompatible,geometry,evidence,now);
+        if(!evidence)return false;
+        // Do not advance another pack on structural evidence alone: its
+        // prior review card must also independently pass the usual visible proof.
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        boolean batchReady=!batchNeedsManager||(FormAssistPolicy.validPack(lastBatchReviewed)
+            &&checkpoint.observed(lastBatchReviewed)&&reviewObserved(nodes,lastBatchReviewed));
+        if(!batchReady)return false;
+        int window=target.getWindowId(),x=labelBounds.centerX(),y=labelBounds.centerY(),competing=0;
+        for(AccessibilityNodeInfo n:scanParents.keySet())if(!n.equals(target)&&n.isEnabled()
+            &&(n.isClickable()||n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)){
+            Rect bounds=new Rect();n.getBoundsInScreen(bounds);if(bounds.contains(x,y))competing++;
+        }
+        if(proveTapWindow(window,x,y,competing,1,subtree,conflicts)!=null){
+            note(AssistFeedback.Step.MANAGER_GEOMETRY_BLOCKED);return true;
+        }
+        geometrySeenThisScan=true;
+        boolean same=geometryWindow==window&&geometryPack==pack&&geometryControl==target.hashCode()&&geometryBounds.equals(targetBounds);
+        if(!same){
+            geometryWindow=window;geometryPack=pack;geometryControl=target.hashCode();geometryBounds.set(targetBounds);geometrySince=now;
+            note(AssistFeedback.Step.MANAGER_GEOMETRY_WAIT);return true;
+        }
+        if(!FormAssistPolicy.managerGeometryAllowed(evidence,smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                checkpoint.uncertain(pack)||checkpoint.observed(pack),approved(this,pack),batchReady,
+                same,geometrySince,now,expires)){
+            note(AssistFeedback.Step.MANAGER_GEOMETRY_WAIT);return true;
+        }
+        // Refresh the exact semantic evidence rather than trust the old
+        // isVisibleToUser flags. Bounds and semantic identity must not change.
+        Rect refreshed=new Rect();
+        if(!verifiedDocument.refresh()||!target.refresh()||(!target.equals(label)&&!label.refresh())
+            ||!heading.refresh()||!traffic.refresh()||!military.refresh()
+            ||!target.isEnabled()||!target.isClickable()||target.isEditable()||target.isPassword()
+            ||(target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0
+            ||!structuralLabel(label,"新增","New")||!structuralLabel(heading,"項目管理","Manage Items")
+            ||!(FormAssistPolicy.knownTraffic(value(traffic.getText()))||FormAssistPolicy.knownTraffic(value(traffic.getContentDescription())))
+            ||!(FormAssistPolicy.knownMilitary(value(military.getText()))||FormAssistPolicy.knownMilitary(value(military.getContentDescription())))){
+            clearGeometryObservation();note(AssistFeedback.Step.MANAGER_GEOMETRY_BLOCKED);return true;
+        }
+        verifiedDocument.getBoundsInScreen(refreshed);
+        if(!viewport.equals(refreshed)||!geometryInside(target,viewport,refreshed)||!targetBounds.equals(refreshed)
+            ||!geometryInside(label,viewport,refreshed)||!labelBounds.equals(refreshed)
+            ||!geometryInside(heading,viewport,refreshed)||!geometryInside(traffic,viewport,refreshed)||!geometryInside(military,viewport,refreshed)
+            ||proveTapWindow(window,x,y,competing,1,subtree,conflicts)!=null
+            ||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires
+            ||new SaleCheckpoint(this).uncertain(pack)||new SaleCheckpoint(this).observed(pack)
+            ||navigationStage!=0||stage!=0||fillRequestedMask!=0||!smart||verifyOnly){
+            clearGeometryObservation();note(AssistFeedback.Step.MANAGER_GEOMETRY_BLOCKED);return true;
+        }
+        navigationStage=1;resetNavigationRecovery();navigationRetries=1;
+        navigationRequestedAt=SystemClock.elapsedRealtime();clearGeometryObservation();
+        note(AssistFeedback.Step.MANAGER_GEOMETRY_REQUESTED);
+        // No physical tap, no hidden editable/action replay, no Save/Submit.
+        if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))note(AssistFeedback.Step.MANAGER_GEOMETRY_REJECTED);
+        return true;
+    }
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
         boolean managerLabel=hasReadableLabel(nodes,"項目管理","Manage Items");
         int managerTitles=unlinkedPageTitles(nodes,"項目管理","Manage Items");
@@ -667,6 +805,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean manager=managerBody;
         boolean existing=hasReadableLabel(nodes,FormAssistPolicy.TITLES[pack],FormAssistPolicy.SERIES[pack]);
         feedback.pageProbe(nodes.size(),visibleNodes,managerLabel,managerTitles,traffic,military,newActions.size(),chooserTitles,detailMarkers(nodes),SystemClock.elapsedRealtime());
+        if(!managerBody&&!type&&!existing&&recoverManagerGeometry(nodes,pack,visibleNodes))return true;
         if(batchNeedsManager&&!managerBody){if(!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.BATCH_NEXT);return true;}
         // Without materialized items, "not found" is not evidence that the
         // target does not exist. Block both initial New and its fallback.

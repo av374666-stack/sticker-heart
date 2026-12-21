@@ -132,4 +132,17 @@ public class AssistFeedbackTest {
         f.start(300,1000);
         assertFalse(f.description(301).contains("安全頁辨識"));
     }
+    @Test public void sparseManagerProbeReportsOnlyProofCounts(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,10000);
+        f.pageProbe(250,19,false,0,false,false,0,0,0,200);
+        f.geometryProbe(1,true,true,1,false,false,true,true,210);
+        f.note(AssistFeedback.Step.MANAGER_GEOMETRY_WAIT,220);
+        assertTrue(f.description(221).contains("補辨識：管理頁首 1／舊商品 2／新增 1"));
+        assertTrue(f.description(221).contains("幾何 1／證明 1"));
+        f.note(AssistFeedback.Step.MANAGER_GEOMETRY_REQUESTED,230);
+        assertTrue(f.description(231).contains("尚未建立商品"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("補辨識："));
+    }
 }
