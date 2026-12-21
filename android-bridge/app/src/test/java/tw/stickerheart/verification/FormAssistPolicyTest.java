@@ -491,4 +491,30 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,true,false,286,452,500,495,286,435,500,448));
         assertFalse(FormAssistPolicy.pairedRowLabel(500,437,525,447,286,435,500,448));
     }
+    @org.junit.Test public void copyrightShapeAndRevealAreStrict(){
+        assertTrue(FormAssistPolicy.matchField("版權標記",2));
+        assertTrue(FormAssistPolicy.matchField("Copyright notice",2));
+        assertFalse(FormAssistPolicy.matchField("權利證明書",2));
+        assertFalse(FormAssistPolicy.matchField("創意人名稱",2));
+        assertTrue(FormAssistPolicy.copyrightRowShape(true,true,false,50,false,2,0,0,0));
+        assertTrue(FormAssistPolicy.copyrightRowShape(true,true,false,-1,true,1,0,0,1));
+        assertFalse(FormAssistPolicy.copyrightRowShape(true,true,false,-1,false,1,0,0,0));
+        assertFalse(FormAssistPolicy.copyrightRowShape(true,true,false,40,true,1,0,0,1));
+        assertFalse(FormAssistPolicy.copyrightRowShape(true,true,true,50,true,1,0,0,1));
+        assertFalse(FormAssistPolicy.copyrightRowShape(true,true,false,50,true,1,1,0,1));
+        assertFalse(FormAssistPolicy.copyrightRowShape(true,true,false,50,true,1,0,1,1));
+        assertFalse(FormAssistPolicy.copyrightRowShape(false,true,false,50,true,1,0,0,1));
+        assertFalse(FormAssistPolicy.copyrightRowShape(true,false,false,50,true,1,0,0,1));
+        assertTrue(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,3,false,true,1,false,100,200));
+        assertTrue(FormAssistPolicy.copyrightRevealAllowed(true,false,0,0,0,3,false,true,1,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,1,0,3,false,true,1,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,1,false,true,1,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,7,3,false,true,1,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,3,false,true,2,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,3,false,true,1,true,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,3,true,true,1,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,3,false,false,1,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,3,false,true,1,false,200,200));
+        assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,true,0,2,3,3,false,true,1,false,100,200));
+    }
 }
