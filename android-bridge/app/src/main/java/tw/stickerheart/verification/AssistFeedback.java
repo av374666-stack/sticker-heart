@@ -33,6 +33,10 @@ final class AssistFeedback {
         LINE_LOGIN_REPEATED("LINE 再次要求登入；已停止本次自動續接，ZIP 與進度保留，不反覆登入"),
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
+        VISUAL_WAIT("已啟動限次本機視覺辨識；等待兩張全新官方管理頁畫面，尚未操作"),
+        VISUAL_BLOCKED("本機視覺證明不足或視窗改變；未重試點擊，ZIP 保留"),
+        VISUAL_PROVED("兩次畫面一致；等待重新核驗官方安全網址與前景，尚未操作"),
+        VISUAL_NEW_REQUESTED("已限次請求畫面唯一新增按鍵；等待類型頁，尚未建立或送審商品"),
         CACHE_FRESH_WAIT("Chrome 頁面結構過少；等待全新前景快照，未操作"),
         CACHE_FRESH_REQUESTED("已限次安排 Android 輔助快取重新讀取；不重新載入網站、不操作商品"),
         CACHE_FRESH_FAILED("Android 未提供同一 Chrome 視窗的新快照；未操作"),
@@ -128,11 +132,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="";
+    private String visualProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";visualProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -169,6 +174,11 @@ final class AssistFeedback {
         expire(now);
         if(active)probe+="\n快取補讀：原始管理 "+manager+"／舊商品 "+old+"／新增標籤 "+add+"；已用策略 "+attempts+"/2；本次新讀 "+(fresh?1:0);
     }
+    synchronized void visualProbe(int headings,int old,int adds,int previews,int pages,int footers,int conflicts,int frames,boolean valid,long now){
+        expire(now);
+        if(active)visualProbe="\n本機視覺：畫面 "+frames+"/2；管理 "+headings+"／舊商品 "+old+"／新增 "+adds
+            +"／預覽 "+previews+"／頁碼 "+pages+"／頁尾 "+footers+"／衝突 "+conflicts+"／證明 "+(valid?1:0);
+    }
     synchronized void formCacheProbe(int attempts,int pending,boolean fresh,long now){
         expire(now);
         if(active)probe+="\n表單快取補讀：已用策略 "+attempts+"/2；待新讀 "+pending+"；本次新讀 "+(fresh?1:0);
@@ -202,8 +212,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

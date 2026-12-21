@@ -1,0 +1,94 @@
+package tw.stickerheart.verification;
+
+import java.net.URI;
+import java.text.Normalizer;
+import java.util.List;
+import java.util.Locale;
+
+/** Pure, fail-closed evidence for opening ONLY the initial unsaved New page.
+ * OCR text is transient; only fixed counts and the unique label bounds leave this classifier. */
+final class VisualManagerProof {
+    private VisualManagerProof(){}
+    static boolean managerAddress(String address){
+        if(!FormAssistPolicy.official(address,true))return false;
+        try {
+            URI uri=URI.create(address.contains("://")?address:"https://"+address);
+            String p=uri.getPath(),q=uri.getRawQuery();
+            return uri.getRawFragment()==null&&(p.equals("/my")||p.equals("/my/")
+                ||p.matches("/my/[A-Za-z0-9_-]+/sticker/?"))
+                &&(q==null||q.equals("status=all"));
+        }catch(RuntimeException e){return false;}
+    }
+    static boolean eligible(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,int written,
+            boolean checkpoint,boolean approved,boolean batchNeedsManager,long now,long expiry){
+        return smart&&!verifyOnly&&pack==0&&navigation==0&&stage==0&&written==0&&!checkpoint
+            &&approved&&!batchNeedsManager&&now>=0&&now<expiry;
+    }
+    static final class Line {
+        final String text;
+        final int l,t,r,b;
+        Line(String text,int l,int t,int r,int b){this.text=text;this.l=l;this.t=t;this.r=r;this.b=b;}
+        boolean inside(int w,int h){return l>=0&&t>=0&&r>l&&b>t&&r<=w&&b<=h;}
+        int x(){return (l+r)/2;} int y(){return (t+b)/2;}
+    }
+    static final class Evidence {
+        final int headings,old,adds,previews,pages,footers,conflicts;
+        final int l,t,r,b;
+        final boolean valid;
+        Evidence(int headings,int old,int adds,int previews,int pages,int footers,int conflicts,Line add,boolean valid){
+            this.headings=headings;this.old=old;this.adds=adds;this.previews=previews;this.pages=pages;
+            this.footers=footers;this.conflicts=conflicts;this.valid=valid;
+            l=add==null?0:add.l;t=add==null?0:add.t;r=add==null?0:add.r;b=add==null?0:add.b;
+        }
+    }
+    private static String normalized(String text){
+        return Normalizer.normalize(text==null?"":text,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
+            .replaceAll("\\s+"," ").trim();
+    }
+    private static String compact(String text){return normalized(text).replace(" ","");}
+    private static boolean label(String s,String a,String b){return FormAssistPolicy.actionLabel(s,a,b);}
+    static boolean actionToken(String s){
+        return label(s,"新增","New")||label(s,"預覽","Preview")||label(s,"項目管理","Manage Items")||"1".equals(normalized(s));
+    }
+    static Evidence classify(List<Line> lines,int w,int h){
+        int headings=0,traffic=0,military=0,adds=0,previews=0,pages=0,footers=0,conflicts=0;
+        Line add=null,heading=null,oldA=null,oldB=null,previewA=null,previewB=null,page=null,footer=null;
+        if(lines==null||lines.size()>800||w<320||h<300)return new Evidence(0,0,0,0,0,0,1,null,false);
+        for(Line line:lines){
+            if(line==null||!line.inside(w,h)){conflicts++;continue;}
+            String s=normalized(line.text),c=compact(s);
+            if(s.isEmpty())continue;
+            for(int i=0;i<FormAssistPolicy.TITLES.length;i++)
+                if(c.contains(compact(FormAssistPolicy.TITLES[i]))||c.contains(compact(FormAssistPolicy.SERIES[i])))conflicts++;
+            if(FormAssistPolicy.detailMarker(s)!=0||label(s,"選擇商品類型","Select item type")
+                ||c.contains("密碼")||c.contains("password")||c.contains("登入")||c.contains("signin")||c.contains("login"))conflicts++;
+            if(label(s,"新增","New")){adds++;add=line;}
+            // A sidebar item is NOT the main heading. Actual positions are derived
+            // from the recognized labels, never a hardcoded coordinate for a tap.
+            if(label(s,"項目管理","Manage Items")&&line.x()>w/4){headings++;heading=line;}
+            String title=s.replaceFirst("\\s+nt\\s*\\$\\s*\\d+\\s*[~～]?\\s*$","");
+            if(FormAssistPolicy.knownTraffic(title)){traffic++;oldA=line;}
+            if(FormAssistPolicy.knownMilitary(title)){military++;oldB=line;}
+            if(label(s,"預覽","Preview")){previews++;if(previewA==null)previewA=line;else previewB=line;}
+            if(s.equals("1")&&line.x()>w/4){pages++;page=line;}
+            if(s.equals("line store")){footers++;footer=line;}
+            // Other numbered pagination buttons are incompatible with a complete two-card list.
+            if(s.matches("[2-9][0-9]*")&&line.x()>w/3&&line.x()<w*9/10)conflicts++;
+        }
+        boolean valid=conflicts==0&&adds==1&&headings==1&&traffic==1&&military==1&&previews==2&&pages==1&&footers==1
+            &&add.x()<heading.l&&add.y()<h/3&&heading.y()<h/3&&add.r<=w/3
+            &&oldA.x()>heading.l&&oldB.x()>heading.l&&oldA.y()>heading.b&&oldB.y()>heading.b
+            &&previewA.y()>Math.min(oldA.b,oldB.b)&&previewB.y()>Math.min(oldA.b,oldB.b)
+            &&page.y()>Math.max(previewA.b,previewB.b)&&footer.y()>page.b
+            &&Math.abs(oldA.y()-oldB.y())<h/10
+            &&Math.abs(previewA.x()-previewB.x())>w/5
+            &&Math.abs(oldA.x()-oldB.x())>w/5;
+        return new Evidence(headings,traffic+military,adds,previews,pages,footers,conflicts,add,valid);
+    }
+    static boolean stable(Evidence first,Evidence second,long firstAt,long secondAt,long now,long expiry){
+        return first!=null&&second!=null&&first.valid&&second.valid&&firstAt>=0&&secondAt-firstAt>=500
+            &&secondAt-firstAt<=16000&&now>=secondAt&&now-secondAt<=6000&&now<expiry
+            &&Math.abs(first.l-second.l)<=4&&Math.abs(first.t-second.t)<=4
+            &&Math.abs(first.r-second.r)<=4&&Math.abs(first.b-second.b)<=4;
+    }
+}

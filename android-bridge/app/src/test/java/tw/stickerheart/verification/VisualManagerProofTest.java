@@ -1,0 +1,61 @@
+package tw.stickerheart.verification;
+import org.junit.Test;
+import static org.junit.Assert.*;
+import java.util.ArrayList;
+import java.util.List;
+
+/** Synthetic OCR geometry based on the reported management screen; not a device capture. */
+public class VisualManagerProofTest {
+    private static VisualManagerProof.Line line(String s,int l,int t,int r,int b){
+        return new VisualManagerProof.Line(s,l,t,r,b);
+    }
+    private static List<VisualManagerProof.Line> manager(){
+        return new ArrayList<>(List.of(
+            line("項目管理",27,86,65,96),
+            line("項目管理",175,50,226,63),
+            line("+ 新增",65,49,96,60),
+            line("Sticker Heart - Traffic Life",251,142,374,153),
+            line("貼圖傳心 - 軍人日常篇",506,142,640,155),
+            line("預覽",210,216,232,225),line("預覽",454,216,476,225),
+            line("1",413,247,420,258),line("LINE STORE",280,571,320,579)));
+    }
+    private static VisualManagerProof.Evidence proof(List<VisualManagerProof.Line> lines){
+        return VisualManagerProof.classify(lines,674,1320);
+    }
+    @Test public void completeTwoCardList(){
+        VisualManagerProof.Evidence e=proof(manager());
+        assertTrue(e.valid);assertEquals(1,e.adds);assertEquals(2,e.old);
+        assertTrue(VisualManagerProof.stable(e,e,1000,2000,2500,10000));
+        assertFalse(VisualManagerProof.stable(e,e,1000,1300,1300,10000));
+        assertFalse(VisualManagerProof.stable(e,e,1000,2000,8001,10000));
+        assertFalse(VisualManagerProof.stable(e,e,1000,2000,2500,2500));
+    }
+    @Test public void conflictingOrIncompletePageMustNotTap(){
+        for(String bad:List.of("新增","Sticker Heart - Religious Traditions","宗教祭祀篇","密碼","選擇商品類型","貼圖詳細內容","2")){
+            List<VisualManagerProof.Line> lines=manager();lines.add(line(bad,330,300,420,314));
+            assertFalse(bad,proof(lines).valid);
+        }
+        for(int i=1;i<manager().size();i++){
+            List<VisualManagerProof.Line> lines=manager();lines.remove(i);
+            assertFalse("required "+i,proof(lines).valid);
+        }
+        List<VisualManagerProof.Line> lines=manager();lines.set(2,line("新增",75,49,106,60));
+        assertFalse(VisualManagerProof.stable(proof(manager()),proof(lines),1000,2000,2300,10000));
+    }
+    @Test public void scopeAndConsentAreNarrow(){
+        assertTrue(VisualManagerProof.managerAddress("https://creator.line.me/my/abc123/sticker/?status=all"));
+        assertTrue(VisualManagerProof.managerAddress("creator.line.me/my/"));
+        for(String bad:List.of("https://access.line.me/my/","https://creator.line.me.evil/my/","https://creator.line.me/my/a/stats/dashboard",
+            "https://creator.line.me/my/a/sticker/123","https://creator.line.me/my/a/sticker/?status=draft","https://creator.line.me/signup/line_auth",
+            "http://creator.line.me/my/","https://creator.line.me/my/#login"))assertFalse(bad,VisualManagerProof.managerAddress(bad));
+        assertTrue(VisualManagerProof.eligible(true,false,0,0,0,0,false,true,false,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,false,1,0,0,0,false,true,false,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,true,0,0,0,0,false,true,false,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,false,0,1,0,0,false,true,false,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,false,0,0,0,1,false,true,false,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,false,0,0,0,0,true,true,false,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,false,0,0,0,0,false,false,false,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,false,0,0,0,0,false,true,true,1000,2000));
+        assertFalse(VisualManagerProof.eligible(true,false,0,0,0,0,false,true,false,2000,2000));
+    }
+}

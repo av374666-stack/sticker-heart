@@ -297,7 +297,7 @@ public class MainActivity extends FragmentActivity {
         if(connection!=AssistConnectionState.READY){
             new android.app.AlertDialog.Builder(this)
                 .setTitle("一次啟用本機輔助")
-                .setMessage("開啟 StickerBridge 本機填表輔助後返回本頁。僅在您啟動指定任務後，五分鐘內辨識 Chrome 官方頁及系統選檔畫面；不讀取密碼、不傳送畫面、不自動送審。")
+                .setMessage("開啟 StickerBridge 本機填表輔助後返回本頁。僅在您啟動指定任務後，五分鐘內辨識 Chrome 官方頁及系統選檔畫面；不讀取密碼、不傳送畫面、不自動送審。智慧模式於已核驗官方管理頁時可限次在手機內辨識畫面，畫面不儲存。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("開啟權限設定",(d,w)->{
                     // Resume only the selection dialog on return, never an armed action.
@@ -338,7 +338,7 @@ public class MainActivity extends FragmentActivity {
         }
         new android.app.AlertDialog.Builder(this)
             .setTitle("連續智慧販售｜"+Integer.bitCount(requested)+" 套 "+total+" 張")
-            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。若 Chrome 停在原生首頁，限一次開啟 LINE 官方入口。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套。不代您接受條款或送審；中斷即保留進度。")
+            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。若 Chrome 停在原生首頁，限一次開啟 LINE 官方入口。僅當官方管理頁節點不足時，限次以本機影像辨識唯一新增按鍵；不保存或傳送影像。不代填登入資料。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套。不代您接受條款或送審；中斷即保留進度。")
             .setPositiveButton("啟動連續智慧販售",(d,w)->{
                 boolean resume=checkpoint.selected()==first;
                 if(!assistEnabled()||!LocalFormAssistService.armBatch(this,requested,first)){
@@ -381,7 +381,7 @@ public class MainActivity extends FragmentActivity {
         }
         android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this)
             .setTitle((resumed?"接續｜":"")+FormAssistPolicy.SERIES[pack])
-            .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助不會儲存、接受條款或送審。智慧模式若停在 Chrome 原生首頁，限一次開啟 LINE 官方入口。選取 ZIP 後，在原授權期限內只唯讀核對指定商品，不會再選檔。")
+            .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助不會儲存、接受條款或送審。智慧模式若停在 Chrome 原生首頁，限一次開啟 LINE 官方入口。智慧模式於官方管理頁節點不足時，限次本機影像辨識唯一新增；不保存或傳送影像。選取 ZIP 後，在原授權期限內只唯讀核對指定商品，不會再選檔。")
             .setNegativeButton("取消",null);
         if(smartMode){
             confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));

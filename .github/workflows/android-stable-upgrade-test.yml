@@ -81,6 +81,8 @@ jobs:
             adb install "$RUNNER_TEMP/stickerbridge-upgrade/test.apk"
             adb shell am instrument -w -e class 'tw.stickerheart.verification.StableUpgradeTest#writeBeforeUpdate' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/stickerbridge-upgrade/write.txt"
             grep -q 'OK (1 test)' "$RUNNER_TEMP/stickerbridge-upgrade/write.txt"
+            adb shell am instrument -w -e class 'tw.stickerheart.verification.VisualRecognitionDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/stickerbridge-upgrade/visual.txt"
+            grep -q 'OK (1 test)' "$RUNNER_TEMP/stickerbridge-upgrade/visual.txt"
             adb install -r "$RUNNER_TEMP/stickerbridge-upgrade/update.apk"
             adb shell dumpsys package tw.stickerheart.verification.stable | grep -q 'versionCode=102'
             adb shell am instrument -w -e class 'tw.stickerheart.verification.StableUpgradeTest#readAfterUpdate' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/stickerbridge-upgrade/read.txt"
