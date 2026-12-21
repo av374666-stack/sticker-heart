@@ -204,4 +204,16 @@ public class AssistFeedbackTest {
         f.visualGate(AssistFeedback.VisualGate.WINDOW,0,160);
         assertTrue(f.description(160).contains("前景視窗證明不足"));
     }
+    @org.junit.Test public void copyrightDiagnosticSurvivesTransitionWithoutAnyFieldText(){
+        AssistFeedback f=new AssistFeedback();f.start(100,1000);
+        f.copyrightProbe(3,2,1,1,1,0,false,true,true,false,110);
+        f.note(AssistFeedback.Step.COPYRIGHT_REVEAL,110);
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,120);
+        assertTrue(f.description(120).contains("版權續接：文字角色 3"));
+        assertTrue(f.description(120).contains("精確標籤 2"));
+        assertTrue(f.description(120).contains("呈現 1/1"));
+        assertTrue(f.description(120).contains("文件可捲動 1"));
+        f.start(150,1000);
+        assertFalse(f.description(150).contains("版權續接"));
+    }
 }

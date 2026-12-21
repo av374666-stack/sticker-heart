@@ -249,6 +249,18 @@ final class FormAssistPolicy {
         if(dh<=th)return false;
         return descMax==160||descCounter||descMulti||dh>=2*th;
     }
+    /** Official copyright notice (50 characters). Geometry supplements an
+     * exact exclusive row; character limits can only corroborate it. */
+    static boolean copyrightRowShape(boolean role,boolean compatible,boolean multiline,int max,boolean counter,
+            int aligned,int conflicting,int unmatched,int counterCount){
+        return role&&compatible&&!multiline&&(max==-1||max==50)&&(max==50||counter)
+            &&pairedRowLabels(aligned,conflicting,unmatched)&&counterCount>=0&&counterCount<=4&&counter==(counterCount>0);
+    }
+    static boolean copyrightRevealAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
+            int matching,boolean uncertain,boolean approved,int candidates,boolean used,long now,long expires){
+        return smart&&!verifyOnly&&validPack(pack)&&(stage==0||stage==2)&&(requested&~3)==0&&(matching&3)==3
+            &&!uncertain&&approved&&candidates==1&&!used&&now>=0&&now<expires;
+    }
     static boolean fieldFocusAllowed(boolean visible,boolean role,boolean writable,boolean focusAction,boolean alreadyFocused,boolean used,
             boolean uncertain,boolean approved,long now,long expires){
         return visible&&role&&!writable&&focusAction&&!alreadyFocused&&!used&&!uncertain&&approved&&now>=0&&now<expires;
@@ -558,7 +570,7 @@ final class FormAssistPolicy {
         switch(field) {
             case 0:return label.equals("標題")||label.equals("title")||label.equals("貼圖名稱")||label.equals("標題 english")||label.equals("title english");
             case 1:return label.equals("貼圖說明")||label.equals("description")||label.equals("sticker description")||label.equals("貼圖說明 english")||label.equals("description english")||label.equals("sticker description english");
-            case 2:return label.equals("版權")||label.equals("copyright");
+            case 2:return label.equals("版權")||label.equals("版權標記")||label.equals("copyright")||label.equals("copyright notice");
             default:return false;
         }
     }
