@@ -207,7 +207,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(tlsWebView!=null){tlsWebView.recycle();tlsWebView=null;}
     }
     private void resetTlsSession(){
-        clearVisualScope();visualAttempted=false;
+        clearVisualScope();visualAttempted=false;visualAttempts=0;visualRetryAddress=null;visualRetryWindow=-1;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;
@@ -486,8 +486,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
         if(visualInFlight){
-            if(visualScope!=null&&visualLive(visualScope)&&SystemClock.elapsedRealtime()<visualScope.deadline)return;
-            visualFailed();
+            if(visualScope!=null&&visualLive(visualScope)){
+                if(visualStillForeground(visualScope))return;
+                visualInterrupted(visualScope);
+            }else visualFailed();
         }
         busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
         AccessibilityNodeInfo root=null;
@@ -944,7 +946,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))note(AssistFeedback.Step.MANAGER_GEOMETRY_REJECTED);
         return true;
     }
-    // One optional, on-device, two-frame visual fallback per original arm.
+    // One optional, on-device, two-frame visual fallback; at most one fresh
+    // restart on interrupted foreground proof, never a repeated gesture.
     // It only opens the unsaved New page; all later writes/ZIP actions still
     // require their independent semantic proofs. No screenshot or OCR text is
     // saved, logged, transmitted, or exposed to MainActivity.
@@ -962,6 +965,11 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private VisualScope visualScope;
     private boolean visualAttempted,visualInFlight;
+    private int visualAttempts,visualRetryWindow=-1;
+    private String visualRetryAddress;
+    private void visualGate(AssistFeedback.VisualGate gate){
+        feedback.visualGate(gate,visualAttempts,SystemClock.elapsedRealtime());
+    }
     private void clearVisualScope(){visualScope=null;visualInFlight=false;}
     private boolean visualEligible(int pack){
         SaleCheckpoint state=new SaleCheckpoint(this);
@@ -978,7 +986,27 @@ public final class LocalFormAssistService extends AccessibilityService {
             &&visualLive(s)&&VisualManagerProof.stable(s.first,s.second,s.firstAt,s.secondAt,now,expires);
     }
     private void visualFailed(){
-        clearVisualScope();note(AssistFeedback.Step.VISUAL_BLOCKED);
+        clearVisualScope();visualGate(AssistFeedback.VisualGate.REJECTED);note(AssistFeedback.Step.VISUAL_BLOCKED);
+    }
+    private void visualInterrupted(VisualScope scope){
+        if(visualScope!=scope||scope==null)return;
+        long now=SystemClock.elapsedRealtime();
+        if(!VisualManagerProof.retryInterrupted(visualLive(scope),scope.pack==pending,visualAttempts,now,expires)){
+            visualFailed();return;
+        }
+        // No old image, bounds, evidence or gesture survives this transition.
+        // Restart requires the same official address/window and ALL ordinary
+        // preflight checks, with fresh frames, under the original expiry.
+        visualRetryWindow=scope.window;visualRetryAddress=scope.address;
+        clearVisualScope();visualAttempted=false;
+        visualGate(AssistFeedback.VisualGate.INTERRUPTED);
+        note(AssistFeedback.Step.VISUAL_RETRY_WAIT);
+    }
+    private boolean visualFrameReady(VisualScope scope){
+        if(visualScope!=scope)return false;
+        if(!visualLive(scope)){visualFailed();return false;}
+        if(!visualStillForeground(scope)){visualInterrupted(scope);return false;}
+        return true;
     }
     /** A fresh native URL, unique foreground app, exact default-display window,
      * and absence of overlays intersecting the document. Never use a global
@@ -1040,14 +1068,16 @@ public final class LocalFormAssistService extends AccessibilityService {
         return bounds!=null&&bounds.equals(scope.bounds);
     }
     private boolean recoverVisualManager(int total,int visible,int pack){
-        if(Build.VERSION.SDK_INT<34||!visualEligible(pack)||verifiedDocument==null
-            ||!VisualManagerProof.managerAddress(verifiedAddress)
-            ||!FormAssistPolicy.sparseCacheEvidence(total,visible,false,false,false))return false;
+        if(Build.VERSION.SDK_INT<34){visualGate(AssistFeedback.VisualGate.API);return false;}
+        if(!visualEligible(pack)||verifiedDocument==null){if(visualAttempts==0)visualGate(AssistFeedback.VisualGate.SCOPE);return false;}
+        if(!VisualManagerProof.managerAddress(verifiedAddress)){visualGate(AssistFeedback.VisualGate.ADDRESS);return false;}
+        if(!FormAssistPolicy.sparseCacheEvidence(total,visible,false,false,false)){visualGate(AssistFeedback.VisualGate.NOT_SPARSE);return false;}
         int window=verifiedDocument.getWindowId();Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
         long now=SystemClock.elapsedRealtime();
         if(visualScope!=null&&visualScope.second!=null){
             VisualScope s=visualScope;
-            boolean stable=visualReadyForTls(verifiedAddress,window,pack,now)&&viewport.equals(s.viewport)&&visualStillForeground(s);
+            if(!visualFrameReady(s))return false;
+            boolean stable=visualReadyForTls(verifiedAddress,window,pack,now)&&viewport.equals(s.viewport);
             if(!stable){visualFailed();return false;}
             int x=viewport.left+(s.second.l+s.second.r)/2,y=viewport.top+(s.second.t+s.second.b)/2;
             if(!viewport.contains(x,y)){visualFailed();return false;}
@@ -1057,16 +1087,21 @@ public final class LocalFormAssistService extends AccessibilityService {
             clearVisualScope();navigationStage=1;resetNavigationRecovery();navigationRetries=1;
             navigationRequestedAt=SystemClock.elapsedRealtime();
             Path p=new Path();p.moveTo(x,y);
+            visualGate(AssistFeedback.VisualGate.DISPATCHED);
             note(AssistFeedback.Step.VISUAL_NEW_REQUESTED);
             boolean requested=dispatchGesture(new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(p,0,65)).build(),null,null);
             if(!requested)note(AssistFeedback.Step.VISUAL_BLOCKED);
             return true;
         }
-        if(visualAttempted)return false;
+        if(visualAttempted||visualAttempts>=2){visualGate(AssistFeedback.VisualGate.EXHAUSTED);return false;}
+        if(visualRetryAddress!=null&&(!visualRetryAddress.equals(verifiedAddress)||visualRetryWindow!=window)){
+            visualGate(AssistFeedback.VisualGate.RETRY_SCOPE);return false;
+        }
         Rect bounds=visualWindow(window,verifiedAddress,viewport);
-        if(bounds==null)return false;
-        visualAttempted=true;visualInFlight=true;
+        if(bounds==null){visualGate(AssistFeedback.VisualGate.WINDOW);return false;}
+        visualAttempted=true;visualInFlight=true;visualAttempts++;
+        visualGate(AssistFeedback.VisualGate.CAPTURE);
         VisualScope scope=new VisualScope(window,pack,verifiedAddress,bounds,viewport,Math.min(expires,now+26000));
         visualScope=scope;
         note(AssistFeedback.Step.VISUAL_WAIT);
@@ -1075,18 +1110,18 @@ public final class LocalFormAssistService extends AccessibilityService {
         return true;
     }
     private void captureVisualFrame(VisualScope scope,boolean second){
-        if(Build.VERSION.SDK_INT<34||!visualStillForeground(scope)){if(visualScope==scope)visualFailed();return;}
+        if(Build.VERSION.SDK_INT<34||!visualFrameReady(scope))return;
         try{
             takeScreenshotOfWindow(scope.window,getMainExecutor(),new TakeScreenshotCallback(){
                 @Override public void onFailure(int errorCode){
-                    if(visualScope==scope){visualFailed();scheduleScan();}
+                    if(visualScope==scope){if(visualFrameReady(scope))visualFailed();scheduleScan();}
                 }
                 @Override public void onSuccess(ScreenshotResult result){
                     HardwareBuffer buffer=result.getHardwareBuffer();
                     Bitmap wrapped=null,software=null,scaled=null;
                     TextRecognizer recognizer=null;boolean issued=false;
                     try{
-                        if(!visualStillForeground(scope))return;
+                        if(!visualFrameReady(scope))return;
                         wrapped=Bitmap.wrapHardwareBuffer(buffer,result.getColorSpace());
                         if(wrapped==null||wrapped.getWidth()!=scope.bounds.width()||wrapped.getHeight()!=scope.bounds.height())return;
                         int left=scope.viewport.left-scope.bounds.left,top=scope.viewport.top-scope.bounds.top;
@@ -1104,7 +1139,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                         client.process(InputImage.fromBitmap(input,0)).addOnCompleteListener(getMainExecutor(),task->{
                             try{
                                 if(visualScope!=scope)return;
-                                if(!visualStillForeground(scope)||!task.isSuccessful()){visualFailed();return;}
+                                if(!visualFrameReady(scope))return;
+                                if(!task.isSuccessful()){visualFailed();return;}
                                 ArrayList<VisualManagerProof.Line> lines=new ArrayList<>();
                                 Rect suspect=null;int suspects=0,exactNew=0;
                                 for(Text.TextBlock block:task.getResult().getTextBlocks())for(Text.Line line:block.getLines()){
@@ -1129,7 +1165,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                                     VisualOcrRefinement.confirmNew(input,completeBox).addOnCompleteListener(getMainExecutor(),refined->{
                                         try{
                                             if(visualScope!=scope)return;
-                                            if(!visualStillForeground(scope)||!refined.isSuccessful()||!Boolean.TRUE.equals(refined.getResult())){
+                                            if(!visualFrameReady(scope))return;
+                                            if(!refined.isSuccessful()||!Boolean.TRUE.equals(refined.getResult())){
                                                 visualFailed();return;
                                             }
                                             for(int i=lines.size()-1;i>=0;i--)
@@ -1170,7 +1207,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }else{
             scope.second=evidence;scope.secondAt=now;visualInFlight=false;
             if(!VisualManagerProof.stable(scope.first,evidence,scope.firstAt,now,now,expires))visualFailed();
-            else note(AssistFeedback.Step.VISUAL_PROVED);
+            else {visualGate(AssistFeedback.VisualGate.PROVED);note(AssistFeedback.Step.VISUAL_PROVED);}
         }
     }
     private static void appendVisualLine(List<VisualManagerProof.Line> lines,String text,Rect box,int scale){

@@ -24,6 +24,11 @@ final class VisualManagerProof {
         return smart&&!verifyOnly&&pack==0&&navigation==0&&stage==0&&written==0&&!checkpoint
             &&approved&&!batchNeedsManager&&now>=0&&now<expiry;
     }
+    // A fresh pair is allowed once only when the original, undispatched
+    // visual proof lost foreground identity. A failed recognition cannot retry.
+    static boolean retryInterrupted(boolean stillEligible,boolean sameScope,int attempts,long now,long expiry){
+        return stillEligible&&sameScope&&attempts==1&&now>=0&&now<expiry;
+    }
     static final class Line {
         final String text;
         final int l,t,r,b;

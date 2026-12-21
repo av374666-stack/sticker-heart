@@ -34,6 +34,7 @@ final class AssistFeedback {
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
         VISUAL_WAIT("已啟動限次本機視覺辨識；等待兩張全新官方管理頁畫面，尚未操作"),
+        VISUAL_RETRY_WAIT("辨識期間前景已切換；已丟棄舊畫面，回到同一官方頁後限一次重新辨識，尚未操作"),
         VISUAL_BLOCKED("本機視覺證明不足或視窗改變；未重試點擊，ZIP 保留"),
         VISUAL_PROVED("兩次畫面一致；等待重新核驗官方安全網址與前景，尚未操作"),
         VISUAL_NEW_REQUESTED("已限次請求畫面唯一新增按鍵；等待類型頁，尚未建立或送審商品"),
@@ -132,12 +133,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="";
-    private String visualProbe="";
+    private String visualProbe="",visualGate="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";visualProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";visualProbe="";visualGate="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -173,6 +174,18 @@ final class AssistFeedback {
     synchronized void cacheProbe(int manager,int old,int add,int attempts,boolean fresh,long now){
         expire(now);
         if(active)probe+="\n快取補讀：原始管理 "+manager+"／舊商品 "+old+"／新增標籤 "+add+"；已用策略 "+attempts+"/2；本次新讀 "+(fresh?1:0);
+    }
+    enum VisualGate {
+        API("系統版本"), SCOPE("非原始任務範圍"), ADDRESS("官方管理網址未核對"),
+        NOT_SPARSE("原生結構已有資訊"), WINDOW("前景視窗證明不足"), RETRY_SCOPE("等待原視窗"),
+        EXHAUSTED("辨識次數已用完"), CAPTURE("本機辨識中"), INTERRUPTED("前景改變，丟棄舊畫面"),
+        REJECTED("辨識未通過"), PROVED("兩張畫面已核對"), DISPATCHED("已請求唯一新增");
+        final String label;
+        VisualGate(String label){this.label=label;}
+    }
+    synchronized void visualGate(VisualGate gate,int attempts,long now){
+        expire(now);
+        if(active&&gate!=null)visualGate="\n本機視覺續接："+gate.label+"；已開始 "+Math.max(0,Math.min(2,attempts))+"/2";
     }
     synchronized void visualProbe(int headings,int old,int adds,int previews,int pages,int footers,int conflicts,int frames,boolean valid,long now){
         expire(now);
@@ -217,8 +230,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

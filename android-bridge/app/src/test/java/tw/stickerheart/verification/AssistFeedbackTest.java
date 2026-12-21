@@ -191,4 +191,17 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("雙欄原生核對"));
     }
+    @org.junit.Test public void visualGateSurvivesWindowTransitionAndClearsOnNextArm(){
+        AssistFeedback f=new AssistFeedback();f.start(100,1000);
+        f.visualGate(AssistFeedback.VisualGate.INTERRUPTED,1,110);
+        f.note(AssistFeedback.Step.VISUAL_RETRY_WAIT,110);
+        f.note(AssistFeedback.Step.WINDOW_TRANSITION,120);
+        f.clearProbe(120);
+        assertTrue(f.description(120).contains("前景改變，丟棄舊畫面"));
+        assertTrue(f.description(120).contains("已開始 1/2"));
+        f.start(150,1000);
+        assertFalse(f.description(150).contains("本機視覺續接"));
+        f.visualGate(AssistFeedback.VisualGate.WINDOW,0,160);
+        assertTrue(f.description(160).contains("前景視窗證明不足"));
+    }
 }
