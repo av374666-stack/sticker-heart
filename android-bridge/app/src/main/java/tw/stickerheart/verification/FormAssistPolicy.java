@@ -30,6 +30,35 @@ final class FormAssistPolicy {
         if(resume)return BrowserRoute.BLOCK;
         return chromeAvailable?BrowserRoute.CHROME_OFFICIAL:BrowserRoute.MANUAL_OFFICIAL;
     }
+    // Native Chrome New Tab Page IDs from Chromium's Android NTP layout.
+    // Two distinct marker families are required; no generic Google text or web
+    // page content is ever enough to request an official entry.
+    static int chromeHomeMarker(String id){
+        if("com.android.chrome:id/search_box".equals(id)||"com.android.chrome:id/search_box_text".equals(id)
+            ||"com.android.chrome:id/composeplate_view".equals(id))return 1;
+        if("com.android.chrome:id/ntp_content".equals(id)||"com.android.chrome:id/search_provider_logo".equals(id)
+            ||"com.android.chrome:id/logo_container_view".equals(id)||"com.android.chrome:id/mv_tiles_layout".equals(id))return 2;
+        return 0;
+    }
+    static boolean chromeHomeAddress(String address){
+        return address==null||"chrome://newtab/".equals(address)||"chrome://newtab".equals(address)
+            ||"chrome-native://newtab/".equals(address)||"chrome-native://newtab".equals(address)
+            ||"Search or type URL".equals(address)||"Search Google or type a URL".equals(address)
+            ||"搜尋或輸入網址".equals(address)||"搜尋 Google 或輸入網址".equals(address)
+            ||"搜尋 Google...".equals(address)||"搜尋 Google…".equals(address);
+    }
+    static boolean chromeHomeSurface(String address,int nativeMarkers,boolean focusedInput,boolean liveWeb,boolean foreground){
+        return chromeHomeAddress(address)&&nativeMarkers==3&&!focusedInput&&!liveWeb&&foreground;
+    }
+    // At most one fixed entry dispatch before any official page/navigation,
+    // write or upload, within the ORIGINAL user-authorized interval.
+    static boolean chromeHomeEntryAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,
+            int fillRequested,boolean batchNeedsManager,boolean closed,boolean uncertain,boolean approved,
+            boolean sameWindow,long first,long now,long expires){
+        return smart&&!verifyOnly&&validPack(pack)&&navigation==0&&stage==0&&fillRequested==0
+            &&!batchNeedsManager&&!closed&&!uncertain&&approved&&sameWindow
+            &&first>=0&&now>=first&&now-first>=1500&&now<expires;
+    }
     static boolean waitForOwnerLogin(boolean verifyOnly,int navigation,int stage){
         // Never replay a navigation/picker/write already requested. Before any
         // write or navigation, wait read-only within the existing consent.

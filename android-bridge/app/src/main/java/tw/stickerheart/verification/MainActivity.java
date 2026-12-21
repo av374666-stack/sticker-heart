@@ -320,7 +320,7 @@ public class MainActivity extends FragmentActivity {
         }
         new android.app.AlertDialog.Builder(this)
             .setTitle("連續智慧販售｜"+Integer.bitCount(requested)+" 套 "+total+" 張")
-            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套。不代您接受條款或送審；中斷即保留進度。")
+            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。若 Chrome 停在原生首頁，限一次開啟 LINE 官方入口。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套。不代您接受條款或送審；中斷即保留進度。")
             .setPositiveButton("啟動連續智慧販售",(d,w)->{
                 boolean resume=checkpoint.selected()==first;
                 if(!assistEnabled()||!LocalFormAssistService.armBatch(this,requested,first)){
@@ -363,7 +363,7 @@ public class MainActivity extends FragmentActivity {
         }
         android.app.AlertDialog.Builder confirm=new android.app.AlertDialog.Builder(this)
             .setTitle((resumed?"接續｜":"")+FormAssistPolicy.SERIES[pack])
-            .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助不會儲存、接受條款或送審。智慧模式選取 ZIP 後，在原授權期限內只唯讀核對指定商品，不會再選檔。")
+            .setMessage(FormAssistPolicy.TITLES[pack]+"\n"+FormAssistPolicy.DESCRIPTIONS[pack]+"\n"+FormAssistPolicy.COPYRIGHT+"\n"+FormAssistPolicy.COUNTS[pack]+" 張；建議售價 NT$42 起。請核對內容與官方商品。輔助不會儲存、接受條款或送審。智慧模式若停在 Chrome 原生首頁，限一次開啟 LINE 官方入口。選取 ZIP 後，在原授權期限內只唯讀核對指定商品，不會再選檔。")
             .setNegativeButton("取消",null);
         if(smartMode){
             confirm.setPositiveButton("啟動智慧販售輔助",(x,y)->startAssist(pack,true,true));
