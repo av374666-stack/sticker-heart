@@ -154,4 +154,14 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("表單補辨識"));
     }
+    @Test public void cacheProbeShowsOnlyCountsAndDoesNotClaimNavigation(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.cacheProbe(0,0,0,1,true,200);
+        f.note(AssistFeedback.Step.CACHE_FRESH_REQUESTED,210);
+        assertTrue(f.description(211).contains("原始管理 0／舊商品 0／新增標籤 0"));
+        assertTrue(f.description(211).contains("本次新讀 1"));
+        assertTrue(f.description(211).contains("不操作商品"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("快取補讀"));
+    }
 }
