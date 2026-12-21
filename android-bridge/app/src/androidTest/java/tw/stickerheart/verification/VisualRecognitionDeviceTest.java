@@ -6,6 +6,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Rect;
 import android.graphics.Typeface;
 import java.util.Locale;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -41,16 +42,20 @@ public final class VisualRecognitionDeviceTest {
         try{
             Text result=Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap,0)),45,TimeUnit.SECONDS);
             boolean heading=false,add=false,traffic=false;
+            Rect suspect=null;int suspects=0;
             for(Text.TextBlock block:result.getTextBlocks())for(Text.Line line:block.getLines()){
                 heading|=VisualManagerProof.managerHeading(line.getText());
                 add|=VisualManagerProof.newLabel(line.getText());
-                traffic|=FormAssistPolicy.knownTraffic(line.getText());
+                traffic|=VisualManagerProof.trafficTitle(line.getText());
+                if(VisualManagerProof.suspiciousNewDuplicate(line.getText())){suspects++;suspect=line.getBoundingBox();}
             }
             // This diagnostic contains only the above synthetic fixture, not
             // a real page, user data, screenshot, or credentials.
             String actual="Synthetic OCR: "+result.getText();
             assertTrue("Missing exact manager heading: "+actual,heading);
-            assertTrue("Missing exact New label: "+actual,add);
+            if(!add&&suspects==1&&suspect!=null)
+                add=Tasks.await(VisualOcrRefinement.confirmNew(bitmap,suspect),45,TimeUnit.SECONDS);
+            assertTrue("Missing exact New label after bounded crop: "+actual+" box="+suspect,add);
             assertTrue("Missing exact traffic title: "+actual,traffic);
         }finally{recognizer.close();bitmap.recycle();}
     }

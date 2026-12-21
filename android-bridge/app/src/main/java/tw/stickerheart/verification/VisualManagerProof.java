@@ -61,6 +61,18 @@ final class VisualManagerProof {
         String compact=n.replace(" ","");
         return compact.equals(a)||(a.equals("新增")&&compact.equals("+新增"));
     }
+    static boolean suspiciousNewDuplicate(String s){
+        // Only a specifically observed duplicated final glyph can request a
+        // separate tightly cropped model pass; it is NEVER an action label.
+        String compact=normalized(s).replace(" ","");
+        return compact.equals("新增增")||compact.equals("+新增增");
+    }
+    static boolean refinementGeometry(int width,int height){
+        return height>=10&&height<=240&&width>=height&&width*10<=height*29;
+    }
+    static boolean trafficTitle(String s){
+        return FormAssistPolicy.knownTraffic(normalized(s).replaceAll("\\s*-\\s*"," - "));
+    }
     static boolean managerHeading(String s){return label(s,"項目管理","Manage Items");}
     static boolean newLabel(String s){return label(s,"新增","New");}
     static boolean actionToken(String s){
@@ -74,6 +86,7 @@ final class VisualManagerProof {
             if(line==null||!line.inside(w,h)){conflicts++;continue;}
             String s=normalized(line.text),c=compact(s);
             if(s.isEmpty())continue;
+            if(suspiciousNewDuplicate(s))conflicts++;
             for(int i=0;i<FormAssistPolicy.TITLES.length;i++)
                 if(c.contains(compact(FormAssistPolicy.TITLES[i]))||c.contains(compact(FormAssistPolicy.SERIES[i])))conflicts++;
             if((FormAssistPolicy.detailMarker(s)!=0||FormAssistPolicy.detailMarker(c)!=0)||label(s,"選擇商品類型","Select item type")
@@ -83,7 +96,7 @@ final class VisualManagerProof {
             // from the recognized labels, never a hardcoded coordinate for a tap.
             if(label(s,"項目管理","Manage Items")&&line.x()>w/4){headings++;heading=line;}
             String title=s.replaceFirst("\\s+nt\\s*\\$\\s*\\d+\\s*[~～]?\\s*$","");
-            if(FormAssistPolicy.knownTraffic(title)){traffic++;oldA=line;}
+            if(trafficTitle(title)){traffic++;oldA=line;}
             if(FormAssistPolicy.knownMilitary(title)){military++;oldB=line;}
             if(label(s,"預覽","Preview")){previews++;if(previewA==null)previewA=line;else previewB=line;}
             if(s.equals("1")&&line.x()>w/4){pages++;page=line;}

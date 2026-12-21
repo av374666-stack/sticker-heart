@@ -1106,26 +1106,40 @@ public final class LocalFormAssistService extends AccessibilityService {
                                 if(visualScope!=scope)return;
                                 if(!visualStillForeground(scope)||!task.isSuccessful()){visualFailed();return;}
                                 ArrayList<VisualManagerProof.Line> lines=new ArrayList<>();
+                                Rect suspect=null;int suspects=0,exactNew=0;
                                 for(Text.TextBlock block:task.getResult().getTextBlocks())for(Text.Line line:block.getLines()){
                                     appendVisualLine(lines,line.getText(),line.getBoundingBox(),factor);
+                                    if(VisualManagerProof.suspiciousNewDuplicate(line.getText())){
+                                        suspects++;suspect=line.getBoundingBox();
+                                    }
+                                    if(VisualManagerProof.newLabel(line.getText()))exactNew++;
                                     // Combined rows may contain individual exact action labels;
                                     // never duplicate a line already recognized as a token.
-                                    if(!VisualManagerProof.actionToken(line.getText()))
-                                        for(Text.Element element:line.getElements())if(VisualManagerProof.actionToken(element.getText()))
+                                    if(!VisualManagerProof.actionToken(line.getText())&&!VisualManagerProof.suspiciousNewDuplicate(line.getText()))
+                                        for(Text.Element element:line.getElements())if(VisualManagerProof.actionToken(element.getText())){
                                             appendVisualLine(lines,element.getText(),element.getBoundingBox(),factor);
+                                            if(VisualManagerProof.newLabel(element.getText()))exactNew++;
+                                        }
                                 }
-                                VisualManagerProof.Evidence evidence=VisualManagerProof.classify(lines,w,h);
-                                long now=SystemClock.elapsedRealtime();
-                                feedback.visualProbe(evidence.headings,evidence.old,evidence.adds,evidence.previews,
-                                    evidence.pages,evidence.footers,evidence.conflicts,second?2:1,evidence.valid,now);
-                                if(!evidence.valid){visualFailed();return;}
-                                if(!second){scope.first=evidence;scope.firstAt=now;
-                                    scanHandler.postDelayed(()->captureVisualFrame(scope,true),900);
-                                }else{
-                                    scope.second=evidence;scope.secondAt=now;visualInFlight=false;
-                                    if(!VisualManagerProof.stable(scope.first,evidence,scope.firstAt,now,now,expires))visualFailed();
-                                    else note(AssistFeedback.Step.VISUAL_PROVED);
-                                }
+                                if(suspects>0){
+                                    if(suspects!=1||exactNew!=0||suspect==null){visualFailed();return;}
+                                    final Rect completeBox=new Rect(suspect);
+                                    // An isolated second recognition of the WHOLE label is
+                                    // mandatory. Duplicate-looking text alone grants nothing.
+                                    VisualOcrRefinement.confirmNew(input,completeBox).addOnCompleteListener(getMainExecutor(),refined->{
+                                        try{
+                                            if(visualScope!=scope)return;
+                                            if(!visualStillForeground(scope)||!refined.isSuccessful()||!Boolean.TRUE.equals(refined.getResult())){
+                                                visualFailed();return;
+                                            }
+                                            for(int i=lines.size()-1;i>=0;i--)
+                                                if(VisualManagerProof.suspiciousNewDuplicate(lines.get(i).text))lines.remove(i);
+                                            appendVisualLine(lines,"新增",completeBox,factor);
+                                            finishVisualEvidence(scope,second,lines,w,h);
+                                        }catch(RuntimeException ignored){if(visualScope==scope)visualFailed();}
+                                        finally{if((visualScope==scope&&!visualInFlight)||visualScope==null)scheduleScan();}
+                                    });
+                                }else finishVisualEvidence(scope,second,lines,w,h);
                             }catch(RuntimeException ignored){if(visualScope==scope)visualFailed();}
                             finally{input.recycle();client.close();if((visualScope==scope&&!visualInFlight)||visualScope==null)scheduleScan();}
                         });
@@ -1144,6 +1158,20 @@ public final class LocalFormAssistService extends AccessibilityService {
                 }
             });
         }catch(RuntimeException ignored){if(visualScope==scope){visualFailed();scheduleScan();}}
+    }
+    private void finishVisualEvidence(VisualScope scope,boolean second,List<VisualManagerProof.Line> lines,int w,int h){
+        VisualManagerProof.Evidence evidence=VisualManagerProof.classify(lines,w,h);
+        long now=SystemClock.elapsedRealtime();
+        feedback.visualProbe(evidence.headings,evidence.old,evidence.adds,evidence.previews,
+            evidence.pages,evidence.footers,evidence.conflicts,second?2:1,evidence.valid,now);
+        if(!evidence.valid){visualFailed();return;}
+        if(!second){scope.first=evidence;scope.firstAt=now;
+            scanHandler.postDelayed(()->captureVisualFrame(scope,true),900);
+        }else{
+            scope.second=evidence;scope.secondAt=now;visualInFlight=false;
+            if(!VisualManagerProof.stable(scope.first,evidence,scope.firstAt,now,now,expires))visualFailed();
+            else note(AssistFeedback.Step.VISUAL_PROVED);
+        }
     }
     private static void appendVisualLine(List<VisualManagerProof.Line> lines,String text,Rect box,int scale){
         if(box!=null&&lines.size()<=800)

@@ -55,6 +55,19 @@ public class VisualManagerProofTest {
         lines.add(line("登录密 码",330,300,420,314));
         assertFalse(proof(lines).valid);
     }
+    @Test public void repeatedGlyphNeverAuthorizesTapWithoutRefinement(){
+        assertTrue(VisualManagerProof.suspiciousNewDuplicate("新增増"));
+        assertFalse(VisualManagerProof.newLabel("新增増"));
+        assertFalse(VisualManagerProof.suspiciousNewDuplicate("新增加"));
+        assertFalse(VisualManagerProof.suspiciousNewDuplicate("新增商品"));
+        assertTrue(VisualManagerProof.refinementGeometry(160,70));
+        assertFalse(VisualManagerProof.refinementGeometry(240,70));
+        assertTrue(VisualManagerProof.trafficTitle("Sticker Heart- Traffic Life"));
+        assertFalse(VisualManagerProof.trafficTitle("Sticker Heart- Traffic Life Extra"));
+        List<VisualManagerProof.Line> lines=manager();lines.set(2,line("新增増",65,49,96,60));
+        assertFalse(proof(lines).valid);
+        lines.add(line("新增",65,49,96,60));assertFalse(proof(lines).valid);
+    }
     @Test public void scopeAndConsentAreNarrow(){
         assertTrue(VisualManagerProof.managerAddress("https://creator.line.me/my/abc123/sticker/?status=all"));
         assertTrue(VisualManagerProof.managerAddress("creator.line.me/my/"));
