@@ -223,6 +223,32 @@ final class FormAssistPolicy {
         return smart&&!verifyOnly&&formReadbackBit(pack,requested)!=0&&(stage==0||stage==2)&&!uncertain&&approved
             &&trustedDocument&&attempt>=0&&attempt<2&&now>=0&&now<expires;
     }
+    /** For Chrome's exact desktop form when both visible native writable
+     * inputs survive, but duplicated labels and one omitted counter prevent
+     * the stricter individual shape proof. Never infer a field by order. */
+    static boolean pairedRowLabel(int ll,int lt,int lr,int lb,int fl,int ft,int fr,int fb){
+        return ll<lr&&lt<lb&&fl<fr&&ft<fb
+            &&(long)ll+lr<(long)fl*2
+            &&(long)lt+lb>=(long)ft*2&&(long)lt+lb<=(long)fb*2;
+    }
+    static boolean pairedRowLabels(int own,int competing,int unmatched){
+        return own>=1&&own<=4&&competing==0&&unmatched==0;
+    }
+    static boolean pairedVisibleShape(boolean titleWritable,boolean descWritable,boolean titleMulti,boolean descMulti,
+            int titleMax,int descMax,boolean titleCounter,boolean descCounter,
+            int tl,int tt,int tr,int tb,int dl,int dt,int dr,int db){
+        if(!titleWritable||!descWritable||titleMulti
+            ||(titleMax!=-1&&titleMax!=40)||(descMax!=-1&&descMax!=160)
+            ||(titleMax!=40&&!titleCounter)
+            ||tl>=tr||tt>=tb||dl>=dr||dt>=db||tb>dt)return false;
+        // Both exact labels must independently locate their own native input.
+        // These shape checks only corroborate the association, not pick fields.
+        long tw=(long)tr-tl,dw=(long)dr-dl,th=(long)tb-tt,dh=(long)db-dt;
+        long tolerance=Math.max(2,Math.min(tw,dw)/8);
+        if(Math.abs((long)tl-dl)>tolerance||Math.abs(tw-dw)>tolerance)return false;
+        if(dh<=th)return false;
+        return descMax==160||descCounter||descMulti||dh>=2*th;
+    }
     static boolean fieldFocusAllowed(boolean visible,boolean role,boolean writable,boolean focusAction,boolean alreadyFocused,boolean used,
             boolean uncertain,boolean approved,long now,long expires){
         return visible&&role&&!writable&&focusAction&&!alreadyFocused&&!used&&!uncertain&&approved&&now>=0&&now<expires;
