@@ -164,6 +164,15 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("快取補讀"));
     }
+    @Test public void formCacheProbeSeparatesScheduledReadFromTextWrite(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.formCacheProbe(1,2,false,200);
+        f.note(AssistFeedback.Step.FORM_CACHE_RECHECK,210);
+        assertTrue(f.description(211).contains("表單快取補讀：已用策略 1/2；待新讀 2；本次新讀 0"));
+        assertTrue(f.description(211).contains("不重複填寫"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("表單快取補讀"));
+    }
     @Test public void structureProbeExplainsMissingRolesWithoutSavingText(){
         AssistFeedback f=new AssistFeedback();f.start(100,10000);
         f.formStructureProbe(250,2,0,0,2,2,1,1,1,1,1,1,true,200);

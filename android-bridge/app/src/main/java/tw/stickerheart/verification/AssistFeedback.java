@@ -169,6 +169,10 @@ final class AssistFeedback {
         expire(now);
         if(active)probe+="\n快取補讀：原始管理 "+manager+"／舊商品 "+old+"／新增標籤 "+add+"；已用策略 "+attempts+"/2；本次新讀 "+(fresh?1:0);
     }
+    synchronized void formCacheProbe(int attempts,int pending,boolean fresh,long now){
+        expire(now);
+        if(active)probe+="\n表單快取補讀：已用策略 "+attempts+"/2；待新讀 "+pending+"；本次新讀 "+(fresh?1:0);
+    }
     synchronized void formStructureProbe(int total,int roles,int editable,int settable,int visible,int bounds,
             int title,int description,int limit40,int limit160,int counter40,int counter160,boolean fresh,long now){
         expire(now);
