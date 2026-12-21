@@ -86,6 +86,8 @@ final class AssistFeedback {
         CONNECTION_LOST("本機輔助連線已失效；已停止，素材仍保留"),
         FIELDS("找不到三個唯一可填欄位；未操作"),
         FILL_AMBIGUOUS("官方欄位對應不唯一；不填入任何其他欄位"),
+        FORM_CACHE_RECHECK("官方表單欄位尚未完整呈現；限次重新擷取 Android 快照，不重複填寫"),
+        FIELD_FOCUS_REQUESTED("已限次聚焦唯一已核對的欄位；等待新的可寫入證明，尚未填寫"),
         FIELD_GEOMETRY_WAIT("已辨識兩個欄位的精確標籤及字數計數；等待第二次安全核對，尚未填寫"),
         FIELD_GEOMETRY_BLOCKED("已辨識欄位結構但未取得即時可見／前景證明；未填寫"),
         FIELD_GEOMETRY_REVEAL("已限次請求呈現唯一欄位；等待全新安全快照，尚未填寫"),
@@ -166,6 +168,12 @@ final class AssistFeedback {
     synchronized void cacheProbe(int manager,int old,int add,int attempts,boolean fresh,long now){
         expire(now);
         if(active)probe+="\n快取補讀：原始管理 "+manager+"／舊商品 "+old+"／新增標籤 "+add+"；已用策略 "+attempts+"/2；本次新讀 "+(fresh?1:0);
+    }
+    synchronized void formStructureProbe(int total,int roles,int editable,int settable,int visible,int bounds,
+            int title,int description,int limit40,int limit160,int counter40,int counter160,boolean fresh,long now){
+        expire(now);
+        if(active)probe+="\n欄位結構：節點 "+total+"／文字角色 "+roles+"／編輯 "+editable+"／可設定 "+settable+"／可見 "+visible+"／範圍 "+bounds
+            +"；標籤 "+title+"/"+description+"；字數限制 "+limit40+"/"+limit160+"；空白計數 "+counter40+"/"+counter160+"；本次新讀 "+(fresh?1:0);
     }
     synchronized void geometryFormProbe(boolean pair,boolean titleVisible,boolean descriptionVisible,long now){
         expire(now);

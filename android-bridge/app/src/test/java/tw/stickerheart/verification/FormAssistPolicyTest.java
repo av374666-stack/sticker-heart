@@ -410,4 +410,36 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.sparseFreshReadAllowed(1,1,12,12,2,10000,10000,300000));
   assertFalse(FormAssistPolicy.sparseFreshReadAllowed(1,1,12,12,2,10000,12000,10000));
  }
+ @Test public void formRoleRecoveryDoesNotGuessFromPosition(){
+  assertTrue(FormAssistPolicy.fieldRoleShape(0,true,true,false,40,false));
+  assertTrue(FormAssistPolicy.fieldRoleShape(1,true,true,false,160,false));
+  assertTrue(FormAssistPolicy.fieldRoleShape(1,true,true,false,-1,true));
+  assertFalse(FormAssistPolicy.fieldRoleShape(1,true,true,false,-1,false));
+  assertFalse(FormAssistPolicy.fieldRoleShape(0,true,true,true,40,true));
+  assertFalse(FormAssistPolicy.fieldRoleShape(0,true,true,false,160,true));
+  assertFalse(FormAssistPolicy.fieldRoleShape(0,false,true,false,40,true));
+  assertFalse(FormAssistPolicy.fieldRoleShape(0,true,false,false,40,true));
+  assertTrue(FormAssistPolicy.fieldLabelAligned(170,435,300,449,286,434,500,450));
+  assertFalse(FormAssistPolicy.fieldLabelAligned(170,466,300,480,286,434,500,450));
+  assertFalse(FormAssistPolicy.fieldLabelAligned(300,435,380,449,286,434,500,450));
+  assertTrue(FormAssistPolicy.fieldCounterAligned(286,434,500,450,480,437,528,447));
+  assertFalse(FormAssistPolicy.fieldCounterAligned(286,434,500,450,480,483,528,495));
+  assertFalse(FormAssistPolicy.fieldCounterAligned(286,434,500,450,280,437,300,447));
+ }
+ @Test public void formCacheAndNativeFocusDoNotReplayWrites(){
+  assertTrue(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,0,0,false,true,0,true,100,1600,300000));
+  assertTrue(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,false,true,1,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,1,1,false,true,0,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,true,true,0,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,false,true,2,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,false,true,1,true,100,300000,300000));
+  assertTrue(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,false,false,false,true,100,200));
+  assertFalse(FormAssistPolicy.fieldFocusAllowed(false,true,false,true,false,false,false,true,100,200));
+  assertFalse(FormAssistPolicy.fieldFocusAllowed(true,false,false,true,false,false,false,true,100,200));
+  assertFalse(FormAssistPolicy.fieldFocusAllowed(true,true,true,true,false,false,false,true,100,200));
+  assertFalse(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,true,false,false,true,100,200));
+  assertFalse(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,false,true,false,true,100,200));
+  assertFalse(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,false,false,true,true,100,200));
+  assertFalse(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,false,false,false,true,200,200));
+ }
 }

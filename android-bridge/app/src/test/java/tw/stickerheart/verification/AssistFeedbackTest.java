@@ -164,4 +164,14 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("快取補讀"));
     }
+    @Test public void structureProbeExplainsMissingRolesWithoutSavingText(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.formStructureProbe(250,2,0,0,2,2,1,1,1,1,1,1,true,200);
+        f.note(AssistFeedback.Step.FIELD_FOCUS_REQUESTED,210);
+        assertTrue(f.description(211).contains("文字角色 2／編輯 0／可設定 0"));
+        assertTrue(f.description(211).contains("標籤 1/1"));
+        assertTrue(f.description(211).contains("尚未填寫"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("欄位結構"));
+    }
 }
