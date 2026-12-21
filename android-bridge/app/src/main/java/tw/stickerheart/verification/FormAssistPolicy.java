@@ -479,6 +479,15 @@ final class FormAssistPolicy {
         return scheduledPhase!=0&&scheduledPhase==currentPhase&&scheduledWindow>=0&&scheduledWindow==currentWindow
             &&remaining>0&&remaining<=2&&now>=0&&now<deadline&&now<expires;
     }
+    // Cache recapture is a read-only operation. Require the original exact
+    // URL and current trusted origin BEFORE spending a bounded read. Explicit
+    // HTTPS or a direct native secure indicator is enough only when there is
+    // no unfinished native proof exchange. The recapture itself is rechecked.
+    static boolean cacheReadPreflight(String scheduledAddress,String currentAddress,boolean pendingProof,
+            boolean matchingProof,boolean positive,boolean negative){
+        return scheduledAddress!=null&&scheduledAddress.equals(currentAddress)&&!negative
+            &&(pendingProof?matchingProof&&official(currentAddress,true):official(currentAddress,positive));
+    }
     static boolean managerListStable(int evidence,boolean sameWindowPackPhase,long since,long now,long expires){
         return evidence>0&&sameWindowPackPhase&&since>=0&&now>=since&&now-since>=1500&&now<expires;
     }

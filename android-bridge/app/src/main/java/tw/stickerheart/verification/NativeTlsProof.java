@@ -17,10 +17,15 @@ final class NativeTlsProof {
         if(verified||consumed||expired(now))return false;
         verified=true;deadline=Math.min(now+3500,consent);return true;
     }
-    boolean consume(String address,int window,int pack,int navigation,int stage,boolean sameWebView,long now){
-        if(consumed)return false;
-        consumed=true;
-        return verified&&!expired(now)&&sameWebView&&this.address.equals(address)&&this.window==window
+    // Preflight is read-only. It is never sufficient to authorize a web action;
+    // the independently recaptured document must still consume this proof.
+    boolean matches(String address,int window,int pack,int navigation,int stage,boolean sameWebView,long now){
+        return !consumed&&verified&&!expired(now)&&sameWebView&&this.address.equals(address)&&this.window==window
             &&this.pack==pack&&this.navigation==navigation&&this.stage==stage;
+    }
+    boolean consume(String address,int window,int pack,int navigation,int stage,boolean sameWebView,long now){
+        boolean allowed=matches(address,window,pack,navigation,stage,sameWebView,now);
+        consumed=true;
+        return allowed;
     }
 }

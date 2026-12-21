@@ -143,15 +143,17 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int treeRecoveryMask,unknownWindow=-1,unknownPhase;
     private long unknownSince;
     private boolean unknownSeenThisScan;
-    // Only volatile per-arm counts and window IDs. No DOM content or credentials
+    // Only volatile per-arm counts, window IDs and the exact already-verified
+    // native address during the bounded recovery. No DOM content or credentials
     // are stored in the cache recovery state.
     private int cacheRecoveryFirstMask,cacheRecoverySecondMask,formCacheFirstMask,formCacheSecondMask;
     private boolean cachePendingForm;
+    private String cachePendingAddress,verifiedAddress;
     private int fieldFocusMask;
     private int cachePendingPhase,cachePendingWindow=-1,cachePendingMode,cachePendingReads;
     private long cacheReadNext,cacheReadDeadline,cacheCaptureDeadline;
     private boolean cacheDisabledThisScan,cacheFreshThisScan;
-    private void clearCacheSchedule(){cachePendingPhase=0;cachePendingWindow=-1;cachePendingMode=0;cachePendingReads=0;cachePendingForm=false;cacheReadNext=0;cacheReadDeadline=0;}
+    private void clearCacheSchedule(){cachePendingPhase=0;cachePendingWindow=-1;cachePendingMode=0;cachePendingReads=0;cachePendingForm=false;cachePendingAddress=null;cacheReadNext=0;cacheReadDeadline=0;}
     private void restoreCaptureCache(){
         if(cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33){
             try{setCacheEnabled(true);}catch(RuntimeException ignored){}
@@ -311,6 +313,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(attempt==0)cacheRecoveryFirstMask|=phase;else cacheRecoverySecondMask|=phase;
         clearCacheSchedule();
         cachePendingPhase=phase;cachePendingWindow=window;cachePendingMode=attempt+1;cachePendingReads=2;
+        cachePendingAddress=verifiedAddress;
         cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+12000);
         feedback.cacheProbe(rawManager,rawOld,rawNew,attempt+1,cacheFreshThisScan,now);
         note(AssistFeedback.Step.CACHE_FRESH_REQUESTED);
@@ -337,23 +340,34 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(attempt==0)formCacheFirstMask|=phase;else formCacheSecondMask|=phase;
         clearCacheSchedule();
         cachePendingForm=true;cachePendingPhase=phase;cachePendingWindow=window;cachePendingMode=attempt+1;cachePendingReads=2;
+        cachePendingAddress=verifiedAddress;
         cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+12000);
         feedback.formCacheProbe(attempt+1,cachePendingReads,cacheFreshThisScan,now);
         note(AssistFeedback.Step.FORM_CACHE_RECHECK);return true;
     }
-    private AccessibilityNodeInfo freshScheduledRoot(AccessibilityNodeInfo prior,int pack){
-        if(cachePendingReads<=0)return prior;
-        long now=SystemClock.elapsedRealtime();
-        int phase=cachePendingForm?FormAssistPolicy.formReadbackBit(pack,fillRequestedMask):FormAssistPolicy.treeRecoveryBit(pack,navigationStage),window=prior.getWindowId();
+    private boolean scheduledReadInScope(int pack,int window,long now){
+        int phase=cachePendingForm?FormAssistPolicy.formReadbackBit(pack,fillRequestedMask):FormAssistPolicy.treeRecoveryBit(pack,navigationStage);
         boolean stageAllowed=cachePendingForm?(stage==0||stage==2):(stage==0&&fillRequestedMask==0);
         if(Build.VERSION.SDK_INT<33||!FormAssistPolicy.sparseFreshReadAllowed(cachePendingPhase,phase,cachePendingWindow,window,
                 cachePendingReads,now,cacheReadDeadline,expires)||!stageAllowed||!smart||verifyOnly){
-            clearCacheSchedule();return prior;
+            clearCacheSchedule();return false;
         }
-        if(now<cacheReadNext){prior.recycle();return null;}
+        return true;
+    }
+    private boolean scheduledReadPreflight(List<AccessibilityNodeInfo> nodes,String address,int window,int pack,long now){
+        int security=nativeSecurityFlags(nodes);
+        boolean proofMatches=false;
+        if(tlsProof!=null&&tlsProof.verified()){
+            AccessibilityNodeInfo web=uniqueWebView(nodes);
+            proofMatches=tlsProof.matches(address,window,pack,navigationStage,stage,
+                web!=null&&tlsWebView!=null&&tlsWebView.equals(web),now);
+        }
+        return FormAssistPolicy.cacheReadPreflight(cachePendingAddress,address,tlsProof!=null,
+            proofMatches,(security&1)!=0,(security&2)!=0);
+    }
+    private AccessibilityNodeInfo freshScheduledRoot(int window,long now){
         int mode=cachePendingMode;
         cachePendingReads--;cacheReadNext=now+1500;
-        prior.recycle();
         try{
             if(!clearCache()){clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return null;}
             if(mode==2){
@@ -474,17 +488,41 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,upload&&stage==1)){
                 root.recycle();resetTlsProof();clearNavigationObservation();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
             }
-            // A native TLS menu/panel is not the web document for which
-            // a fresh cache read was scheduled. Do not spend bounded reads
-            // while the proof exchange is unfinished.
-            if(FormAssistPolicy.CHROME.equals(name)&&cachePendingReads>0&&(tlsProof==null||tlsProof.verified())){
-                root=freshScheduledRoot(root,pack);
-                if(root==null)return;
-            }
             truncated=false;
             scanParents.clear();
             collect(root,nodes,0,null);
             if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
+            // Preflight the existing native address/security before spending a
+            // bounded fresh read. A panel opening/closing, absent proof, or
+            // different URL must use the existing origin verification path.
+            // Every recaptured tree still goes through that path independently.
+            if(FormAssistPolicy.CHROME.equals(name)&&cachePendingReads>0){
+                long captureNow=SystemClock.elapsedRealtime();
+                int window=root.getWindowId();
+                // A native panel may have its own window; do not invalidate the
+                // original read schedule or count a read while exchanging proof.
+                if(tlsProof==null||tlsProof.verified()){
+                    String addressBefore=chromeAddress(nodes);
+                    // A verified panel can be closing; the prior proof must
+                    // match the returned native address and live document.
+                    if(addressBefore!=null&&scheduledReadInScope(pack,window,captureNow)){
+                        if(cachePendingAddress==null||!cachePendingAddress.equals(addressBefore)&&FormAssistPolicy.official(addressBefore,true)){
+                            clearCacheSchedule();
+                        }else if(scheduledReadPreflight(nodes,addressBefore,window,pack,captureNow)){
+                            if(captureNow<cacheReadNext)return;
+                            for(AccessibilityNodeInfo node:nodes)node.recycle();
+                            nodes.clear();scanParents.clear();
+                            root=freshScheduledRoot(window,captureNow);
+                            if(root==null)return;
+                            truncated=false;collect(root,nodes,0,null);
+                            if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
+                            if(!addressBefore.equals(chromeAddress(nodes))){
+                                clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return;
+                            }
+                        }
+                    }
+                }
+            }
             if(!FormAssistPolicy.CHROME.equals(name)){resetTlsProof();clearNavigationObservation();pick(nodes,pack);return;}
             if(stage==1){
                 if(SystemClock.elapsedRealtime()>=pickerDeadline)finish(AssistFeedback.Step.EXPIRED);
@@ -523,15 +561,9 @@ public final class LocalFormAssistService extends AccessibilityService {
             // Open. It grants no trust to the eventual web surface.
             if(tlsProof==null&&recoverChromeHome(root,nodes,address,pack,now))return;
             if(address==null){note(tlsProof!=null?AssistFeedback.Step.TLS_RETURN_WAIT:homeEntryDispatched?AssistFeedback.Step.CHROME_HOME_ENTRY:AssistFeedback.Step.URL_UNAVAILABLE);return;}
-            boolean secure=false,negative=false;
-            for(AccessibilityNodeInfo n:nodes) {
-                String id=n.getViewIdResourceName();
-                if(!statusId(id)&&!"com.android.chrome:id/location_bar_verbose_status".equals(id))continue;
-                if(!nativeChrome(n))continue;
-                secure|=positiveTls(n);
-                negative|=negativeTls(n);
-            }
-            if(negative){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+            int nativeSecurity=nativeSecurityFlags(nodes);
+            boolean secure=(nativeSecurity&1)!=0;
+            if((nativeSecurity&2)!=0){finish(AssistFeedback.Step.TLS_REJECTED);return;}
             AccessibilityNodeInfo web=null;
             if(tlsProof!=null){
                 web=uniqueWebView(nodes);
@@ -552,6 +584,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(web==null)web=uniqueWebView(nodes);
             if(web==null){explainWebRoot();return;}
             verifiedDocument=web;
+            verifiedAddress=address;
             ArrayList<AccessibilityNodeInfo> pageNodes=new ArrayList<>();
             for(AccessibilityNodeInfo n:nodes)if(snapshotWithin(n,web)
                 &&FormAssistPolicy.CHROME.equals(value(n.getPackageName())))pageNodes.add(n);
@@ -600,7 +633,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                     return;
                 }
                 if((stage==0||stage==2)&&!details&&!stickers&&FormAssistPolicy.partialDetailsSurface(markers)){
-                    if(!recoverFormReadback(pack,true)&&!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.FORM_PARTIAL);
+                    if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true)&&!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.FORM_PARTIAL);
                     return;
                 }
                 if(stage==0&&!details&&!stickers&&navigate(pageNodes,pack))return;
@@ -614,7 +647,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {restoreCaptureCache();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {restoreCaptureCache();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
      * Not a web click, not a typed URL, never a login replay or a draft reload. */
@@ -1358,6 +1391,17 @@ public final class LocalFormAssistService extends AccessibilityService {
             ||"com.android.chrome:id/location_bar_status_icon_view".equals(id)
             ||"com.android.chrome:id/location_bar_status".equals(id)
             ||"com.android.chrome:id/location_bar_icon".equals(id);
+    }
+    private static int nativeSecurityFlags(List<AccessibilityNodeInfo> nodes){
+        int flags=0;
+        for(AccessibilityNodeInfo n:nodes){
+            String id=n.getViewIdResourceName();
+            if(!statusId(id)&&!"com.android.chrome:id/location_bar_verbose_status".equals(id))continue;
+            if(!nativeChrome(n))continue;
+            if(positiveTls(n))flags|=1;
+            if(negativeTls(n))flags|=2;
+        }
+        return flags;
     }
     private static boolean positiveTls(AccessibilityNodeInfo n){
         return FormAssistPolicy.secureLabel(value(n.getText()))||FormAssistPolicy.secureLabel(value(n.getContentDescription()));

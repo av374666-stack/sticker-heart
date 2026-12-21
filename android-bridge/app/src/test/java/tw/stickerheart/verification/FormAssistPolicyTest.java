@@ -414,6 +414,20 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.sparseFreshReadAllowed(1,1,12,12,2,10000,10000,300000));
   assertFalse(FormAssistPolicy.sparseFreshReadAllowed(1,1,12,12,2,10000,12000,10000));
  }
+ @Test public void cachePreflightDoesNotSpendReadsOnNativePanelsOrChangedAddresses(){
+  String url="creator.line.me/my";
+  assertTrue(FormAssistPolicy.cacheReadPreflight(url,url,false,false,true,false));
+  assertTrue(FormAssistPolicy.cacheReadPreflight("https://creator.line.me/my","https://creator.line.me/my",false,false,false,false));
+  assertFalse(FormAssistPolicy.cacheReadPreflight(url,url,false,false,false,false));
+  assertFalse(FormAssistPolicy.cacheReadPreflight(url,url,true,false,true,false));
+  assertTrue(FormAssistPolicy.cacheReadPreflight(url,url,true,true,false,false));
+  assertFalse(FormAssistPolicy.cacheReadPreflight(url,url,true,true,true,true));
+  assertFalse(FormAssistPolicy.cacheReadPreflight(url,"creator.line.me/new",false,false,true,false));
+  assertFalse(FormAssistPolicy.cacheReadPreflight(url,null,true,true,true,false));
+  assertFalse(FormAssistPolicy.cacheReadPreflight(null,url,false,false,true,false));
+  assertFalse(FormAssistPolicy.cacheReadPreflight("https://access.line.me","https://access.line.me",true,true,true,false));
+  assertFalse(FormAssistPolicy.cacheReadPreflight("http://creator.line.me/my","http://creator.line.me/my",false,false,true,false));
+ }
  @Test public void formRoleRecoveryDoesNotGuessFromPosition(){
   assertTrue(FormAssistPolicy.fieldRoleShape(0,true,true,false,40,false));
   assertTrue(FormAssistPolicy.fieldRoleShape(1,true,true,false,160,false));
