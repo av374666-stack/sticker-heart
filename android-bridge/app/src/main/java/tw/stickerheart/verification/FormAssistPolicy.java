@@ -218,10 +218,10 @@ final class FormAssistPolicy {
             &&(long)counterLeft+counterRight>=(long)fieldLeft+fieldRight
             &&counterBottom>fieldTop&&counterTop<fieldBottom;
     }
-    static boolean formCacheRecoveryAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
-            boolean uncertain,boolean approved,int attempt,boolean same,long since,long now,long expires){
+    static boolean formCacheScheduleAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
+            boolean uncertain,boolean approved,boolean trustedDocument,int attempt,long now,long expires){
         return smart&&!verifyOnly&&formReadbackBit(pack,requested)!=0&&(stage==0||stage==2)&&!uncertain&&approved
-            &&attempt>=0&&attempt<2&&same&&since>=0&&now>=since&&now-since>=1500&&now<expires;
+            &&trustedDocument&&attempt>=0&&attempt<2&&now>=0&&now<expires;
     }
     static boolean fieldFocusAllowed(boolean visible,boolean role,boolean writable,boolean focusAction,boolean alreadyFocused,boolean used,
             boolean uncertain,boolean approved,long now,long expires){
@@ -465,10 +465,14 @@ final class FormAssistPolicy {
     static boolean sparseCacheEvidence(int total,int visible,boolean manager,boolean chooser,boolean existing){
         return total>=20&&visible>0&&visible<=total/4&&!manager&&!chooser&&!existing;
     }
-    static boolean sparseCacheRecoveryAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,int requested,
-            boolean uncertain,boolean approved,boolean evidence,int attempt,boolean same,long since,long now,long expires){
+    // Schedule a read-only recapture on the first independently trusted
+    // sparse sample. Waiting for a second stale sample can deadlock on TLS
+    // panel transitions. This NEVER grants page/action proof; the recapture
+    // is later bound to the original window, stage, pack and original expiry.
+    static boolean sparseCacheScheduleAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,int requested,
+            boolean uncertain,boolean approved,boolean evidence,boolean trustedDocument,int attempt,long now,long expires){
         return smart&&!verifyOnly&&treeRecoveryBit(pack,navigation)!=0&&stage==0&&requested==0&&!uncertain&&approved
-            &&evidence&&attempt>=0&&attempt<2&&same&&since>=0&&now>=since&&now-since>=1500&&now<expires;
+            &&evidence&&trustedDocument&&attempt>=0&&attempt<2&&now>=0&&now<expires;
     }
     static boolean sparseFreshReadAllowed(int scheduledPhase,int currentPhase,int scheduledWindow,int currentWindow,
             int remaining,long now,long deadline,long expires){

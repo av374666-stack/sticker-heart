@@ -145,13 +145,12 @@ public final class LocalFormAssistService extends AccessibilityService {
     private boolean unknownSeenThisScan;
     // Only volatile per-arm counts and window IDs. No DOM content or credentials
     // are stored in the cache recovery state.
-    private int cacheRecoveryFirstMask,cacheRecoverySecondMask,formCacheFirstMask,formCacheSecondMask,cacheObservedWindow=-1,cacheObservedPhase;
-    private boolean cacheObservedForm,cachePendingForm;
+    private int cacheRecoveryFirstMask,cacheRecoverySecondMask,formCacheFirstMask,formCacheSecondMask;
+    private boolean cachePendingForm;
     private int fieldFocusMask;
     private int cachePendingPhase,cachePendingWindow=-1,cachePendingMode,cachePendingReads;
-    private long cacheObservedSince,cacheReadNext,cacheReadDeadline,cacheCaptureDeadline;
-    private boolean cacheSeenThisScan,cacheDisabledThisScan,cacheFreshThisScan;
-    private void clearCacheObservation(){cacheObservedWindow=-1;cacheObservedPhase=0;cacheObservedSince=0;cacheObservedForm=false;}
+    private long cacheReadNext,cacheReadDeadline,cacheCaptureDeadline;
+    private boolean cacheDisabledThisScan,cacheFreshThisScan;
     private void clearCacheSchedule(){cachePendingPhase=0;cachePendingWindow=-1;cachePendingMode=0;cachePendingReads=0;cachePendingForm=false;cacheReadNext=0;cacheReadDeadline=0;}
     private void restoreCaptureCache(){
         if(cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33){
@@ -200,7 +199,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private void resetTlsSession(){
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
-        restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheObservation();clearCacheSchedule();
+        restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;
         homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
@@ -293,25 +292,27 @@ public final class LocalFormAssistService extends AccessibilityService {
             military|=FormAssistPolicy.knownMilitary(t)||FormAssistPolicy.knownMilitary(d);
         }
         rawOld=(traffic?1:0)+(military?1:0);
-        feedback.cacheProbe(rawManager,rawOld,rawNew,attempt,cacheFreshThisScan,now);
         // Do not replace an in-flight scheduled second read. Those reads are
         // spaced apart so the ordinary manager stability proof can succeed.
         if(!cachePendingForm&&cachePendingPhase==phase&&cachePendingWindow==window&&cachePendingReads>0&&now<cacheReadDeadline){
-            cacheSeenThisScan=true;note(AssistFeedback.Step.CACHE_FRESH_WAIT);return true;
-        }
-        if(attempt>=2)return false;
-        cacheSeenThisScan=true;
-        boolean same=!cacheObservedForm&&cacheObservedWindow==window&&cacheObservedPhase==phase;
-        if(!same){cacheObservedWindow=window;cacheObservedPhase=phase;cacheObservedForm=false;cacheObservedSince=now;note(AssistFeedback.Step.CACHE_FRESH_WAIT);return true;}
-        SaleCheckpoint state=new SaleCheckpoint(this);
-        if(!FormAssistPolicy.sparseCacheRecoveryAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
-                state.uncertain(pack)||state.observed(pack),approved(this,pack),evidence,attempt,same,cacheObservedSince,now,expires)){
+            feedback.cacheProbe(rawManager,rawOld,rawNew,attempt,cacheFreshThisScan,now);
             note(AssistFeedback.Step.CACHE_FRESH_WAIT);return true;
         }
+        if(attempt>=2){feedback.cacheProbe(rawManager,rawOld,rawNew,attempt,cacheFreshThisScan,now);return false;}
+        // A read-only cache refresh does not need a second OLD snapshot.
+        // TLS or foreground transitions can interrupt that accumulation. The
+        // scheduled root still must match the current Chrome window/pack/phase;
+        // all new snapshots independently re-prove origin and control identity.
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.sparseCacheScheduleAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                state.uncertain(pack)||state.observed(pack),approved(this,pack),evidence,verifiedDocument!=null,attempt,now,expires)){
+            feedback.cacheProbe(rawManager,rawOld,rawNew,attempt,cacheFreshThisScan,now);return false;
+        }
         if(attempt==0)cacheRecoveryFirstMask|=phase;else cacheRecoverySecondMask|=phase;
-        clearCacheObservation();clearCacheSchedule();
+        clearCacheSchedule();
         cachePendingPhase=phase;cachePendingWindow=window;cachePendingMode=attempt+1;cachePendingReads=2;
         cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+12000);
+        feedback.cacheProbe(rawManager,rawOld,rawNew,attempt+1,cacheFreshThisScan,now);
         note(AssistFeedback.Step.CACHE_FRESH_REQUESTED);
         return true;
     }
@@ -326,19 +327,18 @@ public final class LocalFormAssistService extends AccessibilityService {
         int attempt=(formCacheFirstMask&phase)==0?0:(formCacheSecondMask&phase)==0?1:2;
         long now=SystemClock.elapsedRealtime();
         if(cachePendingForm&&cachePendingPhase==phase&&cachePendingWindow==window&&cachePendingReads>0&&now<cacheReadDeadline){
-            cacheSeenThisScan=true;note(AssistFeedback.Step.FORM_CACHE_RECHECK);return true;
+            feedback.formCacheProbe(attempt,cachePendingReads,cacheFreshThisScan,now);
+            note(AssistFeedback.Step.FORM_CACHE_RECHECK);return true;
         }
-        if(attempt>=2)return false;
-        cacheSeenThisScan=true;
-        boolean same=cacheObservedForm&&cacheObservedWindow==window&&cacheObservedPhase==phase;
-        if(!same){cacheObservedForm=true;cacheObservedWindow=window;cacheObservedPhase=phase;cacheObservedSince=now;note(AssistFeedback.Step.FORM_CACHE_RECHECK);return true;}
+        if(attempt>=2){feedback.formCacheProbe(attempt,0,cacheFreshThisScan,now);return false;}
         SaleCheckpoint checkpoint=new SaleCheckpoint(this);
-        if(!FormAssistPolicy.formCacheRecoveryAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,
-                checkpoint.uncertain(pack)||checkpoint.observed(pack),approved(this,pack),attempt,same,cacheObservedSince,now,expires))return false;
+        if(!FormAssistPolicy.formCacheScheduleAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,
+                checkpoint.uncertain(pack)||checkpoint.observed(pack),approved(this,pack),verifiedDocument!=null,attempt,now,expires))return false;
         if(attempt==0)formCacheFirstMask|=phase;else formCacheSecondMask|=phase;
-        clearCacheObservation();clearCacheSchedule();
+        clearCacheSchedule();
         cachePendingForm=true;cachePendingPhase=phase;cachePendingWindow=window;cachePendingMode=attempt+1;cachePendingReads=2;
         cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+12000);
+        feedback.formCacheProbe(attempt+1,cachePendingReads,cacheFreshThisScan,now);
         note(AssistFeedback.Step.FORM_CACHE_RECHECK);return true;
     }
     private AccessibilityNodeInfo freshScheduledRoot(AccessibilityNodeInfo prior,int pack){
@@ -461,7 +461,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
-        busy=true;cacheSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
+        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -474,7 +474,10 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,upload&&stage==1)){
                 root.recycle();resetTlsProof();clearNavigationObservation();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
             }
-            if(FormAssistPolicy.CHROME.equals(name)&&cachePendingReads>0){
+            // A native TLS menu/panel is not the web document for which
+            // a fresh cache read was scheduled. Do not spend bounded reads
+            // while the proof exchange is unfinished.
+            if(FormAssistPolicy.CHROME.equals(name)&&cachePendingReads>0&&(tlsProof==null||tlsProof.verified())){
                 root=freshScheduledRoot(root,pack);
                 if(root==null)return;
             }
@@ -611,7 +614,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {restoreCaptureCache();if(!cacheSeenThisScan)clearCacheObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {restoreCaptureCache();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
      * Not a web click, not a typed URL, never a login replay or a draft reload. */

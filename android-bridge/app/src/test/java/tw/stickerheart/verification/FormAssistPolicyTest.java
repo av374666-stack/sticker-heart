@@ -391,15 +391,19 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.sparseCacheEvidence(250,19,false,true,false));
   assertFalse(FormAssistPolicy.sparseCacheEvidence(250,19,false,false,true));
   assertFalse(FormAssistPolicy.sparseCacheEvidence(250,100,false,false,false));
-  assertTrue(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,0,false,true,true,0,true,100,1600,300000));
-  assertTrue(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,0,false,true,true,1,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,0,false,true,true,2,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,1,0,false,true,true,0,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,1,false,true,true,0,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,0,true,true,true,0,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,0,false,false,true,0,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,0,false,true,true,0,false,100,1600,300000));
-  assertFalse(FormAssistPolicy.sparseCacheRecoveryAllowed(true,false,0,0,0,0,false,true,true,0,true,100,300000,300000));
+  assertTrue(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,true,0,1600,300000));
+  assertTrue(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,true,0,100,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,false,0,100,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,true,0,0,0,0,false,true,true,true,0,100,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,true,0,-1,300000));
+  assertTrue(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,true,1,1600,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,true,2,1600,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,1,0,false,true,true,true,0,1600,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,1,false,true,true,true,0,1600,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,true,true,true,true,0,1600,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,false,true,true,0,1600,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,false,0,1600,300000));
+  assertFalse(FormAssistPolicy.sparseCacheScheduleAllowed(true,false,0,0,0,0,false,true,true,true,0,300000,300000));
  }
  @Test public void freshCacheReadNeverUsesAnotherWindowOrPhase(){
   assertTrue(FormAssistPolicy.sparseFreshReadAllowed(1,1,12,12,2,100,10000,300000));
@@ -427,12 +431,16 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.fieldCounterAligned(286,434,500,450,280,437,300,447));
  }
  @Test public void formCacheAndNativeFocusDoNotReplayWrites(){
-  assertTrue(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,0,0,false,true,0,true,100,1600,300000));
-  assertTrue(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,false,true,1,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,1,1,false,true,0,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,true,true,0,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,false,true,2,true,100,1600,300000));
-  assertFalse(FormAssistPolicy.formCacheRecoveryAllowed(true,false,0,2,1,false,true,1,true,100,300000,300000));
+  assertTrue(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,0,0,false,true,true,0,1600,300000));
+  assertTrue(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,0,0,false,true,true,0,100,300000));
+  assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,0,0,false,true,false,0,100,300000));
+  assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,0,0,false,true,true,0,-1,300000));
+  assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,0,0,false,false,true,0,100,300000));
+  assertTrue(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,1,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,1,1,false,true,true,0,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,true,true,true,0,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,2,1600,300000));
+  assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,1,300000,300000));
   assertTrue(FormAssistPolicy.fieldFocusAllowed(true,true,false,true,false,false,false,true,100,200));
   assertFalse(FormAssistPolicy.fieldFocusAllowed(false,true,false,true,false,false,false,true,100,200));
   assertFalse(FormAssistPolicy.fieldFocusAllowed(true,false,false,true,false,false,false,true,100,200));
