@@ -53,6 +53,9 @@ final class AssistFeedback {
         REVIEW_OBSERVED("已辨識指定商品顯示等待審核或審核中；非官方回執，禁止重送"),
         CHECKPOINT_ERROR("無法保存安全續接紀錄；未操作"),
         NAV_WAIT("等待官方頁面轉換；不重複點擊"),
+        CHOOSER_DIRECT_WAIT("已辨識唯一貼圖類型頁；等待同一 Chrome 視窗再次安全核對，未操作"),
+        CHOOSER_DIRECT_REQUESTED("已請求唯一貼圖選項的安全短觸；等待正式詳細表單，尚未填寫或送審"),
+        CHOOSER_PROOF_TIMEOUT("貼圖選項的連續安全核驗逾時；未觸控，ZIP 與續接紀錄保留"),
         CHOOSER_WAIT("已請求新增，等待唯一貼圖類型頁；尚未填表"),
         DETAILS_WAIT("已請求貼圖類型，等待貼圖詳細表單；尚未填表"),
         NEW_STILL_MANAGER("新增請求後仍是項目管理頁；核對後最多重試一次"),
@@ -128,11 +131,13 @@ final class AssistFeedback {
             "；表單標記 "+formMarkers;
     }
     synchronized void windowProbe(int windows,int matches,boolean app,boolean display,boolean active,boolean focused,
-            boolean root,boolean touchable,int otherApps,int overlaps,int competing,long now){
+            boolean root,boolean touchable,int otherApps,int overlaps,int competing,int phase,int subtreeCount,int conflicts,
+            boolean allowed,long now){
         expire(now);
-        if(active)windowProbe="\n視窗核驗：視窗 "+windows+"／相符 "+matches+"；應用 "+(app?1:0)+"／主螢幕 "+(display?1:0)
+        if(this.active)windowProbe="\n視窗核驗：視窗 "+windows+"／相符 "+matches+"；應用 "+(app?1:0)+"／主螢幕 "+(display?1:0)
             +"；活動 "+(active?1:0)+"／焦點 "+(focused?1:0)+"；根相符 "+(root?1:0)+"／可觸點 "+(touchable?1:0)
-            +"；其他前景 "+otherApps+"／遮擋 "+overlaps+"／其他控制 "+competing;
+            +"；其他前景 "+otherApps+"／遮擋 "+overlaps+"／其他控制 "+competing
+            +"；導航 "+phase+"／控制節點 "+subtreeCount+"／衝突 "+conflicts+"；本次證明 "+(allowed?"通過":"未通過");
     }
     synchronized void finish(Step next,long now) {
         expire(now);

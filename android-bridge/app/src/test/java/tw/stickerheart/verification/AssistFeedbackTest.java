@@ -106,6 +106,20 @@ public class AssistFeedbackTest {
         f.note(AssistFeedback.Step.LINE_LOGIN_WAIT,1000);
         assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
     }
+    @Test public void snapshotWindowResultReportsAllGateInputsAndVerdict(){
+        AssistFeedback f=new AssistFeedback();f.start(100,1000);
+        f.windowProbe(3,1,true,true,true,true,true,true,0,0,0,2,2,0,true,200);
+        f.note(AssistFeedback.Step.CHOOSER_DIRECT_REQUESTED,210);
+        assertTrue(f.description(211).contains("導航 2／控制節點 2／衝突 0；本次證明 通過"));
+        assertTrue(f.description(211).contains("尚未填寫或送審"));
+        f.windowProbe(3,1,true,true,false,false,false,true,0,0,0,2,2,0,false,220);
+        f.note(AssistFeedback.Step.NAV_TAP_WINDOW,230);
+        assertTrue(f.description(231).contains("活動 0／焦點 0；根相符 0"));
+        // A null/transition window must replace an older successful diagnostic.
+        f.windowProbe(0,0,false,false,false,false,false,false,0,0,0,2,2,0,false,240);
+        assertTrue(f.description(241).contains("視窗 0／相符 0"));
+        assertTrue(f.description(241).contains("本次證明 未通過"));
+    }
     @Test public void probeOnlyReportsCountsAndResetsWithNewConsent(){
         AssistFeedback f=new AssistFeedback();
         f.start(100,1000);
