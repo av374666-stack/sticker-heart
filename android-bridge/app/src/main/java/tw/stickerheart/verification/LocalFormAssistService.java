@@ -141,6 +141,10 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int treeRecoveryMask,unknownWindow=-1,unknownPhase;
     private long unknownSince;
     private boolean unknownSeenThisScan;
+    private int fieldGeometryWindow=-1,fieldGeometryPack=-1,fieldGeometryMask=-1,fieldGeometryKey,fieldRevealMask;
+    private long fieldGeometrySince;
+    private boolean fieldGeometrySeenThisScan;
+    private void clearFieldGeometry(){fieldGeometryWindow=-1;fieldGeometryPack=-1;fieldGeometryMask=-1;fieldGeometryKey=0;fieldGeometrySince=0;}
     private int geometryWindow=-1,geometryPack=-1,geometryControl;
     private final Rect geometryBounds=new Rect();
     private long geometrySince;
@@ -178,7 +182,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private void resetTlsSession(){
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
-        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();
+        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;
         homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
         formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();
@@ -336,7 +340,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
-        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
+        busy=true;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -482,7 +486,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
      * Not a web click, not a typed URL, never a login replay or a draft reload. */
@@ -1541,6 +1545,111 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(Build.VERSION.SDK_INT>=26 && n.isShowingHintText())return "";
         return value(n.getText());
     }
+    private static final class GeometryField {
+        final AccessibilityNodeInfo input,label,counter;
+        final Rect box,labelBox,counterBox;
+        GeometryField(AccessibilityNodeInfo i,AccessibilityNodeInfo l,AccessibilityNodeInfo c,Rect b,Rect lb,Rect cb){
+            input=i;label=l;counter=c;box=new Rect(b);labelBox=new Rect(lb);counterBox=new Rect(cb);
+        }
+        int key(){return java.util.Objects.hash(input,label,counter,box,labelBox,counterBox);}
+    }
+    private boolean exactFieldMetadata(AccessibilityNodeInfo n,int type,List<AccessibilityNodeInfo> nodes){
+        String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"",lt="",ld="";
+        AccessibilityNodeInfo linked=n.getLabeledBy();
+        try{
+            if(linked!=null){
+                int index=nodes.indexOf(linked);
+                if(index<0)return false;
+                AccessibilityNodeInfo original=nodes.get(index);
+                if(!webScope(original)||original.isPassword()||original.isEditable()||original.getWindowId()!=n.getWindowId())return false;
+                lt=value(original.getText());ld=value(original.getContentDescription());
+            }
+        }finally{if(linked!=null)linked.recycle();}
+        return FormAssistPolicy.fieldMetadataAllowsRow(type,hint,value(n.getContentDescription()),lt,ld);
+    }
+    /** Do not guess by order. Match the screenshot's independent table cells:
+     * exact left label, uniquely settable input, exact right live counter,
+     * single/multiline type, and one verified Chrome viewport. Nonvisible
+     * labels can corroborate geometry; actual writes still require visibility. */
+    private GeometryField[] geometryFieldPair(List<AccessibilityNodeInfo> nodes){
+        if(verifiedDocument==null||!smart||verifyOnly||batchNeedsManager)return null;
+        Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
+        if(viewport.isEmpty())return null;
+        ArrayList<AccessibilityNodeInfo> inputs=new ArrayList<>();
+        for(AccessibilityNodeInfo n:nodes){
+            if(n.isPassword())return null;
+            if(n.isEditable()&&n.isEnabled()&&(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)!=0
+                &&geometryInside(n,viewport,new Rect()))inputs.add(n);
+        }
+        if(inputs.size()<2||inputs.size()>3)return null;
+        GeometryField[] pair=new GeometryField[2];
+        for(int type=0;type<2;type++){
+            int max=type==0?40:160;
+            int candidates=0;
+            for(AccessibilityNodeInfo input:inputs){
+                if(!FormAssistPolicy.fieldGeometryShape(type,exactFieldMetadata(input,type,nodes),input.isMultiLine(),input.getMaxTextLength()))continue;
+                Rect ib=new Rect();if(!geometryInside(input,viewport,ib))continue;
+                String cur=current(input);
+                if(cur.length()>max)continue;
+                for(AccessibilityNodeInfo label:nodes){
+                    if(label.isEditable()||label.isPassword()||(!FormAssistPolicy.matchField(value(label.getText()),type)
+                        &&!FormAssistPolicy.matchField(value(label.getContentDescription()),type)))continue;
+                    Rect lb=new Rect();if(!geometryInside(label,viewport,lb))continue;
+                    for(AccessibilityNodeInfo counter:nodes){
+                        if(counter.isEditable()||counter.isPassword()||(!FormAssistPolicy.fieldCounter(value(counter.getText()),cur.length(),max)
+                            &&!FormAssistPolicy.fieldCounter(value(counter.getContentDescription()),cur.length(),max)))continue;
+                        Rect cb=new Rect();if(!geometryInside(counter,viewport,cb))continue;
+                        if(!FormAssistPolicy.fieldGeometryRow(lb.left,lb.top,lb.right,lb.bottom,ib.left,ib.top,ib.right,ib.bottom,
+                            cb.left,cb.top,cb.right,cb.bottom))continue;
+                        // A second settable input overlapping this labelled row
+                        // would make the independent field assignment ambiguous.
+                        boolean conflict=false;
+                        for(AccessibilityNodeInfo other:inputs)if(!other.equals(input)){
+                            Rect ob=new Rect();other.getBoundsInScreen(ob);
+                            if(Rect.intersects(ib,ob))conflict=true;
+                        }
+                        if(conflict)continue;
+                        candidates++;
+                        pair[type]=new GeometryField(input,label,counter,ib,lb,cb);
+                    }
+                }
+            }
+            if(candidates!=1)return null;
+        }
+        if(pair[0].input.equals(pair[1].input)||pair[0].counter.equals(pair[1].counter)
+            ||pair[0].label.equals(pair[1].label)||Rect.intersects(pair[0].box,pair[1].box))return null;
+        return pair;
+    }
+    private boolean stableFieldGeometry(GeometryField[] pair,int pack){
+        int window=verifiedDocument.getWindowId(),key=31*pair[0].key()+pair[1].key();
+        long now=SystemClock.elapsedRealtime();
+        fieldGeometrySeenThisScan=true;
+        boolean same=fieldGeometryWindow==window&&fieldGeometryPack==pack&&fieldGeometryMask==fillRequestedMask&&fieldGeometryKey==key;
+        if(!same){fieldGeometryWindow=window;fieldGeometryPack=pack;fieldGeometryMask=fillRequestedMask;fieldGeometryKey=key;fieldGeometrySince=now;return false;}
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        return FormAssistPolicy.fieldGeometryStable(smart,verifyOnly,true,same,pack,stage,checkpoint.uncertain(pack)||checkpoint.observed(pack),
+            approved(this,pack),fieldGeometrySince,now,expires);
+    }
+    private boolean refreshGeometryField(GeometryField f,int type,List<AccessibilityNodeInfo> nodes){
+        if(!f.input.refresh()||!f.label.refresh()||!f.counter.refresh()
+            ||!f.input.isEnabled()||!f.input.isEditable()||f.input.isPassword()
+            ||(f.input.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0
+            ||!FormAssistPolicy.fieldGeometryShape(type,exactFieldMetadata(f.input,type,nodes),f.input.isMultiLine(),f.input.getMaxTextLength())
+            ||(!FormAssistPolicy.matchField(value(f.label.getText()),type)&&!FormAssistPolicy.matchField(value(f.label.getContentDescription()),type))
+            ||(!FormAssistPolicy.fieldCounter(value(f.counter.getText()),current(f.input).length(),type==0?40:160)
+                &&!FormAssistPolicy.fieldCounter(value(f.counter.getContentDescription()),current(f.input).length(),type==0?40:160)))return false;
+        Rect v=new Rect(),r=new Rect();verifiedDocument.getBoundsInScreen(v);
+        return geometryInside(f.input,v,r)&&f.box.equals(r)&&geometryInside(f.label,v,r)&&f.labelBox.equals(r)
+            &&geometryInside(f.counter,v,r)&&f.counterBox.equals(r);
+    }
+    private boolean proveGeometryFieldWindow(GeometryField f){
+        int x=f.box.centerX(),y=f.box.centerY(),competing=0;
+        for(AccessibilityNodeInfo n:scanParents.keySet())if(!n.equals(f.input)&&n.isEnabled()
+            &&(n.isClickable()||n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0)){
+            Rect bounds=new Rect();n.getBoundsInScreen(bounds);if(bounds.contains(x,y))competing++;
+        }
+        return proveTapWindow(f.input.getWindowId(),x,y,competing,2,1,0)==null;
+    }
     private void fill(List<AccessibilityNodeInfo> nodes,int pack){
         int markers=detailMarkers(nodes);
         if(!detailsPage(nodes,markers)||(markers&FormAssistPolicy.EDIT_MARKER)!=0){
@@ -1549,8 +1658,24 @@ public final class LocalFormAssistService extends AccessibilityService {
         String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
         AccessibilityNodeInfo[] fields=new AccessibilityNodeInfo[3];
         int present=0,matching=0,occupied=0,ambiguous=0;
+        GeometryField[] geometryPair=null;
+        boolean geometryUsed=false;
+        List<AccessibilityNodeInfo> first=fieldMatches(nodes,0),second=fieldMatches(nodes,1);
+        if(smart&&(first.isEmpty()||second.isEmpty())&&first.size()<=1&&second.size()<=1){
+            geometryPair=geometryFieldPair(nodes);
+            if(geometryPair!=null){
+                if((!first.isEmpty()&&!first.get(0).equals(geometryPair[0].input))
+                    ||(!second.isEmpty()&&!second.get(0).equals(geometryPair[1].input))){
+                    note(AssistFeedback.Step.FILL_AMBIGUOUS);return;
+                }
+                geometryUsed=true;
+                feedback.geometryFormProbe(true,geometryPair[0].input.isVisibleToUser(),geometryPair[1].input.isVisibleToUser(),SystemClock.elapsedRealtime());
+                if(!stableFieldGeometry(geometryPair,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return;}
+            }else feedback.geometryFormProbe(false,false,false,SystemClock.elapsedRealtime());
+        }
         for(int i=0;i<3;i++){
-            List<AccessibilityNodeInfo> candidates=fieldMatches(nodes,i);
+            List<AccessibilityNodeInfo> candidates=i==0?first:i==1?second:fieldMatches(nodes,i);
+            if(geometryUsed&&i<2&&candidates.isEmpty())candidates=java.util.Collections.singletonList(geometryPair[i].input);
             if(candidates.size()>1){ambiguous|=1<<i;continue;}
             if(candidates.isEmpty())continue;
             fields[i]=candidates.get(0);present|=1<<i;
@@ -1584,6 +1709,31 @@ public final class LocalFormAssistService extends AccessibilityService {
         // Refresh the exact field and confirm the same live Chrome document
         // immediately before a write. A changed field gets a fresh scan only.
         AccessibilityNodeInfo field=fields[i];
+        if(geometryUsed){
+            if(!verifiedDocument.refresh()||!refreshGeometryField(geometryPair[0],0,nodes)
+                ||!refreshGeometryField(geometryPair[1],1,nodes)||(i<2&&!proveGeometryFieldWindow(geometryPair[i]))
+                ||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires
+                ||new SaleCheckpoint(this).uncertain(pack)||new SaleCheckpoint(this).observed(pack)){
+                clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
+            }
+            // Recheck all previously matched text after refreshing both exact
+            // geometry-backed fields; never advance a stale readback.
+            for(int j=0;j<2;j++)if((matching&(1<<j))!=0&&!values[j].equals(current(geometryPair[j].input))){
+                clearFieldGeometry();note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;
+            }
+            if(i<2&&!visible(field)){
+                // A geometry-backed but invisible field may only be exposed
+                // via the native semantic Show-on-screen action. No hidden write.
+                int bit=1<<(pack*2+i);
+                if((fieldRevealMask&bit)==0&&Build.VERSION.SDK_INT>=23
+                    &&field.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN)){
+                    fieldRevealMask|=bit;clearFieldGeometry();
+                    field.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+                    note(AssistFeedback.Step.FIELD_GEOMETRY_REVEAL);
+                }else note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);
+                return;
+            }
+        }
         if(field==null||!field.refresh()||!visible(field)||!field.isEditable()||field.isPassword()
                 ||(field.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0
                 ||!FormAssistPolicy.CHROME.equals(value(field.getPackageName()))

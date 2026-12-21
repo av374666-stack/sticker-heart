@@ -360,4 +360,29 @@ public class FormAssistPolicyTest {
   assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,true,true,true,100,1599,300000));
   assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,true,true,true,100,300000,300000));
  }
+ @Test public void desktopFormGeometryRequiresExactLabelInputAndCounterAlignment(){
+  assertTrue(FormAssistPolicy.fieldCounter("0 / 40",0,40));
+  assertTrue(FormAssistPolicy.fieldCounter("０　／　１６０",0,160));
+  assertTrue(FormAssistPolicy.fieldCounter(" 28 / 40 ",28,40));
+  assertFalse(FormAssistPolicy.fieldCounter("2 8/40",28,40));
+  assertFalse(FormAssistPolicy.fieldCounter("0/160",0,40));
+  assertFalse(FormAssistPolicy.fieldCounter("1 / 40",0,40));
+  assertTrue(FormAssistPolicy.fieldGeometryRow(180,435,210,449,286,434,500,450,504,437,524,447));
+  assertTrue(FormAssistPolicy.fieldGeometryRow(180,466,218,480,286,453,500,495,504,483,524,495));
+  assertFalse(FormAssistPolicy.fieldGeometryRow(180,466,218,480,286,434,500,450,504,437,524,447));
+  assertFalse(FormAssistPolicy.fieldGeometryRow(180,435,210,449,286,434,500,450,504,483,524,495));
+  assertFalse(FormAssistPolicy.fieldGeometryRow(300,435,320,449,286,434,500,450,504,437,524,447));
+  assertFalse(FormAssistPolicy.fieldGeometryRow(180,435,210,449,286,434,500,450,490,437,524,447));
+  assertTrue(FormAssistPolicy.fieldGeometryShape(0,true,false,-1));
+  assertTrue(FormAssistPolicy.fieldGeometryShape(1,true,true,160));
+  assertFalse(FormAssistPolicy.fieldGeometryShape(0,true,true,40));
+  assertFalse(FormAssistPolicy.fieldGeometryShape(0,true,false,160));
+  assertFalse(FormAssistPolicy.fieldGeometryShape(1,false,true,160));
+  assertTrue(FormAssistPolicy.fieldGeometryStable(true,false,true,true,0,0,false,true,100,1600,300000));
+  assertTrue(FormAssistPolicy.fieldGeometryStable(true,false,true,true,0,2,false,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.fieldGeometryStable(true,false,true,false,0,0,false,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.fieldGeometryStable(true,false,true,true,0,0,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.fieldGeometryStable(true,false,true,true,0,0,false,true,100,300000,300000));
+  assertFalse(FormAssistPolicy.fieldGeometryStable(true,false,true,true,0,0,false,false,100,1600,300000));
+ }
 }

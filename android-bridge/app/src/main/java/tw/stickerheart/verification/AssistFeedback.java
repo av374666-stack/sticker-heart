@@ -83,6 +83,9 @@ final class AssistFeedback {
         CONNECTION_LOST("本機輔助連線已失效；已停止，素材仍保留"),
         FIELDS("找不到三個唯一可填欄位；未操作"),
         FILL_AMBIGUOUS("官方欄位對應不唯一；不填入任何其他欄位"),
+        FIELD_GEOMETRY_WAIT("已辨識兩個欄位的精確標籤及字數計數；等待第二次安全核對，尚未填寫"),
+        FIELD_GEOMETRY_BLOCKED("已辨識欄位結構但未取得即時可見／前景證明；未填寫"),
+        FIELD_GEOMETRY_REVEAL("已限次請求呈現唯一欄位；等待全新安全快照，尚未填寫"),
         FILL_TITLE_MISSING("等待辨識唯一貼圖標題欄；尚未填寫"),
         FILL_DESCRIPTION_MISSING("等待辨識唯一貼圖說明欄；尚未完成填寫"),
         FILL_TITLE_REQUESTED("已請求填入貼圖標題；等待實際讀回"),
@@ -156,6 +159,10 @@ final class AssistFeedback {
             +"；活動 "+(active?1:0)+"／焦點 "+(focused?1:0)+"；根相符 "+(root?1:0)+"／可觸點 "+(touchable?1:0)
             +"；其他前景 "+otherApps+"／遮擋 "+overlaps+"／其他控制 "+competing
             +"；導航 "+phase+"／控制節點 "+subtreeCount+"／衝突 "+conflicts+"；本次證明 "+(allowed?"通過":"未通過");
+    }
+    synchronized void geometryFormProbe(boolean pair,boolean titleVisible,boolean descriptionVisible,long now){
+        expire(now);
+        if(active)probe+="\n表單補辨識：雙欄 "+(pair?1:0)+"／標題可見 "+(titleVisible?1:0)+"／說明可見 "+(descriptionVisible?1:0);
     }
     synchronized void clearFormProbe(long now){expire(now);if(active)formProbe="";}
     synchronized void formProbe(int present,int matching,int occupied,int ambiguous,int requested,long now){
