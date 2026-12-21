@@ -389,6 +389,21 @@ final class FormAssistPolicy {
         if(previews<0||previews>32||(!traffic&&!military)||(!(traffic&&military)&&previews<2))return 0;
         return (traffic?1:0)|(military?2:0)|(previews<<2);
     }
+    // Narrow fallback for Chrome's under-reported accessibility visibility.
+    // Only exact geometry-backed, populated manager evidence can open an unsaved
+    // New page. Hidden form controls, chooser options and ZIP actions never use it.
+    static boolean managerGeometryEvidence(int total,int visible,int headings,boolean traffic,boolean military,
+            int newControls,boolean existing,boolean incompatible,boolean geometry){
+        return total>=20&&visible>0&&visible<=total/4&&headings==1&&traffic&&military
+            &&newControls==1&&!existing&&!incompatible&&geometry;
+    }
+    static boolean managerGeometryAllowed(boolean evidence,boolean smart,boolean verifyOnly,int pack,int navigation,
+            int stage,int fillRequested,boolean uncertainOrReviewed,boolean approved,boolean batchReady,
+            boolean sameWindowControl,long first,long now,long expires){
+        return evidence&&smart&&!verifyOnly&&validPack(pack)&&navigation==0&&stage==0&&fillRequested==0
+            &&!uncertainOrReviewed&&approved&&batchReady&&sameWindowControl&&first>=0&&now>=first
+            &&now-first>=1500&&now<expires;
+    }
     static boolean managerListStable(int evidence,boolean sameWindowPackPhase,long since,long now,long expires){
         return evidence>0&&sameWindowPackPhase&&since>=0&&now>=since&&now-since>=1500&&now<expires;
     }

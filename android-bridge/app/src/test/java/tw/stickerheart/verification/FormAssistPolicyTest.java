@@ -334,4 +334,30 @@ public class FormAssistPolicyTest {
   assertTrue(FormAssistPolicy.actionDecoration("+","新增","New"));
   assertFalse(FormAssistPolicy.actionDecoration("+","貼圖","Stickers"));
  }
+ @Test public void sparseManagerRecoveryRequiresExactCurrentStructure(){
+  assertTrue(FormAssistPolicy.managerGeometryEvidence(250,19,1,true,true,1,false,false,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,19,0,true,true,1,false,false,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,19,2,true,true,1,false,false,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,19,1,true,false,1,false,false,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,19,1,true,true,2,false,false,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,19,1,true,true,1,true,false,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,19,1,true,true,1,false,true,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,19,1,true,true,1,false,false,false));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,0,1,true,true,1,false,false,true));
+  assertFalse(FormAssistPolicy.managerGeometryEvidence(250,100,1,true,true,1,false,false,true));
+ }
+ @Test public void sparseManagerRecoveryIsOneNavigationWithinOriginalConsent(){
+  assertTrue(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,true,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(false,true,false,0,0,0,0,false,true,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,true,0,0,0,0,false,true,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,1,0,0,false,true,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,1,0,false,true,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,1,false,true,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,true,true,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,false,true,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,true,false,true,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,true,true,false,100,1600,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,true,true,true,100,1599,300000));
+  assertFalse(FormAssistPolicy.managerGeometryAllowed(true,true,false,0,0,0,0,false,true,true,true,100,300000,300000));
+ }
 }

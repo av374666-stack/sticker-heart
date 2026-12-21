@@ -36,6 +36,10 @@ final class AssistFeedback {
         PAGE_TREE_RECHECK("官方頁的可辨識內容不足；已限次切換 Android 結構讀取模式，等待全新安全快照，未操作網頁"),
         FORM_PARTIAL("已辨識部分貼圖表單標籤，尚缺官方表單完整證據；不操作或重開新增頁"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
+        MANAGER_GEOMETRY_WAIT("Chrome 可見節點漏報；已核對管理頁完整結構，等待第二次前景及唯一新增控制證明，未操作"),
+        MANAGER_GEOMETRY_BLOCKED("管理頁結構補辨識未獲即時前景／幾何證明，未操作"),
+        MANAGER_GEOMETRY_REQUESTED("已核對前景及完整管理頁結構，限次請求唯一新增控制；等待類型頁，尚未建立商品"),
+        MANAGER_GEOMETRY_REJECTED("Android 未接受結構補辨識的新增請求；只觀察後續官方頁，不重複新增"),
         MANAGER_LOADING("已辨識官方項目管理頁；等待既有商品清單完整呈現及連續安全核對，未新增商品"),
         NAV_ACTION_REJECTED("Android 未接受開啟頁面的請求；等待全新官方畫面核對，最多一次安全備援，不重複新增"),
         NEW_REQUESTED("已請求開啟新增表單；尚未建立商品"),
@@ -137,6 +141,12 @@ final class AssistFeedback {
         if(active)probe="安全頁辨識：節點 "+total+"／可見 "+visible+"；管理 "+(manager?1:0)+"／頁首 "+titles+
             "；舊商品 "+((traffic?1:0)+(military?1:0))+"；新增控制 "+newActions+"；類型頁首 "+chooserTitles+
             "；表單標記 "+formMarkers;
+    }
+    synchronized void geometryProbe(int headings,boolean traffic,boolean military,int controls,boolean existing,
+            boolean incompatible,boolean geometry,boolean evidence,long now){
+        expire(now);
+        if(active)probe+="\n補辨識：管理頁首 "+headings+"／舊商品 "+((traffic?1:0)+(military?1:0))+"／新增 "+controls
+            +"；同名 "+(existing?1:0)+"／衝突 "+(incompatible?1:0)+"／幾何 "+(geometry?1:0)+"／證明 "+(evidence?1:0);
     }
     synchronized void windowProbe(int windows,int matches,boolean app,boolean display,boolean active,boolean focused,
             boolean root,boolean touchable,int otherApps,int overlaps,int competing,int phase,int subtreeCount,int conflicts,
