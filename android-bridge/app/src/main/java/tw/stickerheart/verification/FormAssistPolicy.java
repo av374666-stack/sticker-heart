@@ -196,6 +196,37 @@ final class FormAssistPolicy {
     static boolean fieldGeometryShape(int type,boolean compatible,boolean multiline,int max){
         return (type==0||type==1)&&compatible&&multiline==(type==1)&&(max==-1||max==(type==0?40:160));
     }
+    // An explicit field role and exact row label are mandatory. Some Chrome
+    // desktop forms expose the character limit but omit the counter node, or
+    // expose a textarea without its multiline flag. The independent exact
+    // limit/counter may corroborate that role, never override a contradictory
+    // limit or a multiline title.
+    static boolean fieldRoleShape(int type,boolean role,boolean compatible,boolean multiline,int max,boolean exactCounter){
+        if(type<0||type>1||!role||!compatible||type==0&&multiline)return false;
+        int desired=type==0?40:160;
+        return (max==-1||max==desired)&&(max==desired||exactCounter);
+    }
+    static boolean fieldLabelAligned(int labelLeft,int labelTop,int labelRight,int labelBottom,
+            int fieldLeft,int fieldTop,int fieldRight,int fieldBottom){
+        return labelLeft<labelRight&&labelTop<labelBottom&&fieldLeft<fieldRight&&fieldTop<fieldBottom
+            &&(long)labelLeft+labelRight<(long)fieldLeft*2
+            &&labelBottom>fieldTop&&labelTop<fieldBottom;
+    }
+    static boolean fieldCounterAligned(int fieldLeft,int fieldTop,int fieldRight,int fieldBottom,
+            int counterLeft,int counterTop,int counterRight,int counterBottom){
+        return fieldLeft<fieldRight&&fieldTop<fieldBottom&&counterLeft<counterRight&&counterTop<counterBottom
+            &&(long)counterLeft+counterRight>=(long)fieldLeft+fieldRight
+            &&counterBottom>fieldTop&&counterTop<fieldBottom;
+    }
+    static boolean formCacheRecoveryAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
+            boolean uncertain,boolean approved,int attempt,boolean same,long since,long now,long expires){
+        return smart&&!verifyOnly&&formReadbackBit(pack,requested)!=0&&(stage==0||stage==2)&&!uncertain&&approved
+            &&attempt>=0&&attempt<2&&same&&since>=0&&now>=since&&now-since>=1500&&now<expires;
+    }
+    static boolean fieldFocusAllowed(boolean visible,boolean role,boolean writable,boolean focusAction,boolean alreadyFocused,boolean used,
+            boolean uncertain,boolean approved,long now,long expires){
+        return visible&&role&&!writable&&focusAction&&!alreadyFocused&&!used&&!uncertain&&approved&&now>=0&&now<expires;
+    }
     static boolean fieldGeometryStable(boolean smart,boolean verifyOnly,boolean pair,boolean same,int pack,int stage,
             boolean uncertain,boolean approved,long first,long now,long expires){
         return smart&&!verifyOnly&&pair&&same&&validPack(pack)&&(stage==0||stage==2)&&!uncertain&&approved
