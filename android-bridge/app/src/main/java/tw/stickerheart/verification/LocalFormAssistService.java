@@ -366,6 +366,8 @@ public final class LocalFormAssistService extends AccessibilityService {
             proofMatches,(security&1)!=0,(security&2)!=0);
     }
     private AccessibilityNodeInfo freshScheduledRoot(int window,long now){
+        // Keep the API guard local as well as at the scheduling boundary.
+        if(Build.VERSION.SDK_INT<33){clearCacheSchedule();return null;}
         int mode=cachePendingMode;
         cachePendingReads--;cacheReadNext=now+1500;
         try{
