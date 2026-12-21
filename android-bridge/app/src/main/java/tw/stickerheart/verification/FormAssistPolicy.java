@@ -261,6 +261,17 @@ final class FormAssistPolicy {
         return smart&&!verifyOnly&&validPack(pack)&&(stage==0||stage==2)&&(requested&~3)==0&&(matching&3)==3
             &&!uncertain&&approved&&candidates==1&&!used&&now>=0&&now<expires;
     }
+    /** Only the already read-back two-field partial document qualifies for one
+     * native description focus request. A fresh scan must prove focus before
+     * the existing clear-focus mechanism may act. Never repeat a failed request. */
+    static boolean copyrightFocusAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
+            int matching,boolean uncertain,boolean approved,int roles,int labels,int hidden,
+            int focusedRoles,boolean scroll,boolean action,boolean exactPair,boolean usedFocus,
+            boolean usedBlur,boolean usedReveal,long now,long expires){
+        return copyrightRevealAllowed(smart,verifyOnly,pack,stage,requested,matching,uncertain,approved,1,usedFocus,now,expires)
+            &&stage==2&&requested==3&&matching==3&&roles==2&&labels==0&&hidden==0&&focusedRoles==0
+            &&!scroll&&action&&exactPair&&!usedBlur&&!usedReveal;
+    }
     static boolean fieldFocusAllowed(boolean visible,boolean role,boolean writable,boolean focusAction,boolean alreadyFocused,boolean used,
             boolean uncertain,boolean approved,long now,long expires){
         return visible&&role&&!writable&&focusAction&&!alreadyFocused&&!used&&!uncertain&&approved&&now>=0&&now<expires;

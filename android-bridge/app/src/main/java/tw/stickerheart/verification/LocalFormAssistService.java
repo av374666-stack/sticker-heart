@@ -167,7 +167,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         cacheDisabledThisScan=false;cacheFreshThisScan=false;cacheCaptureDeadline=0;
     }
-    private int copyrightRevealMask,copyrightBlurMask;
+    private int copyrightRevealMask,copyrightBlurMask,copyrightFocusMask;
     private int copyrightWindow=-1,copyrightPack=-1,copyrightKey;
     private long copyrightSince;
     private boolean copyrightSeenThisScan;
@@ -215,7 +215,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         clearVisualScope();visualAttempted=false;visualAttempts=0;visualRetryAddress=null;visualRetryWindow=-1;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
-        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;clearCopyrightObservation();
+        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;clearCopyrightObservation();
         homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
         formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();
@@ -2324,14 +2324,16 @@ public final class LocalFormAssistService extends AccessibilityService {
         return fresh!=null&&prior.input.equals(fresh.input)&&prior.key()==fresh.key()&&proveGeometryFieldWindow(fresh);
     }
     /** A reveal can only expose an exact native role or exact label. A blur
-     * may only clear input focus from the verified description. Neither
-     * action saves, reopens, scrolls blindly or modifies the text. */
+     * may only clear input focus from the verified description. If the
+     * document exposes exactly the already read-back title and description,
+     * with neither a copyright role nor a scroll surface, a single native
+     * focus request may precede that blur. No click, reload, scroll or write. */
     private boolean continueCopyright(List<AccessibilityNodeInfo> nodes,AccessibilityNodeInfo[] fields,
             String[] values,int pack,int matching){
-        int labels=0,visibleLabels=0,roles=0,hidden=0;
+        int labels=0,visibleLabels=0,roles=0,hidden=0,focusedRoles=0;
         ArrayList<AccessibilityNodeInfo> roleReveal=new ArrayList<>(),labelReveal=new ArrayList<>();
         for(AccessibilityNodeInfo n:nodes){
-            if(textInputRole(n)){roles++;if(explicitCopyrightRole(n,nodes)&&!visible(n)){
+            if(textInputRole(n)){roles++;if(n.isFocused())focusedRoles++;if(explicitCopyrightRole(n,nodes)&&!visible(n)){
                 hidden++;if(n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN))roleReveal.add(n);
             }}
             if(exactFormLabel(n,2)){
@@ -2340,12 +2342,14 @@ public final class LocalFormAssistService extends AccessibilityService {
                     &&n.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN))labelReveal.add(n);
             }
         }
-        int bit=1<<pack;boolean usedReveal=(copyrightRevealMask&bit)!=0,usedBlur=(copyrightBlurMask&bit)!=0;
+        int bit=1<<pack;boolean usedReveal=(copyrightRevealMask&bit)!=0,usedBlur=(copyrightBlurMask&bit)!=0,usedFocus=(copyrightFocusMask&bit)!=0;
         List<AccessibilityNodeInfo> targets=hidden>0?roleReveal:labelReveal;
         boolean focus=fields[1]!=null&&fields[1].isFocused(),scroll=verifiedDocument.isScrollable()
             &&(verifiedDocument.getActions()&AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=0;
+        boolean focusAction=fields[1]!=null&&visible(fields[1])&&writableInput(fields[1])
+            &&(fields[1].getActions()&AccessibilityNodeInfo.ACTION_FOCUS)!=0;
         feedback.copyrightProbe(roles,labels,visibleLabels,hidden,targets.size(),copyrightGeometry(nodes)==null?0:1,
-            focus,scroll,usedReveal,usedBlur,SystemClock.elapsedRealtime());
+            focus,scroll,usedReveal,usedBlur,focusAction,usedFocus,SystemClock.elapsedRealtime());
         SaleCheckpoint checkpoint=new SaleCheckpoint(this);
         long now=SystemClock.elapsedRealtime();
         boolean uncertain=checkpoint.uncertain(pack)||checkpoint.observed(pack);
@@ -2356,7 +2360,19 @@ public final class LocalFormAssistService extends AccessibilityService {
             &&(fields[1].getActions()&AccessibilityNodeInfo.ACTION_CLEAR_FOCUS)!=0
             &&FormAssistPolicy.copyrightRevealAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,
                 matching,uncertain,approved(this,pack),1,usedBlur,now,expires);
-        if(!reveal&&!blur)return false;
+        GeometryField[] focusPair=null;
+        if(!reveal&&!blur&&focusAction&&!usedFocus&&roles==2&&labels==0&&hidden==0&&focusedRoles==0&&!scroll){
+            GeometryField[] pair=pairedVisibleFields(nodes,false);
+            if(pair!=null&&fields[0]!=null&&fields[1]!=null&&fields[0].equals(pair[0].input)&&fields[1].equals(pair[1].input)){
+                if(FormAssistPolicy.copyrightFocusAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,matching,
+                        uncertain,approved(this,pack),roles,labels,hidden,focusedRoles,scroll,focusAction,true,
+                        usedFocus,usedBlur,usedReveal,now,expires)){
+                    if(!stableFieldGeometry(pair,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return true;}
+                    focusPair=pair;
+                }
+            }
+        }
+        if(!reveal&&!blur&&focusPair==null)return false;
         AccessibilityNodeInfo target=reveal?targets.get(0):fields[1];
         if(!verifiedDocument.refresh()||fields[0]==null||fields[1]==null||!fields[0].refresh()||!fields[1].refresh()
             ||!values[0].equals(current(fields[0]))||!values[1].equals(current(fields[1]))
@@ -2370,10 +2386,25 @@ public final class LocalFormAssistService extends AccessibilityService {
                 ||!target.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN))return false;
             copyrightRevealMask|=bit;note(AssistFeedback.Step.COPYRIGHT_REVEAL);
             target.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
-        }else{
+        }else if(blur){
             if(!target.isFocused()||(target.getActions()&AccessibilityNodeInfo.ACTION_CLEAR_FOCUS)==0)return false;
             copyrightBlurMask|=bit;note(AssistFeedback.Step.COPYRIGHT_BLUR);
             target.performAction(AccessibilityNodeInfo.ACTION_CLEAR_FOCUS);
+        }else{
+            if(focusPair==null||!refreshPairedFields(focusPair,nodes)||!proveGeometryFieldWindow(focusPair[1])
+                ||!values[0].equals(current(fields[0]))||!values[1].equals(current(fields[1]))
+                ||target.isFocused()||!visible(target)||!writableInput(target)
+                ||(target.getActions()&AccessibilityNodeInfo.ACTION_FOCUS)==0)return false;
+            // No stale focused third role, copyright label or scroll surface.
+            for(AccessibilityNodeInfo n:nodes)if(textInputRole(n)||exactFormLabel(n,2)){
+                if(!n.refresh()||n.isFocused()||exactFormLabel(n,2))return false;
+            }
+            if(!verifiedDocument.refresh()||verifiedDocument.isScrollable()||pending!=pack||!approved(this,pack)
+                ||SystemClock.elapsedRealtime()>=expires||checkpoint.uncertain(pack)||checkpoint.observed(pack))return false;
+            copyrightFocusMask|=bit;note(AssistFeedback.Step.COPYRIGHT_FOCUS);
+            // A false result is also a dispatched request; never retry or
+            // simulate a tap. Read back actual focus on the next trusted scan.
+            target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         }
         return true;
     }

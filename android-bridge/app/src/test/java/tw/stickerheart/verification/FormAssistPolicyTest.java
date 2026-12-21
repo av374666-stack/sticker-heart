@@ -491,6 +491,26 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,true,false,286,452,500,495,286,435,500,448));
         assertFalse(FormAssistPolicy.pairedRowLabel(500,437,525,447,286,435,500,448));
     }
+    @org.junit.Test public void copyrightFocusOnlyForVerifiedTwoFieldPartialForm(){
+        assertTrue(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,0,3,3,false,true,2,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,1,3,false,true,2,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,1,false,true,2,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,3,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,1,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,1,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,1,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,true,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,false,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,true,false,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,true,true,true,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,true,true,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,true,true,false,false,true,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,true,true,2,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,false,2,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,true,0,2,3,3,false,true,2,0,0,0,false,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,true,true,false,false,false,200,200));
+    }
     @org.junit.Test public void copyrightShapeAndRevealAreStrict(){
         assertTrue(FormAssistPolicy.matchField("版權標記",2));
         assertTrue(FormAssistPolicy.matchField("Copyright notice",2));
