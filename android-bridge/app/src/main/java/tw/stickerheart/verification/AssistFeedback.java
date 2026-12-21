@@ -33,6 +33,9 @@ final class AssistFeedback {
         LINE_LOGIN_REPEATED("LINE 再次要求登入；已停止本次自動續接，ZIP 與進度保留，不反覆登入"),
         LINE_LOGIN_REQUIRED("LINE 已轉向登入驗證頁；本機輔助安全停止，ZIP 與續接紀錄保留。只有本人可確認登入，不會自動重試"),
         PAGE("未辨識指定貼圖編輯畫面；未操作"),
+        CACHE_FRESH_WAIT("Chrome 頁面結構過少；等待全新前景快照，未操作"),
+        CACHE_FRESH_REQUESTED("已限次安排 Android 輔助快取重新讀取；不重新載入網站、不操作商品"),
+        CACHE_FRESH_FAILED("Android 未提供同一 Chrome 視窗的新快照；未操作"),
         PAGE_TREE_RECHECK("官方頁的可辨識內容不足；已限次切換 Android 結構讀取模式，等待全新安全快照，未操作網頁"),
         FORM_PARTIAL("已辨識部分貼圖表單標籤，尚缺官方表單完整證據；不操作或重開新增頁"),
         NEW_BUTTON("已辨識項目管理；等待唯一新增按鍵"),
@@ -159,6 +162,10 @@ final class AssistFeedback {
             +"；活動 "+(active?1:0)+"／焦點 "+(focused?1:0)+"；根相符 "+(root?1:0)+"／可觸點 "+(touchable?1:0)
             +"；其他前景 "+otherApps+"／遮擋 "+overlaps+"／其他控制 "+competing
             +"；導航 "+phase+"／控制節點 "+subtreeCount+"／衝突 "+conflicts+"；本次證明 "+(allowed?"通過":"未通過");
+    }
+    synchronized void cacheProbe(int manager,int old,int add,int attempts,boolean fresh,long now){
+        expire(now);
+        if(active)probe+="\n快取補讀：原始管理 "+manager+"／舊商品 "+old+"／新增標籤 "+add+"；已用策略 "+attempts+"/2；本次新讀 "+(fresh?1:0);
     }
     synchronized void geometryFormProbe(boolean pair,boolean titleVisible,boolean descriptionVisible,long now){
         expire(now);

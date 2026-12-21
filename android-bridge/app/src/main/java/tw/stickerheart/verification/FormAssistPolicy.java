@@ -428,6 +428,22 @@ final class FormAssistPolicy {
             &&!uncertainOrReviewed&&approved&&batchReady&&sameWindowControl&&first>=0&&now>=first
             &&now-first>=1500&&now<expires;
     }
+    // Chrome may return the same sparse cached virtual tree even while its
+    // composited page changed. A cache re-read is not permission to act.
+    // Exactly two bounded strategies per pack/navigation phase, no page action.
+    static boolean sparseCacheEvidence(int total,int visible,boolean manager,boolean chooser,boolean existing){
+        return total>=20&&visible>0&&visible<=total/4&&!manager&&!chooser&&!existing;
+    }
+    static boolean sparseCacheRecoveryAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,int requested,
+            boolean uncertain,boolean approved,boolean evidence,int attempt,boolean same,long since,long now,long expires){
+        return smart&&!verifyOnly&&treeRecoveryBit(pack,navigation)!=0&&stage==0&&requested==0&&!uncertain&&approved
+            &&evidence&&attempt>=0&&attempt<2&&same&&since>=0&&now>=since&&now-since>=1500&&now<expires;
+    }
+    static boolean sparseFreshReadAllowed(int scheduledPhase,int currentPhase,int scheduledWindow,int currentWindow,
+            int remaining,long now,long deadline,long expires){
+        return scheduledPhase!=0&&scheduledPhase==currentPhase&&scheduledWindow>=0&&scheduledWindow==currentWindow
+            &&remaining>0&&remaining<=2&&now>=0&&now<deadline&&now<expires;
+    }
     static boolean managerListStable(int evidence,boolean sameWindowPackPhase,long since,long now,long expires){
         return evidence>0&&sameWindowPackPhase&&since>=0&&now>=since&&now-since>=1500&&now<expires;
     }
