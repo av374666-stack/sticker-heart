@@ -43,6 +43,7 @@ final class AssistFeedback {
         EXISTING_DRAFT("發現同名商品，禁止再新增；等待核對唯一草稿"),
         EXISTING_REQUESTED("已請求開啟唯一匹配的編輯中草稿；未儲存或送審"),
         UPLOAD_UNCERTAIN("先前 ZIP 選取結果尚未核對；已停止防止重複上傳"),
+        FILE_REQUEST_UNCERTAIN_WAIT("Android 未明確接受指定 ZIP 選取；已保留防重複紀錄，唯讀等待官方結果"),
         FILE_REVIEW_WAIT("已請求選取 ZIP；唯讀等待官方審查狀態，尚未核驗上傳或送審"),
         BATCH_NEXT("已辨識上一套審查狀態；原授權內準備接續下一套，尚未送審"),
         BATCH_PAUSED("連續販售已安全暫停；保留進度，不重複上傳"),
@@ -86,6 +87,9 @@ final class AssistFeedback {
         FILL_COPYRIGHT_WAIT("標題及說明已實際核對；等待官方版權欄出現，尚未儲存送審"),
         OCCUPIED("欄位已有不同資料；已保留原內容"),
         DRAFT("未確認指定套組、編輯中或張數；未操作"),
+        COUNT_REQUESTED("已請求新草稿的核准貼圖張數；等待實際選取狀態，尚未上傳"),
+        COUNT_VERIFY_WAIT("等待核對指定貼圖張數；不重複變更選項"),
+        COUNT_OWNER_CHECK("指定貼圖張數尚未核對；既有草稿或無法證明空白圖片時，不自動變更張數"),
         UPLOAD_BUTTON("未辨識唯一 ZIP 上傳按鍵；未操作"),
         PICKER("等待 Android 系統選檔畫面"),
         PICKER_ROOT("等待 Android 唯一私密 ZIP 根目錄；未選檔"),
@@ -93,6 +97,9 @@ final class AssistFeedback {
         PICKER_FILE("未辨識唯一的指定核准 ZIP；未選取"),
         ZIP_EXPIRED("核准 ZIP 不再有效；未操作"),
         EXPIRED("本機輔助已逾時；未繼續操作"),
+        FILL_TREE_RECHECK("已安全要求重新讀取詳細表單；不重複填寫"),
+        FILL_ACTION_READBACK("Android 未明確接受填入請求；唯讀等待指定欄位的實際結果，不重複填寫"),
+        PICKER_FILE_RECHECK("已辨識唯一核准私密 ZIP；等待再次核驗原生選檔視窗，尚未選取"),
         FILL_VERIFY_WAIT("等待三欄實際讀回核對；不重複填寫"),
         FILL_VERIFIED("已核對三欄實際內容；待本人確認儲存，尚未送審"),
         FILL_REQUESTED("已請求填入三欄；請核對，尚未儲存或送審"),
@@ -108,11 +115,12 @@ final class AssistFeedback {
     private Step lastSpecific=Step.IDLE;
     private String probe="";
     private String windowProbe="";
+    private String formProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -139,6 +147,13 @@ final class AssistFeedback {
             +"；其他前景 "+otherApps+"／遮擋 "+overlaps+"／其他控制 "+competing
             +"；導航 "+phase+"／控制節點 "+subtreeCount+"／衝突 "+conflicts+"；本次證明 "+(allowed?"通過":"未通過");
     }
+    synchronized void clearFormProbe(long now){expire(now);if(active)formProbe="";}
+    synchronized void formProbe(int present,int matching,int occupied,int ambiguous,int requested,long now){
+        expire(now);
+        if(active)formProbe="\n三欄核對：已辨識 "+Integer.bitCount(present&7)+"/3；實際相符 "+Integer.bitCount(matching&7)
+            +"/3；已請求 "+Integer.bitCount(requested&7)+"；已有不同內容 "+Integer.bitCount(occupied&7)
+            +"；歧義 "+Integer.bitCount(ambiguous&7);
+    }
     synchronized void finish(Step next,long now) {
         expire(now);
         if(active){active=false;step=next;}
@@ -151,8 +166,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

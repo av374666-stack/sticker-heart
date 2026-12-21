@@ -199,6 +199,25 @@ final class FormAssistPolicy {
         }
         return true;
     }
+    // One read-only tree-mode recheck per pack and requested-field mask. No
+    // replay of ACTION_SET_TEXT, upload or a phase with ambiguous/occupied data.
+    static int formReadbackBit(int pack,int requested){return validPack(pack)&&requested>=0&&requested<=7?1<<(pack*8+requested):0;}
+    static boolean formReadbackRecoveryAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
+            boolean uncertain,boolean approved,int used,boolean waiting,boolean same,long since,long now,long expires){
+        int bit=formReadbackBit(pack,requested);
+        return smart&&!verifyOnly&&bit!=0&&(stage==0||stage==2)&&!uncertain&&approved&&waiting&&(used&bit)==0
+            &&same&&since>=0&&now>=since&&now-since>=1500&&now<expires;
+    }
+    static boolean pickerFileRowAllowed(boolean rootVerified,int lists,int matchingRows,int conflictingFiles,
+            boolean nativeRow,boolean clickable,boolean foreground,boolean approved){
+        return rootVerified&&lists==1&&matchingRows==1&&conflictingFiles==0&&nativeRow&&clickable&&foreground&&approved;
+    }
+    static boolean observeAfterFileRequest(boolean smart,boolean checkpointSaved,long now,long expires){
+        return smart&&checkpointSaved&&now>=0&&now<expires;
+    }
+    static boolean pickerFileStable(boolean sameWindowPack,long since,long now,long pickerDeadline,long expires){
+        return sameWindowPack&&since>=0&&now>=since&&now-since>=1000&&now<pickerDeadline&&now<expires;
+    }
     static boolean fieldRowAllowed(boolean compatible,int editableCount,int exactLabels,int conflictingLabels){
         return compatible&&editableCount==1&&exactLabels==1&&conflictingLabels==0;
     }
@@ -218,6 +237,24 @@ final class FormAssistPolicy {
         if(desired!=1)return false;
         if(interactive>0)return selected==1&&selectedDesired==1;
         return other==0&&selected==0&&selectedDesired==0;
+    }
+    static int countOptionBit(int count){
+        return count==8||count==16||count==24||count==32||count==40?1<<(count/8-1):0;
+    }
+    static boolean countGroupAllowed(int optionMask,int options,int checked,boolean isolated){
+        return optionMask==31&&options==5&&checked==1&&isolated;
+    }
+    // Do not infer empty image slots from absence of pictures, or from a
+    // generic numerical counter elsewhere on the page.
+    static boolean explicitEmptyUpload(String raw){
+        String label=markerText(raw);
+        return label.equals("已上傳 0 張")||label.equals("已上傳0張")
+            ||label.equals("0 stickers uploaded")||label.equals("uploaded 0 stickers");
+    }
+    static boolean newCountChoiceAllowed(boolean smart,boolean verifiedNewForm,int navigation,int stage,boolean requested,
+            boolean emptyUploads,boolean group,boolean uncertain,boolean approved,long now,long expires){
+        return smart&&verifiedNewForm&&navigation==2&&stage==2&&!requested&&emptyUploads&&group
+            &&!uncertain&&approved&&now>=0&&now<expires;
     }
     static boolean pickerDrawerLabel(String label){
         return "顯示根目錄".equals(label)||"Show roots".equals(label);

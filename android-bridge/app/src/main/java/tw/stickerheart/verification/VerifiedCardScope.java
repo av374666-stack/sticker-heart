@@ -22,13 +22,19 @@ final class VerifiedCardScope {
     }
 
     static <N> List<N> select(IdentityHashMap<N,N> parents,N document,N scope,N title){
-        if(parents.size()>FormAssistPolicy.MAX_NODES||scope==document
-            ||distance(parents,scope,document)<=0||distance(parents,title,scope)<=0)return null;
+        return selectBounded(parents,document,scope,title,MAX_CARD_DEPTH,MAX_CARD_NODES,false);
+    }
+
+    // Same snapshot identity rule for form rows and the native picker item row.
+    static <N> List<N> selectBounded(IdentityHashMap<N,N> parents,N document,N scope,N anchor,
+            int maxDepth,int maxNodes,boolean allowAnchorScope){
+        if(maxDepth<1||maxDepth>8||maxNodes<1||maxNodes>64||parents.size()>FormAssistPolicy.MAX_NODES||scope==document
+            ||distance(parents,scope,document)<=0||distance(parents,anchor,scope)<(allowAnchorScope?0:1))return null;
         ArrayList<N> result=new ArrayList<>();
         for(N node:parents.keySet()){
             int depth=distance(parents,node,scope);
             if(depth<0)continue;
-            if(depth>MAX_CARD_DEPTH||result.size()>=MAX_CARD_NODES)return null;
+            if(depth>maxDepth||result.size()>=maxNodes)return null;
             result.add(node);
         }
         return result;
