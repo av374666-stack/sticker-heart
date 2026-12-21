@@ -37,7 +37,8 @@ final class PendingSourceStore {
     }
     private Set<Uri> grants(){
         Set<Uri> result=new HashSet<>();
-        for(UriPermission p:resolver.getPersistedUriPermissions())if(p.isReadPermission())result.add(p.getUri());
+        try{for(UriPermission p:resolver.getPersistedUriPermissions())if(p.isReadPermission())result.add(p.getUri());}
+        catch(RuntimeException unavailable){return new HashSet<>();}
         return result;
     }
     private List<Ref> recorded(){
@@ -56,6 +57,7 @@ final class PendingSourceStore {
         }catch(Exception invalid){return new ArrayList<>();}
         return refs;
     }
+    boolean hasRecord(){return prefs.contains(KEY);}
     int rememberedCount(){return recorded().size();}
     List<Ref> ready(){
         List<Ref> refs=recorded();
