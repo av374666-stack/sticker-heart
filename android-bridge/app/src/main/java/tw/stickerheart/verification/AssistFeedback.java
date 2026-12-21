@@ -180,6 +180,11 @@ final class AssistFeedback {
     }
     enum VisualGate {
         API("系統版本"), SCOPE("非原始任務範圍"), ADDRESS("官方管理網址未核對"),
+        ADDRESS_ORIGIN("Chrome 僅提供官方網域，未提供管理路徑"),
+        ADDRESS_PATH("官方網址非已核對的管理清單路徑"),
+        ADDRESS_QUERY("管理網址含未核准的篩選或頁碼"),
+        ADDRESS_FRAGMENT("管理網址含未核准的片段"),
+        ADDRESS_UNTRUSTED("管理網址無法安全核對"),
         NOT_SPARSE("原生結構已有資訊"), WINDOW("前景視窗證明不足"), RETRY_SCOPE("等待原視窗"),
         EXHAUSTED("辨識次數已用完"), CAPTURE("本機辨識中"), INTERRUPTED("前景改變，丟棄舊畫面"),
         REJECTED("辨識未通過"), PROVED("兩張畫面已核對"), DISPATCHED("已請求唯一新增");

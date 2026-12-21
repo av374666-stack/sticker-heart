@@ -9,15 +9,35 @@ import java.util.Locale;
  * OCR text is transient; only fixed counts and the unique label bounds leave this classifier. */
 final class VisualManagerProof {
     private VisualManagerProof(){}
-    static boolean managerAddress(String address){
-        if(!FormAssistPolicy.official(address,true))return false;
+    enum AddressGate { ALLOWED, ORIGIN_ONLY, OTHER_PATH, QUERY, FRAGMENT, UNTRUSTED }
+    static AddressGate addressGate(String address){
+        if(!FormAssistPolicy.official(address,true))return AddressGate.UNTRUSTED;
         try {
             URI uri=URI.create(address.contains("://")?address:"https://"+address);
-            String p=uri.getPath(),q=uri.getRawQuery();
-            return uri.getRawFragment()==null&&(p.equals("/my")||p.equals("/my/")
-                ||p.matches("/my/[A-Za-z0-9_-]+/sticker/?"))
-                &&(q==null||q.equals("status=all"));
-        }catch(RuntimeException e){return false;}
+            String p=uri.getRawPath(),q=uri.getRawQuery();
+            if(uri.getRawFragment()!=null)return AddressGate.FRAGMENT;
+            if(p==null||p.isEmpty()||p.equals("/"))return AddressGate.ORIGIN_ONLY;
+            if(!(p.equals("/my")||p.equals("/my/")||p.matches("/my/[A-Za-z0-9_-]+/sticker/?")))
+                return AddressGate.OTHER_PATH;
+            // Only the unfiltered first page. The independent two-frame
+            // proof must still find the exact two known cards and page 1.
+            if(q!=null&&!q.isEmpty()&&!q.equals("status=all")&&!q.equals("page=1")
+                &&!q.equals("status=all&page=1")&&!q.equals("page=1&status=all"))return AddressGate.QUERY;
+            return AddressGate.ALLOWED;
+        }catch(RuntimeException e){return AddressGate.UNTRUSTED;}
+    }
+    static boolean managerAddress(String address){return addressGate(address)==AddressGate.ALLOWED;}
+    /** Only called for the verified, unique unfocused native Chrome URL bar.
+     * Chrome may display just its exact origin and expose the full committed
+     * HTTPS value in the native accessibility description. Neither a focused
+     * omnibox nor a truncated/foreign/nonmatching host may authorize this read.
+     * Keep the address local and exact, without recording any account path. */
+    static String nativeBarAddress(String text,String description){
+        String original=FormAssistPolicy.originAddress(text,description);
+        if(("creator.line.me".equals(text)||"https://creator.line.me".equals(text))
+            &&description!=null&&description.startsWith("https://creator.line.me/")
+            &&managerAddress(description))return description;
+        return original;
     }
     static boolean eligible(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,int written,
             boolean checkpoint,boolean approved,boolean batchNeedsManager,long now,long expiry){
