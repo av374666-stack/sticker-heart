@@ -93,4 +93,25 @@ public class VisualManagerProofTest {
         assertFalse(VisualManagerProof.retryInterrupted(true,true,1,200,200));
         assertFalse(VisualManagerProof.retryInterrupted(true,true,1,-1,200));
     }
+    @Test public void onlyExactUnfilteredFirstPageAndTrustedNativeBarDescription(){
+        String base="https://creator.line.me/my/abc123/sticker/";
+        for(String query:List.of("","?","?status=all","?page=1","?status=all&page=1","?page=1&status=all"))
+            assertTrue(query,VisualManagerProof.managerAddress(base+query));
+        for(String query:List.of("?page=2","?status=draft","?status=all&status=draft","?status=all&page=2","?page=01",
+                "?status=all&search=abc","?redirect=https://example.com","?page=1&page=1","?status=all#x"))
+            assertFalse(query,VisualManagerProof.managerAddress(base+query));
+        assertEquals(VisualManagerProof.AddressGate.ORIGIN_ONLY,VisualManagerProof.addressGate("creator.line.me"));
+        assertEquals(VisualManagerProof.AddressGate.OTHER_PATH,VisualManagerProof.addressGate(base+"123"));
+        assertEquals(VisualManagerProof.AddressGate.QUERY,VisualManagerProof.addressGate(base+"?page=2"));
+        assertEquals(VisualManagerProof.AddressGate.FRAGMENT,VisualManagerProof.addressGate(base+"#login"));
+        assertEquals(VisualManagerProof.AddressGate.UNTRUSTED,VisualManagerProof.addressGate("http://creator.line.me/my/"));
+        assertEquals(base,VisualManagerProof.nativeBarAddress("creator.line.me",base));
+        assertEquals(base,VisualManagerProof.nativeBarAddress("https://creator.line.me",base));
+        assertEquals("ator.line.me",VisualManagerProof.nativeBarAddress("ator.line.me",base));
+        assertEquals("http://creator.line.me",VisualManagerProof.nativeBarAddress("http://creator.line.me",base));
+        assertEquals("creator.line.me",VisualManagerProof.nativeBarAddress("creator.line.me","https://evil.example/my/"));
+        assertEquals("creator.line.me",VisualManagerProof.nativeBarAddress("creator.line.me",base+"?page=2"));
+        assertEquals("creator.line.me/my/a/sticker/123",VisualManagerProof.nativeBarAddress("creator.line.me/my/a/sticker/123",base));
+        assertFalse(VisualManagerProof.managerAddress(VisualManagerProof.nativeBarAddress("creator.line.me",base+"#login")));
+    }
 }

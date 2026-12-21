@@ -1049,7 +1049,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(bars==null||bars.size()!=1)return null;
             AccessibilityNodeInfo bar=bars.get(0);
             if(!nativeChrome(bar)||bar.isFocused()||bar.getWindowId()!=id
-                ||!address.equals(FormAssistPolicy.originAddress(value(bar.getText()),value(bar.getContentDescription()))))return null;
+                ||!address.equals(VisualManagerProof.nativeBarAddress(value(bar.getText()),value(bar.getContentDescription()))))return null;
             // Reject any native security warning on the fresh foreground, even
             // when the address text has not changed.
             for(String securityId:new String[]{"security_button","location_bar_status_icon","location_bar_status_icon_view",
@@ -1075,7 +1075,17 @@ public final class LocalFormAssistService extends AccessibilityService {
     private boolean recoverVisualManager(int total,int visible,int pack){
         if(Build.VERSION.SDK_INT<34){visualGate(AssistFeedback.VisualGate.API);return false;}
         if(!visualEligible(pack)||verifiedDocument==null){if(visualAttempts==0)visualGate(AssistFeedback.VisualGate.SCOPE);return false;}
-        if(!VisualManagerProof.managerAddress(verifiedAddress)){visualGate(AssistFeedback.VisualGate.ADDRESS);return false;}
+        VisualManagerProof.AddressGate addressGate=VisualManagerProof.addressGate(verifiedAddress);
+        if(addressGate!=VisualManagerProof.AddressGate.ALLOWED){
+            switch(addressGate){
+                case ORIGIN_ONLY:visualGate(AssistFeedback.VisualGate.ADDRESS_ORIGIN);break;
+                case OTHER_PATH:visualGate(AssistFeedback.VisualGate.ADDRESS_PATH);break;
+                case QUERY:visualGate(AssistFeedback.VisualGate.ADDRESS_QUERY);break;
+                case FRAGMENT:visualGate(AssistFeedback.VisualGate.ADDRESS_FRAGMENT);break;
+                default:visualGate(AssistFeedback.VisualGate.ADDRESS_UNTRUSTED);break;
+            }
+            return false;
+        }
         if(!FormAssistPolicy.sparseCacheEvidence(total,visible,false,false,false)){visualGate(AssistFeedback.VisualGate.NOT_SPARSE);return false;}
         int window=verifiedDocument.getWindowId();Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
         long now=SystemClock.elapsedRealtime();
@@ -1870,7 +1880,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(bar!=null||n.isFocused()||!FormAssistPolicy.CHROME.equals(value(n.getPackageName())))return null;
             bar=n;
         }
-        return bar==null?null:FormAssistPolicy.originAddress(value(bar.getText()),value(bar.getContentDescription()));
+        return bar==null?null:VisualManagerProof.nativeBarAddress(value(bar.getText()),value(bar.getContentDescription()));
     }
     private static boolean exact(AccessibilityNodeInfo n,String s){
         return visible(n)&&(s.equals(value(n.getText()))||s.equals(value(n.getContentDescription())));
