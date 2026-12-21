@@ -42,6 +42,19 @@ public class VisualManagerProofTest {
         List<VisualManagerProof.Line> lines=manager();lines.set(2,line("新增",75,49,106,60));
         assertFalse(VisualManagerProof.stable(proof(manager()),proof(lines),1000,2000,2300,10000));
     }
+    @Test public void exactTraditionalSimplifiedAndSpacedGlyphs(){
+        List<VisualManagerProof.Line> lines=manager();
+        lines.set(1,line("项 目 管 理",175,50,226,63));
+        lines.set(2,line("+ 新 増",65,49,96,60));
+        lines.set(4,line("贴图传心 - 军人日常篇",506,142,640,155));
+        lines.set(5,line("预 览",210,216,232,225));
+        assertTrue(proof(lines).valid);
+        assertFalse(VisualManagerProof.newLabel("新增加"));
+        assertFalse(VisualManagerProof.newLabel("新增商品"));
+        assertFalse(VisualManagerProof.managerHeading("项目管理员"));
+        lines.add(line("登录密 码",330,300,420,314));
+        assertFalse(proof(lines).valid);
+    }
     @Test public void scopeAndConsentAreNarrow(){
         assertTrue(VisualManagerProof.managerAddress("https://creator.line.me/my/abc123/sticker/?status=all"));
         assertTrue(VisualManagerProof.managerAddress("creator.line.me/my/"));

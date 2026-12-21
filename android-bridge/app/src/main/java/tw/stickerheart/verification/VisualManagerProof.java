@@ -43,10 +43,26 @@ final class VisualManagerProof {
     }
     private static String normalized(String text){
         return Normalizer.normalize(text==null?"":text,Normalizer.Form.NFKC).toLowerCase(Locale.ROOT)
-            .replaceAll("\\s+"," ").trim();
+            .replaceAll("\\s+"," ").trim()
+            // Explicit traditional/simplified/standard glyph equivalents only.
+            // Never accept a substring or edit-distance guess for an action.
+            .replace('项','項').replace('増','增').replace('预','預').replace('览','覽')
+            .replace('军','軍').replace('贴','貼').replace('图','圖').replace('传','傳')
+            .replace('码','碼').replace('选','選').replace('择','擇').replace('类','類')
+            .replace('详','詳').replace('细','細').replace('页','頁').replace('录','錄')
+            .replace('编','編').replace('辑','輯').replace('语','語').replace('权','權');
     }
     private static String compact(String text){return normalized(text).replace(" ","");}
-    private static boolean label(String s,String a,String b){return FormAssistPolicy.actionLabel(s,a,b);}
+    private static boolean label(String s,String a,String b){
+        String n=normalized(s);
+        if(FormAssistPolicy.actionLabel(n,a,b))return true;
+        // OCR can space individual Han glyphs. Only a complete canonical
+        // Chinese label (or its single allowed New plus prefix) matches.
+        String compact=n.replace(" ","");
+        return compact.equals(a)||(a.equals("新增")&&compact.equals("+新增"));
+    }
+    static boolean managerHeading(String s){return label(s,"項目管理","Manage Items");}
+    static boolean newLabel(String s){return label(s,"新增","New");}
     static boolean actionToken(String s){
         return label(s,"新增","New")||label(s,"預覽","Preview")||label(s,"項目管理","Manage Items")||"1".equals(normalized(s));
     }
@@ -60,8 +76,8 @@ final class VisualManagerProof {
             if(s.isEmpty())continue;
             for(int i=0;i<FormAssistPolicy.TITLES.length;i++)
                 if(c.contains(compact(FormAssistPolicy.TITLES[i]))||c.contains(compact(FormAssistPolicy.SERIES[i])))conflicts++;
-            if(FormAssistPolicy.detailMarker(s)!=0||label(s,"選擇商品類型","Select item type")
-                ||c.contains("密碼")||c.contains("password")||c.contains("登入")||c.contains("signin")||c.contains("login"))conflicts++;
+            if((FormAssistPolicy.detailMarker(s)!=0||FormAssistPolicy.detailMarker(c)!=0)||label(s,"選擇商品類型","Select item type")
+                ||c.contains("密碼")||c.contains("password")||c.contains("登入")||c.contains("登錄")||c.contains("signin")||c.contains("login"))conflicts++;
             if(label(s,"新增","New")){adds++;add=line;}
             // A sidebar item is NOT the main heading. Actual positions are derived
             // from the recognized labels, never a hardcoded coordinate for a tap.

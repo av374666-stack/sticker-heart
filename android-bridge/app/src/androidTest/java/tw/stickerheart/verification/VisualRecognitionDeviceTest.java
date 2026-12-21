@@ -6,6 +6,8 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Typeface;
+import java.util.Locale;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.tasks.Tasks;
@@ -26,17 +28,30 @@ public final class VisualRecognitionDeviceTest {
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         assertEquals(PackageManager.PERMISSION_DENIED,context.checkSelfPermission("android.permission.INTERNET"));
         assertEquals(PackageManager.PERMISSION_DENIED,context.checkSelfPermission("android.permission.ACCESS_NETWORK_STATE"));
-        Bitmap bitmap=Bitmap.createBitmap(1000,300,Bitmap.Config.ARGB_8888);
+        Bitmap bitmap=Bitmap.createBitmap(1400,500,Bitmap.Config.ARGB_8888);
         Canvas canvas=new Canvas(bitmap);canvas.drawColor(Color.WHITE);
-        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setColor(Color.BLACK);p.setTextSize(54);
-        canvas.drawText("項目管理",40,75,p);canvas.drawText("新增",40,155,p);
-        canvas.drawText("Sticker Heart - Traffic Life",40,235,p);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);p.setColor(Color.BLACK);p.setTextSize(80);
+        p.setTypeface(Typeface.create("sans-serif",Typeface.NORMAL));p.setTextLocale(Locale.TAIWAN);
+        for(String glyph:new String[]{"項","目","管","理","新","增"})
+            assertTrue("Synthetic CJK fixture missing glyph "+glyph,p.hasGlyph(glyph));
+        canvas.drawText("項目管理",60,115,p);canvas.drawText("新增",60,255,p);
+        p.setTextLocale(Locale.ENGLISH);p.setTextSize(68);
+        canvas.drawText("Sticker Heart - Traffic Life",60,405,p);
         TextRecognizer recognizer=TextRecognition.getClient(new ChineseTextRecognizerOptions.Builder().build());
         try{
             Text result=Tasks.await(recognizer.process(InputImage.fromBitmap(bitmap,0)),45,TimeUnit.SECONDS);
-            String actual=result.getText().replaceAll("\\s+","");
-            assertTrue(actual.contains("項目管理"));assertTrue(actual.contains("新增"));
-            assertTrue(actual.contains("StickerHeart-TrafficLife"));
+            boolean heading=false,add=false,traffic=false;
+            for(Text.TextBlock block:result.getTextBlocks())for(Text.Line line:block.getLines()){
+                heading|=VisualManagerProof.managerHeading(line.getText());
+                add|=VisualManagerProof.newLabel(line.getText());
+                traffic|=FormAssistPolicy.knownTraffic(line.getText());
+            }
+            // This diagnostic contains only the above synthetic fixture, not
+            // a real page, user data, screenshot, or credentials.
+            String actual="Synthetic OCR: "+result.getText();
+            assertTrue("Missing exact manager heading: "+actual,heading);
+            assertTrue("Missing exact New label: "+actual,add);
+            assertTrue("Missing exact traffic title: "+actual,traffic);
         }finally{recognizer.close();bitmap.recycle();}
     }
 }
