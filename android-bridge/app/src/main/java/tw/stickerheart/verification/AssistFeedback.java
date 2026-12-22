@@ -102,6 +102,7 @@ final class AssistFeedback {
         FILL_DESCRIPTION_REQUESTED("已核對標題並請求填入貼圖說明；等待實際讀回"),
         FILL_COPYRIGHT_REQUESTED("已核對標題、說明並請求填入版權；等待實際讀回"),
         COPYRIGHT_REVEAL("已核對標題及說明；已限次請求呈現唯一版權欄，尚未填寫版權"),
+        COPYRIGHT_FOCUS("標題與說明已核對；官方尚未提供版權欄，已限一次請求說明欄原生焦點，未變更文字"),
         COPYRIGHT_BLUR("已核對標題及說明；限一次解除說明欄輸入焦點，等待官方完整欄位，未變更文字"),
         COPYRIGHT_GEOMETRY_WAIT("已辨識版權同行精確標籤；等待第二次安全核對，尚未填寫版權"),
         FILL_COPYRIGHT_WAIT("標題及說明已實際核對；等待官方版權欄出現，尚未儲存送審"),
@@ -220,11 +221,11 @@ final class AssistFeedback {
         if(active)probe+="\n表單補辨識：雙欄 "+(pair?1:0)+"／標題可見 "+(titleVisible?1:0)+"／說明可見 "+(descriptionVisible?1:0);
     }
     synchronized void copyrightProbe(int roles,int labels,int shown,int hidden,int reveal,int geometry,
-            boolean focus,boolean scroll,boolean usedReveal,boolean usedBlur,long now){
+            boolean focus,boolean scroll,boolean usedReveal,boolean usedBlur,boolean focusAction,boolean usedFocus,long now){
         expire(now);
         if(active)copyrightProbe="\n版權續接：文字角色 "+roles+"／精確標籤 "+labels+"／可見標籤 "+shown+"／隱藏角色 "+hidden
             +"；可呈現 "+reveal+"／同行證明 "+geometry+"；說明焦點 "+(focus?1:0)+"／文件可捲動 "+(scroll?1:0)
-            +"；呈現 "+(usedReveal?1:0)+"/1／解除焦點 "+(usedBlur?1:0)+"/1";
+            +"；呈現 "+(usedReveal?1:0)+"/1／解除焦點 "+(usedBlur?1:0)+"/1／原生焦點可請求 "+(focusAction?1:0)+"／已請求 "+(usedFocus?1:0)+"/1";
     }
     synchronized void clearFormProbe(long now){expire(now);if(active)formProbe="";}
     synchronized void formProbe(int present,int matching,int occupied,int ambiguous,int requested,long now){
