@@ -362,9 +362,12 @@ final class FormAssistPolicy {
     // Do not infer empty image slots from absence of pictures, or from a
     // generic numerical counter elsewhere on the page.
     static boolean explicitEmptyUpload(String raw){
-        String label=markerText(raw);
-        return label.equals("已上傳 0 張")||label.equals("已上傳0張")
-            ||label.equals("0 stickers uploaded")||label.equals("uploaded 0 stickers");
+        return UploadReadbackPolicy.explicitCount(raw)==0;
+    }
+    /** A launcher click may be applied asynchronously even if Android returns
+     * false. Wait for the native picker under the original bounded deadline. */
+    static long pickerEntryDeadline(long now,long expires){
+        return now<0||now>=expires?-1:now+Math.min(45000L,expires-now);
     }
     static boolean newCountChoiceAllowed(boolean smart,boolean verifiedNewForm,int navigation,int stage,boolean requested,
             boolean emptyUploads,boolean group,boolean uncertain,boolean approved,long now,long expires){

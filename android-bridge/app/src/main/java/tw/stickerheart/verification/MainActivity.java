@@ -223,7 +223,8 @@ public class MainActivity extends FragmentActivity {
     private String queueSummary(){
         int observed=Integer.bitCount(checkpoint.observedMask());
         int uncertain=Integer.bitCount(checkpoint.uncertainMask()&~checkpoint.observedMask());
-        return "\n四套：畫面審查中 "+observed+"/4｜待核對 "+uncertain+"｜待處理 "+(4-observed-uncertain);
+        int fullScreen=Integer.bitCount(checkpoint.uploadedScreenMask());
+        return "\n四套：畫面審查中 "+observed+"/4｜待核對 "+uncertain+"（曾見完整張數 "+fullScreen+"）｜待處理 "+(4-observed-uncertain);
     }
     private void verifyReview(int pack){
         if(!assistEnabled()){status.setText("本機輔助未連線；無法唯讀核對");return;}
@@ -338,7 +339,7 @@ public class MainActivity extends FragmentActivity {
         }
         new android.app.AlertDialog.Builder(this)
             .setTitle("連續智慧販售｜"+Integer.bitCount(requested)+" 套 "+total+" 張")
-            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。若 Chrome 停在原生首頁，限一次開啟 LINE 官方入口。僅當官方管理頁節點不足時，限次以本機影像辨識唯一新增按鍵；不保存或傳送影像。不代填登入資料。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套。不代您接受條款或送審；中斷即保留進度。")
+            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。若 Chrome 停在原生首頁，限一次開啟 LINE 官方入口。僅當官方管理頁節點不足時，限次以本機影像辨識唯一新增按鍵；不保存或傳送影像。不代填登入資料。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套；完整張數提示不等於送審。不代您接受條款或送審；中斷即保留進度。")
             .setPositiveButton("啟動連續智慧販售",(d,w)->{
                 boolean resume=checkpoint.selected()==first;
                 if(!assistEnabled()||!LocalFormAssistService.armBatch(this,requested,first)){
@@ -369,7 +370,8 @@ public class MainActivity extends FragmentActivity {
             // No repeat without the owner's explicit check of the official upload page.
             new android.app.AlertDialog.Builder(this)
                 .setTitle(FormAssistPolicy.SERIES[pack]+"｜上傳結果待核對")
-                .setMessage("請先在 LINE 官方頁確認指定草稿。只有您已確認此套尚未上傳、也未送審，才可重啟上傳輔助。")
+                .setMessage((checkpoint.uploadedScreen(pack)?"曾在 LINE 官方編輯畫面兩次看到此套完整張數，但不是送審回執。請核對內容及官方狀態，勿重複上傳。\n":"")
+                    +"請先在 LINE 官方頁確認指定草稿。只有您已確認此套尚未上傳、也未送審，才可重啟上傳輔助。")
                 .setPositiveButton("唯讀核對官方頁",(d,w)->verifyReview(pack))
                 .setNeutralButton("確認尚未上傳",(d,w)->{
                     if(checkpoint.ownerVerifiedNoUpload(pack))confirmPack(pack,smartMode,false);

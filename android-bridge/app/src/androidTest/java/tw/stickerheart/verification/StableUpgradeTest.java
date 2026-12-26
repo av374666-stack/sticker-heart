@@ -42,6 +42,16 @@ public class StableUpgradeTest {
         LocalSourceVault vault=new LocalSourceVault(new File(c.getNoBackupFilesDir(),"ci-source-vault"));
         assertTrue(vault.save(inputs,names,hashes));assertEquals(4,vault.ready().size());
         for(File f:inputs)assertTrue(f.delete());
+        // Full-count screen evidence must preserve the upload ambiguity bit,
+        // survive the same-signature update, and never act as a review receipt.
+        SaleCheckpoint checkpoint=new SaleCheckpoint(c);
+        assertFalse(checkpoint.observeFullUploadScreen(0));
+        assertTrue(checkpoint.beforeFileRequest(0));
+        assertTrue(checkpoint.observeFullUploadScreen(0));
+        assertTrue(checkpoint.uploadedScreen(0));
+        assertTrue(checkpoint.uncertain(0));
+        assertFalse(checkpoint.observed(0));
+        assertFalse(checkpoint.beforeFileRequest(0));
         // A valid-shaped reference without a real OS grant is not reusable.
         assertTrue(new PendingSourceStore(c).ready().isEmpty());
         try {new PendingSourceStore.Ref(Uri.parse("file:///unsafe"),"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");fail("file URI accepted");}
@@ -70,6 +80,14 @@ public class StableUpgradeTest {
             }
             assertArrayEquals(expectedBytes,got);
         }
+        SaleCheckpoint checkpoint=new SaleCheckpoint(c);
+        assertTrue(checkpoint.uploadedScreen(0));
+        assertTrue(checkpoint.uncertain(0));
+        assertFalse(checkpoint.observed(0));
+        assertFalse(checkpoint.beforeFileRequest(0));
+        assertTrue(checkpoint.ownerVerifiedNoUpload(0));
+        assertFalse(checkpoint.uploadedScreen(0));
+        assertFalse(checkpoint.uncertain(0));
         vault.clear();assertTrue(vault.ready().isEmpty());
         assertTrue(new PendingSourceStore(c).ready().isEmpty());
     }

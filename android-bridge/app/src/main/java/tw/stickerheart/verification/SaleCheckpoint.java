@@ -13,6 +13,14 @@ final class SaleCheckpoint {
     }
     int uncertainMask(){return prefs.getInt("uncertain",0)&15;}
     int observedMask(){return prefs.getInt("observed_review",0)&15;}
+    // Historical full-count screen evidence is not a receipt, and never
+    // clears uncertainty or makes a pack eligible for another upload.
+    int uploadedScreenMask(){return prefs.getInt("observed_upload_screen",0)&uncertainMask()&~observedMask()&15;}
+    boolean uploadedScreen(int pack){return uncertain(uploadedScreenMask(),pack);}
+    boolean observeFullUploadScreen(int pack){
+        if(!uncertain(pack)||observed(pack))return false;
+        return prefs.edit().putInt("observed_upload_screen",mark(prefs.getInt("observed_upload_screen",0),pack)).commit();
+    }
     boolean uncertain(int pack){return uncertain(uncertainMask(),pack);}
     boolean observed(int pack){return uncertain(observedMask(),pack);}
     int reviewTargets(){return reviewTargets(15,uncertainMask(),observedMask());}
@@ -36,9 +44,11 @@ final class SaleCheckpoint {
     /** Save before dispatch. A killed process must not silently repeat an ambiguous upload. */
     boolean beforeFileRequest(int pack){
         if(!FormAssistPolicy.validPack(pack)||uncertain(pack)||observed(pack))return false;
-        return prefs.edit().putInt("uncertain",mark(prefs.getInt("uncertain",0),pack)).commit();
+        return prefs.edit().putInt("uncertain",mark(prefs.getInt("uncertain",0),pack))
+            .putInt("observed_upload_screen",clear(prefs.getInt("observed_upload_screen",0),pack)).commit();
     }
     boolean ownerVerifiedNoUpload(int pack){
-        return FormAssistPolicy.validPack(pack)&&!observed(pack)&&prefs.edit().putInt("uncertain",clear(prefs.getInt("uncertain",0),pack)).commit();
+        return FormAssistPolicy.validPack(pack)&&!observed(pack)&&prefs.edit().putInt("uncertain",clear(prefs.getInt("uncertain",0),pack))
+            .putInt("observed_upload_screen",clear(prefs.getInt("observed_upload_screen",0),pack)).commit();
     }
 }

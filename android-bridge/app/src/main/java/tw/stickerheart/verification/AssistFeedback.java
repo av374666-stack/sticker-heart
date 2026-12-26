@@ -56,7 +56,11 @@ final class AssistFeedback {
         EXISTING_REQUESTED("已請求開啟唯一匹配的編輯中草稿；未儲存或送審"),
         UPLOAD_UNCERTAIN("先前 ZIP 選取結果尚未核對；已停止防止重複上傳"),
         FILE_REQUEST_UNCERTAIN_WAIT("Android 未明確接受指定 ZIP 選取；已保留防重複紀錄，唯讀等待官方結果"),
-        FILE_REVIEW_WAIT("已請求選取 ZIP；唯讀等待官方審查狀態，尚未核驗上傳或送審"),
+        FILE_REVIEW_WAIT("已請求選取 ZIP；唯讀等待官方張數與審查狀態，尚未核驗上傳或送審"),
+        FILE_UPLOAD_PROGRESS("官方頁顯示上傳張數，等待完整張數；尚未核對內容或送審"),
+        FILE_UPLOAD_RECHECK("官方頁顯示完整張數；等待第二次安全核對，尚未送審"),
+        FILE_UPLOAD_SCREEN_COMPLETE("官方頁兩次顯示指定完整張數；請本人核對內容、儲存及確認送審。不是官方回執"),
+        EXISTING_UPLOAD_SCREEN("編輯頁顯示已有上傳張數或互相衝突的張數；停止選檔，請本人核對，避免重複上傳"),
         BATCH_NEXT("已辨識上一套審查狀態；原授權內準備接續下一套，尚未送審"),
         BATCH_PAUSED("連續販售已安全暫停；保留進度，不重複上傳"),
         BATCH_REVIEW_DONE("本次核准系列均已辨識等待審核或審核中；不是 LINE 官方回執"),
@@ -114,6 +118,7 @@ final class AssistFeedback {
         COUNT_OWNER_CHECK("指定貼圖張數尚未核對；既有草稿或無法證明空白圖片時，不自動變更張數"),
         UPLOAD_BUTTON("未辨識唯一 ZIP 上傳按鍵；未操作"),
         PICKER("等待 Android 系統選檔畫面"),
+        PICKER_ENTRY_UNCERTAIN("Android 未明確接受開啟選檔請求；在原時限內等待實際系統選檔畫面，不重複點擊"),
         PICKER_ROOT("等待 Android 唯一私密 ZIP 根目錄；未選檔"),
         PICKER_ROOT_REQUESTED("已請求 Android 私密 ZIP 根目錄導航；尚未選檔"),
         PICKER_FILE("未辨識唯一的指定核准 ZIP；未選取"),
@@ -137,13 +142,13 @@ final class AssistFeedback {
     private Step lastSpecific=Step.IDLE;
     private String probe="";
     private String windowProbe="";
-    private String formProbe="";
+    private String formProbe="",uploadProbe="";
     private String visualProbe="",visualGate="",copyrightProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";visualProbe="";visualGate="";copyrightProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";visualProbe="";visualGate="";copyrightProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -228,7 +233,12 @@ final class AssistFeedback {
             +"；可呈現 "+reveal+"／同行證明 "+geometry+"；說明焦點 "+(focus?1:0)+"／文件可捲動 "+(scroll?1:0)
             +"；呈現 "+(usedReveal?1:0)+"/1／解除焦點 "+(usedBlur?1:0)+"/1／原生焦點可請求 "+(focusAction?1:0)+"／已請求 "+(usedFocus?1:0)+"/1／文件捲動 "+(usedScroll?1:0)+"/1";
     }
-    synchronized void clearFormProbe(long now){expire(now);if(active)formProbe="";}
+    synchronized void clearFormProbe(long now){expire(now);if(active){formProbe="";copyrightProbe="";uploadProbe="";}}
+    synchronized void uploadProbe(int count,int target,boolean stable,long now){
+        expire(now);
+        if(active)uploadProbe=count>=0&&count<=target&&FormAssistPolicy.countOptionBit(target)!=0
+            ?"\n最後核對官方畫面張數 "+count+"/"+target+"；完整張數兩次核對 "+(stable?"通過":"未通過")+"；非官方回執":"";
+    }
     synchronized void formProbe(int present,int matching,int occupied,int ambiguous,int requested,long now){
         expire(now);
         if(active)formProbe="\n三欄核對：已辨識 "+Integer.bitCount(present&7)+"/3；實際相符 "+Integer.bitCount(matching&7)
@@ -247,8 +257,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

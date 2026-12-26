@@ -70,6 +70,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static volatile long pickerDeadline;
     private static volatile int pickerNavigationStage;
+    private static volatile boolean pickerEntryUncertain;
     private static final AssistFeedback feedback=new AssistFeedback();
     static synchronized AssistFeedback.Step result(){
         long now=SystemClock.elapsedRealtime();
@@ -142,6 +143,8 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int pickerFileWindow=-1,pickerFilePack=-1;
     private long pickerFileSince;
     private boolean pickerFileSeenThisScan;
+    private final UploadReadbackPolicy.Tracker uploadReadback=new UploadReadbackPolicy.Tracker();
+    private boolean uploadReadbackSeenThisScan;
     private void clearFormObservation(){formRecoveryWindow=-1;formRecoveryPhase=0;formRecoverySince=0;}
     private void clearPickerFileObservation(){pickerFileWindow=-1;pickerFilePack=-1;pickerFileSince=0;}
     private boolean busy;
@@ -218,7 +221,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
         homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
-        formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();
+        formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();uploadReadback.reset();pickerEntryUncertain=false;
         restoreNormalTree();
     }
     private void restoreNormalTree(){
@@ -489,14 +492,17 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(connectionState(this)!=AssistConnectionState.READY){finish(AssistFeedback.Step.CONNECTION_LOST);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
-        if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1))return;
+        if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1)){
+            // A foreground change must break an incomplete two-read observation.
+            uploadReadback.reset();return;
+        }
         if(visualInFlight){
             if(visualScope!=null&&visualLive(visualScope)){
                 if(visualStillForeground(visualScope))return;
                 visualInterrupted(visualScope);
             }else visualFailed();
         }
-        busy=true;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;
+        busy=true;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;uploadReadbackSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -547,7 +553,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!FormAssistPolicy.CHROME.equals(name)){resetTlsProof();clearNavigationObservation();pick(nodes,pack);return;}
             if(stage==1){
                 if(SystemClock.elapsedRealtime()>=pickerDeadline)finish(AssistFeedback.Step.EXPIRED);
-                else note(AssistFeedback.Step.PICKER);
+                else note(pickerEntryUncertain?AssistFeedback.Step.PICKER_ENTRY_UNCERTAIN:AssistFeedback.Step.PICKER);
                 return;
             }
             String address=chromeAddress(nodes);
@@ -635,7 +641,11 @@ public final class LocalFormAssistService extends AccessibilityService {
                     if(!state.observeReview(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
                     if(batchMask!=0)advanceBatch(state,pack);
                     else finish(AssistFeedback.Step.REVIEW_OBSERVED);
-                }else note(new SaleCheckpoint(this).uncertain(pack)?AssistFeedback.Step.FILE_REVIEW_WAIT:AssistFeedback.Step.REVIEW_WAIT);
+                }else{
+                    SaleCheckpoint state=new SaleCheckpoint(this);
+                    if(!state.uncertain(pack)||!observeUploadEditor(pageNodes,pack,state))
+                        note(state.uncertain(pack)?AssistFeedback.Step.FILE_REVIEW_WAIT:AssistFeedback.Step.REVIEW_WAIT);
+                }
                 return;
             }
             if(smart){
@@ -668,7 +678,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {restoreCaptureCache();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {restoreCaptureCache();if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
      * Not a web click, not a typed URL, never a login replay or a draft reload. */
@@ -768,7 +778,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         batchMask=remaining;batchNeedsManager=true;lastBatchReviewed=pack;pending=next;smart=true;verifyOnly=false;upload=true;
         stage=0;fillRequestedMask=0;formReadbackVerified=false;countChoiceRequested=false;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;
-        feedback.clearFormProbe(SystemClock.elapsedRealtime());
+        feedback.clearFormProbe(SystemClock.elapsedRealtime());uploadReadback.reset();pickerEntryUncertain=false;
         note(AssistFeedback.Step.BATCH_NEXT);
         // Existing scan polling will use a fresh official window on the next tick.
     }
@@ -787,6 +797,43 @@ public final class LocalFormAssistService extends AccessibilityService {
         reviewQueue=SaleCheckpoint.reviewTargets(reviewQueue,state.uncertainMask(),state.observedMask());
         if(reviewQueue==0)finish(AssistFeedback.Step.QUEUE_REVIEW_DONE);
         else{pending=SaleCheckpoint.firstTarget(reviewQueue);note(AssistFeedback.Step.QUEUE_REVIEW_WAIT);}
+    }
+    /** Observe exact upload-count text only in a uniquely matched official
+     * editing document after a file request. This does not authorize another
+     * pack, save, submission, or a repeat upload. */
+    private boolean observeUploadEditor(List<AccessibilityNodeInfo> nodes,int pack,SaleCheckpoint state){
+        int markers=detailMarkers(nodes),titles=0,editing=0,countNodes=0,count=UploadReadbackPolicy.UNKNOWN;
+        boolean other=false,conflict=false;
+        for(AccessibilityNodeInfo n:nodes)if(readable(n)&&!n.isEditable()){
+            if(!webScope(n)||!FormAssistPolicy.CHROME.equals(value(n.getPackageName()))
+                    ||n.getWindowId()!=verifiedDocument.getWindowId())return false;
+            if(readLabel(n,FormAssistPolicy.TITLES[pack],FormAssistPolicy.TITLES[pack]))titles++;
+            if(readLabel(n,"編輯中","Editing"))editing++;
+            if(otherCardSeries(n,pack))other=true;
+            int shown=UploadReadbackPolicy.nodeCount(value(n.getText()),value(n.getContentDescription()));
+            if(shown==UploadReadbackPolicy.CONFLICT)conflict=true;
+            else if(shown>=0){countNodes++;count=shown;}
+        }
+        if(!UploadReadbackPolicy.editorEvidence(pack,(markers&FormAssistPolicy.EDIT_MARKER)!=0,
+                detailsPage(nodes,markers)||FormAssistPolicy.partialDetailsSurface(markers),titles,editing,other,countNodes,count,conflict)
+                ||!state.uncertain(pack)||state.observed(pack))return false;
+        long now=SystemClock.elapsedRealtime();
+        if(pending!=pack||now>=expires)return false;
+        uploadReadbackSeenThisScan=true;
+        boolean stable=uploadReadback.observe(pack,verifiedDocument.getWindowId(),verifiedAddress,count,now,expires);
+        feedback.uploadProbe(count,FormAssistPolicy.COUNTS[pack],stable,now);
+        if(count<FormAssistPolicy.COUNTS[pack]){
+            note(AssistFeedback.Step.FILE_UPLOAD_PROGRESS);return true;
+        }
+        if(!stable){note(AssistFeedback.Step.FILE_UPLOAD_RECHECK);return true;}
+        // Only newly confirmed screen evidence is stored; uncertainty remains
+        // and only an independently observed review card can advance a batch.
+        if(!state.uploadedScreen(pack)){
+            if(!state.observeFullUploadScreen(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return true;}
+            Toast.makeText(this,AssistFeedback.Step.FILE_UPLOAD_SCREEN_COMPLETE.message,Toast.LENGTH_LONG).show();
+        }
+        note(AssistFeedback.Step.FILE_UPLOAD_SCREEN_COMPLETE);
+        return true;
     }
     /** Read-only: match one exact title and a review status within the same bounded item card. */
     private boolean reviewObserved(List<AccessibilityNodeInfo> nodes,int pack){
@@ -2789,9 +2836,14 @@ public final class LocalFormAssistService extends AccessibilityService {
         int markers=detailMarkers(nodes);
         if((markers&FormAssistPolicy.EDIT_MARKER)==0||detailsPage(nodes,markers)){note(AssistFeedback.Step.PAGE);return;}
         int titles=0,counts=0,otherCounts=0,interactiveCounts=0,selectedCounts=0,selectedDesired=0;
-        boolean emptyUploads=false;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)){
-            if(FormAssistPolicy.explicitEmptyUpload(value(n.getText()))||FormAssistPolicy.explicitEmptyUpload(value(n.getContentDescription())))emptyUploads=true;
+        boolean emptyUploads=false,existingUploads=false;
+        for(AccessibilityNodeInfo n:nodes){
+            if(readable(n)&&!n.isEditable()){
+                int shown=UploadReadbackPolicy.nodeCount(value(n.getText()),value(n.getContentDescription()));
+                if(shown==0)emptyUploads=true;
+                if(shown>0||shown==UploadReadbackPolicy.CONFLICT)existingUploads=true;
+            }
+            if(!visible(n))continue;
             if(exact(n,title))titles++;
             int displayCount=FormAssistPolicy.displayCount(value(n.getText()),value(n.getContentDescription()));
             if(displayCount!=0){
@@ -2805,6 +2857,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇")){note(AssistFeedback.Step.DRAFT);return;}
         }
         if(titles!=1||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")){note(AssistFeedback.Step.DRAFT);return;}
+        if(existingUploads){note(AssistFeedback.Step.EXISTING_UPLOAD_SCREEN);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         AccessibilityNodeInfo button=uniqueChromeAction(nodes,"上傳壓縮檔","Upload ZIP File");
         if(button==null){note(AssistFeedback.Step.UPLOAD_BUTTON);return;}
@@ -2830,9 +2883,28 @@ public final class LocalFormAssistService extends AccessibilityService {
             }else note(countChoiceRequested?AssistFeedback.Step.COUNT_VERIFY_WAIT:AssistFeedback.Step.COUNT_OWNER_CHECK);
             return;
         }
-        stage=1;pickerNavigationStage=0;clearPickerFileObservation();pickerDeadline=SystemClock.elapsedRealtime()+45000;
+        // Revalidate the unique upload control in the current foreground before
+        // dispatch. Enter the picker-only phase first; false still requires
+        // actual native picker readback and is never retried in this consent.
+        if(!button.refresh()||!visible(button)||!webScope(button)||!button.isClickable()
+                ||(button.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0
+                ||verifiedDocument==null||button.getWindowId()!=verifiedDocument.getWindowId()){
+            note(AssistFeedback.Step.UPLOAD_BUTTON);return;
+        }
+        AccessibilityNodeInfo live=getRootInActiveWindow();
+        boolean same=live!=null&&live.getWindowId()==verifiedDocument.getWindowId()
+                &&FormAssistPolicy.CHROME.equals(value(live.getPackageName()));
+        if(live!=null)live.recycle();
+        long deadline=FormAssistPolicy.pickerEntryDeadline(SystemClock.elapsedRealtime(),expires);
+        if(!same||pending!=pack||deadline<0||!approved(this,pack)||state.uncertain(pack)||state.observed(pack)){
+            note(AssistFeedback.Step.UPLOAD_BUTTON);return;
+        }
+        stage=1;pickerNavigationStage=0;clearPickerFileObservation();pickerDeadline=deadline;pickerEntryUncertain=false;
         note(AssistFeedback.Step.PICKER);
-        if(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
+        if(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)){
+            pickerEntryUncertain=true;note(AssistFeedback.Step.PICKER_ENTRY_UNCERTAIN);
+        }
+        scheduleScan();
     }
     private static boolean nativePicker(AccessibilityNodeInfo n){
         String pkg=value(n.getPackageName());
@@ -2899,6 +2971,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         return FormAssistPolicy.pickerFileRowAllowed(rootVerified,lists,rows,conflicts,true,clickable,true,true)?new NativeFile(row,label):null;
     }
     private void pick(List<AccessibilityNodeInfo> nodes,int pack){
+        pickerEntryUncertain=false;
         if(SystemClock.elapsedRealtime()>=pickerDeadline){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         // Navigate only the native Android picker to the app's exact approved provider.
