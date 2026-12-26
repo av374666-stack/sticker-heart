@@ -21,6 +21,9 @@ final class FormAssistPolicy {
     private FormAssistPolicy() {}
     // LINE Creators Market official 個人頁面 link; existing Chrome session may redirect to manager.
     static final String OFFICIAL_ENTRY = "https://creator.line.me/signup/line_auth";
+    // The established official manager root, not an OAuth-start URL. No
+    // browser-page data or user identifiers are used to construct it.
+    static final String MANAGER_ENTRY = "https://creator.line.me/my/";
     enum BrowserRoute { BLOCK, CHROME_EXISTING, CHROME_OFFICIAL, MANUAL_OFFICIAL }
     static BrowserRoute browserRoute(boolean chromeAvailable,boolean armed,boolean resume){
         // A resumed/fresh assisted operation brings Chrome forward without sending
@@ -29,6 +32,21 @@ final class FormAssistPolicy {
         if(armed)return chromeAvailable?BrowserRoute.CHROME_EXISTING:BrowserRoute.BLOCK;
         if(resume)return BrowserRoute.BLOCK;
         return chromeAvailable?BrowserRoute.CHROME_OFFICIAL:BrowserRoute.MANUAL_OFFICIAL;
+    }
+    /** A new explicit smart-sale authorization can request the fixed manager
+     * once, directly from our own foreground Activity. Unlike a recovery
+     * based on Chrome content this needs no foreign-page URL evidence.
+     * The request itself grants no origin, document or form privileges. */
+    static boolean directManagerEntryAllowed(boolean smart,boolean verifyOnly,int pack,int selected,
+            int navigation,int stage,int written,boolean batchNeedsManager,boolean entryUsed,boolean uncertain,
+            boolean approved,boolean connected,long now,long expires){
+        return smart&&!verifyOnly&&validPack(pack)&&pack==selected&&navigation==0&&stage==0&&written==0
+            &&!batchNeedsManager&&!entryUsed&&!uncertain&&approved&&connected&&now>=0&&now<expires;
+    }
+    // Only the existing independently verified manager navigation may start
+    // after the direct launch. A restored chooser/details/editor is not proof.
+    static boolean directManagerWait(boolean directRequested,int navigation){
+        return directRequested&&navigation==0;
     }
     // Native Chrome New Tab Page IDs from Chromium's Android NTP layout.
     // Two distinct marker families are required; no generic Google text or web

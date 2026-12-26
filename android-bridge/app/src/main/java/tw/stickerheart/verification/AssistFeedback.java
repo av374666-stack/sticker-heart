@@ -8,6 +8,8 @@ final class AssistFeedback {
         WINDOW_TRANSITION("正在切換視窗，等待重新安全辨識；未操作"),
         TREE_LIMIT("頁面內容過多或尚未完整呈現；等待安全辨識，未操作"),
         WINDOW_ERROR("Android 視窗讀取異常；已安全停止，ZIP 來源保留"),
+        DIRECT_MANAGER_ENTRY("已由本次核准直接請求 Chrome 開啟 LINE 官方管理頁；尚未操作商品"),
+        DIRECT_MANAGER_WAIT("等待已請求的 LINE 官方管理頁安全辨識；不操作舊分頁、不重複開啟、不填表"),
         CHROME_HOME_RECHECK("正在補讀 Chrome 原生首頁結構；未操作網頁"),
         CHROME_HOME_WAIT("已辨識 Chrome 原生首頁，等待第二次前景核對；未操作表單"),
         CHROME_HOME_ENTRY("已限次請求 LINE 官方入口；等待官方安全網址及頁面，未操作表單"),

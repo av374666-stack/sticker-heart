@@ -131,7 +131,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }catch(RuntimeException ignored){}
         return AssistConnectionState.resolve(pkg,cls,listed,managerMatch,connected);
     }
-    private boolean homeEntryClosed,googleEntryClosed,homeEntryDispatched,homeSeenThisScan;
+    private boolean homeEntryClosed,googleEntryClosed,homeEntryDispatched,homeSeenThisScan,directManagerRequested;
     private String homeAddress;
     private int homeWindow=-1,homePack=-1;
     private long homeSince;
@@ -222,7 +222,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
-        homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
+        homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
         formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();uploadReadback.reset();pickerEntryUncertain=false;
         restoreNormalTree();
@@ -437,6 +437,23 @@ public final class LocalFormAssistService extends AccessibilityService {
         batchMask=eligible;
         return true;
     }
+    /** Called synchronously by the user's confirmed smart-sale Activity
+     * activation. Consume the shared launch budget BEFORE creating the
+     * ACTION_VIEW intent. Never renew the consent or replay after failure. */
+    static synchronized boolean reserveDirectManagerEntry(android.content.Context ctx,int pack){
+        LocalFormAssistService service=liveService;
+        if(service==null||pending!=pack)return false;
+        SaleCheckpoint state=new SaleCheckpoint(ctx);
+        if(!FormAssistPolicy.directManagerEntryAllowed(smart,verifyOnly,pack,state.selected(),
+                navigationStage,stage,fillRequestedMask,batchNeedsManager,
+                service.homeEntryDispatched||service.homeEntryClosed||service.googleEntryClosed||service.directManagerRequested,
+                state.uncertain(pack)||state.observed(pack),approved(ctx,pack),
+                connectionState(ctx)==AssistConnectionState.READY,SystemClock.elapsedRealtime(),expires))return false;
+        service.homeEntryClosed=true;service.googleEntryClosed=true;service.homeEntryDispatched=true;
+        service.directManagerRequested=true;service.clearHomeObservation();
+        note(AssistFeedback.Step.DIRECT_MANAGER_ENTRY);
+        return true;
+    }
     static synchronized void armReview(int pack){
         if(!FormAssistPolicy.validPack(pack))return;
         arm(pack,false);
@@ -504,6 +521,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void scan(String eventPackage) {
         int pack=pending;
         if(busy||!FormAssistPolicy.validPack(pack))return;
+        if(navigationStage>0)directManagerRequested=false;
         if(connectionState(this)!=AssistConnectionState.READY){finish(AssistFeedback.Step.CONNECTION_LOST);return;}
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
@@ -603,7 +621,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             // Open. It grants no trust to the eventual web surface.
             if(tlsProof==null&&recoverGoogleLanding(root,nodes,address,pack,now))return;
             if(tlsProof==null&&recoverChromeHome(root,nodes,address,pack,now))return;
-            if(address==null){note(tlsProof!=null?AssistFeedback.Step.TLS_RETURN_WAIT:homeEntryDispatched?AssistFeedback.Step.CHROME_HOME_ENTRY:AssistFeedback.Step.URL_UNAVAILABLE);return;}
+            if(address==null){note(tlsProof!=null?AssistFeedback.Step.TLS_RETURN_WAIT:homeEntryDispatched?(directManagerRequested?AssistFeedback.Step.DIRECT_MANAGER_WAIT:AssistFeedback.Step.CHROME_HOME_ENTRY):AssistFeedback.Step.URL_UNAVAILABLE);return;}
             int nativeSecurity=nativeSecurityFlags(nodes);
             boolean secure=(nativeSecurity&1)!=0;
             if((nativeSecurity&2)!=0){finish(AssistFeedback.Step.TLS_REJECTED);return;}
@@ -619,7 +637,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!FormAssistPolicy.official(address,secure)){
                 if(FormAssistPolicy.needsNativeTlsProof(address)){
                     startTlsPanel(nodes,address,root.getWindowId(),pack,now);
-                }else note(AssistFeedback.Step.ORIGIN);
+                }else note(FormAssistPolicy.directManagerWait(directManagerRequested,navigationStage)?AssistFeedback.Step.DIRECT_MANAGER_WAIT:AssistFeedback.Step.ORIGIN);
                 return;
             }
             // All official form actions are restricted to the one verified top-level
@@ -669,6 +687,16 @@ public final class LocalFormAssistService extends AccessibilityService {
                 int markers=detailMarkers(pageNodes);
                 boolean details=detailsPage(pageNodes,markers);
                 boolean stickers=(markers&FormAssistPolicy.EDIT_MARKER)!=0;
+                if(FormAssistPolicy.directManagerWait(directManagerRequested,navigationStage)){
+                    // Do not fill a stale editor or act on the old chooser
+                    // while the explicitly requested manager has not arrived.
+                    // navigate() independently proves the manager (including
+                    // its existing guarded geometry/visual recovery).
+                    if(details||stickers||FormAssistPolicy.partialDetailsSurface(markers)){
+                        note(AssistFeedback.Step.DIRECT_MANAGER_WAIT);return;
+                    }
+                    navigate(pageNodes,pack);return;
+                }
                 if(batchNeedsManager){
                     // A newly advanced pack starts only on the management page,
                     // never on a previous pack's form even if the fields are blank.
@@ -708,7 +736,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             return false;
         }
         if(!smart||verifyOnly||stage!=0||navigationStage!=0||fillRequestedMask!=0||batchNeedsManager)return false;
-        if(homeEntryDispatched){note(AssistFeedback.Step.CHROME_GOOGLE_ENTRY);return true;}
+        if(homeEntryDispatched){note(directManagerRequested?AssistFeedback.Step.DIRECT_MANAGER_WAIT:AssistFeedback.Step.CHROME_GOOGLE_ENTRY);return true;}
         SaleCheckpoint state=new SaleCheckpoint(this);
         if(googleEntryClosed||state.uncertain(pack)||state.observed(pack)||!approved(this,pack))return false;
         int window=root.getWindowId();
@@ -796,7 +824,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean sameForeground=foreground!=null&&foreground.equals(root)&&foreground.getWindowId()==root.getWindowId();
         if(foreground!=null)foreground.recycle();
         if(!FormAssistPolicy.chromeHomeSurface(address,markers,focusedInput,false,sameForeground))return false;
-        if(homeEntryDispatched){note(AssistFeedback.Step.CHROME_HOME_ENTRY);return true;}
+        if(homeEntryDispatched){note(directManagerRequested?AssistFeedback.Step.DIRECT_MANAGER_WAIT:AssistFeedback.Step.CHROME_HOME_ENTRY);return true;}
         int window=root.getWindowId();
         if(window<0)return false;
         homeSeenThisScan=true;
@@ -1428,7 +1456,11 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!managerBody&&!type&&!existing&&newActions.isEmpty()&&!editable&&detailMarkers(nodes)==0
                 &&recoverVisualManager(nodes.size(),visibleNodes,pack))return true;
         if(recoverSparseCache(nodes,pack,visibleNodes,managerBody,type,existing))return true;
-        if(batchNeedsManager&&!managerBody){if(!requestExpandedTree()&&!recoverUnknownTree(pack))note(AssistFeedback.Step.BATCH_NEXT);return true;}
+        if((batchNeedsManager&&!managerBody)||(FormAssistPolicy.directManagerWait(directManagerRequested,navigationStage)&&(!managerBody||type))){
+            if(!requestExpandedTree()&&!recoverUnknownTree(pack))
+                note(batchNeedsManager?AssistFeedback.Step.BATCH_NEXT:AssistFeedback.Step.DIRECT_MANAGER_WAIT);
+            return true;
+        }
         // Without materialized items, "not found" is not evidence that the
         // target does not exist. Block both initial New and its fallback.
         if(managerBody&&!type&&!existing&&(navigationStage==0||navigationStage==1)){

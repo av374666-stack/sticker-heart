@@ -249,4 +249,15 @@ public class AssistFeedbackTest {
         assertTrue(AssistFeedback.Step.CHROME_GOOGLE_ENTRY.message.contains("未操作廣告或表單"));
         assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
     }
+    @Test public void directManagerFeedbackDistinguishesRequestFromActualNavigation(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.note(AssistFeedback.Step.DIRECT_MANAGER_ENTRY,200);
+        assertEquals(AssistFeedback.Step.DIRECT_MANAGER_ENTRY,f.snapshot(201));
+        f.note(AssistFeedback.Step.DIRECT_MANAGER_WAIT,300);
+        assertEquals(AssistFeedback.Step.DIRECT_MANAGER_WAIT,f.snapshot(301));
+        assertTrue(AssistFeedback.Step.DIRECT_MANAGER_WAIT.message.contains("不操作舊分頁"));
+        assertTrue(AssistFeedback.Step.DIRECT_MANAGER_ENTRY.message.contains("尚未操作商品"));
+        assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
+    }
 }

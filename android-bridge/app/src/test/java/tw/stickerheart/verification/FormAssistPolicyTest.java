@@ -68,6 +68,31 @@ public class FormAssistPolicyTest {
   assertEquals("https://creator.line.me/signup/line_auth",FormAssistPolicy.OFFICIAL_ENTRY);
   assertTrue(FormAssistPolicy.official(FormAssistPolicy.OFFICIAL_ENTRY,false));
  }
+ @Test public void explicitManagerLaunchUsesFixedOfficialRootAndOnePreActionBudget(){
+  assertEquals("https://creator.line.me/my/",FormAssistPolicy.MANAGER_ENTRY);
+  assertTrue(FormAssistPolicy.official(FormAssistPolicy.MANAGER_ENTRY,false));
+  assertFalse(FormAssistPolicy.MANAGER_ENTRY.equals(FormAssistPolicy.OFFICIAL_ENTRY));
+  assertTrue(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,0,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(false,false,0,0,0,0,0,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,true,0,0,0,0,0,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,4,4,0,0,0,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,1,0,0,0,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,1,0,0,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,1,0,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,1,false,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,0,true,false,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,0,false,true,false,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,0,false,false,true,true,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,0,false,false,false,false,true,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,0,false,false,false,true,false,1000,6000));
+  assertFalse(FormAssistPolicy.directManagerEntryAllowed(true,false,0,0,0,0,0,false,false,false,true,true,6000,6000));
+ }
+ @Test public void directManagerWaitBlocksRestoredEditorUntilGuardedNavigation(){
+  assertTrue(FormAssistPolicy.directManagerWait(true,0));
+  assertFalse(FormAssistPolicy.directManagerWait(true,1));
+  assertFalse(FormAssistPolicy.directManagerWait(true,3));
+  assertFalse(FormAssistPolicy.directManagerWait(false,0));
+ }
  @Test public void googleAdsNativeHostIsNavigationHintNotOfficialOrigin(){
   for(String address:new String[]{"google.com","www.google.com","ads.google.com","https://ads.google.com/intl/zh-TW/home/","google.com/ads?lang=zh-TW"}){
    assertTrue(FormAssistPolicy.googleLandingAddress(address));
