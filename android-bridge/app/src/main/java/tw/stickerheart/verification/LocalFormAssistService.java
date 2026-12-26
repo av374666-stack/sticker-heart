@@ -2387,7 +2387,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         return FormAssistPolicy.scopedNativeCenter(box.left,box.top,box.right,box.bottom,viewport.left,viewport.top,viewport.right,viewport.bottom);
     }
     private boolean stableNativeRows(NativeRowField[] rows,int pack){
-        int window=verifiedDocument.getWindowId(),key=0x524f5753;
+        int window=verifiedDocument.getWindowId(),key=java.util.Objects.hash(0x524f5753,verifiedAddress);
         for(NativeRowField f:rows)key=31*key+(f==null?0:f.key());
         long now=SystemClock.elapsedRealtime();fieldGeometrySeenThisScan=true;
         boolean same=fieldGeometryWindow==window&&fieldGeometryPack==pack&&fieldGeometryMask==fillRequestedMask&&fieldGeometryKey==key;
@@ -2420,8 +2420,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(verifiedDocument==null||verifiedAddress==null||!verifiedDocument.refresh())return false;
         ArrayList<AccessibilityNodeInfo> browser=new ArrayList<>(scanParents.keySet());
         int bars=0;
-        for(AccessibilityNodeInfo n:browser)if(nativeChrome(n)&&"com.android.chrome:id/url_bar".equals(n.getViewIdResourceName())){
-            if(!n.refresh())return false;bars++;
+        for(AccessibilityNodeInfo n:browser){
+            String id=n.getViewIdResourceName();
+            if(nativeChrome(n)&&"com.android.chrome:id/url_bar".equals(id)){if(!n.refresh())return false;bars++;}
+            else if((statusId(id)||"com.android.chrome:id/location_bar_verbose_status".equals(id))&&!n.refresh())return false;
         }
         if(bars!=1||!verifiedAddress.equals(chromeAddress(browser))||(nativeSecurityFlags(browser)&2)!=0)return false;
         AccessibilityNodeInfo root=getRootInActiveWindow();
@@ -2919,6 +2921,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean geometryUsed=false,pairedUsed=false;
         List<AccessibilityNodeInfo> first=fieldMatches(nodes,0),second=fieldMatches(nodes,1),third=fieldMatches(nodes,2);
         NativeRowField[] rows=null;
+        int rowMask=0,rowActionable=0;
         if(smart&&(first.isEmpty()||second.isEmpty()||third.isEmpty())&&first.size()<=1&&second.size()<=1&&third.size()<=1){
             formStructureProbe(nodes);
             rows=nativeRowFields(nodes,true);
@@ -2927,9 +2930,26 @@ public final class LocalFormAssistService extends AccessibilityService {
                 for(int i=0;i<3;i++)if(rows[i]!=null&&!known.get(i).isEmpty()&&!rows[i].input.equals(known.get(i).get(0))){
                     note(AssistFeedback.Step.FILL_AMBIGUOUS);return;
                 }
-                if(first.isEmpty()&&nativeRowVisible(rows[0]))first=java.util.Collections.singletonList(rows[0].input);
-                if(second.isEmpty()&&nativeRowVisible(rows[1]))second=java.util.Collections.singletonList(rows[1].input);
-                if(third.isEmpty()&&nativeRowVisible(rows[2]))third=java.util.Collections.singletonList(rows[2].input);
+                boolean useRows=first.isEmpty()||second.isEmpty()||third.isEmpty()&&rows[2]!=null;
+                if(useRows){
+                    // Independently identified structural fields remain readable
+                    // when offscreen, but never writable. Refresh and reconstruct
+                    // the whole exact pair before reporting any readback or
+                    // advancing the staged fill request.
+                    if(!stableNativeRows(rows,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return;}
+                    SaleCheckpoint state=new SaleCheckpoint(this);
+                    if(!refreshNativeRows(rows,nodes)||!freshNativeRowSurface()||pending!=pack||!approved(this,pack)
+                        ||SystemClock.elapsedRealtime()>=expires||state.uncertain(pack)||state.observed(pack)){
+                        clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
+                    }
+                    for(int i=0;i<3;i++)if(rows[i]!=null){
+                        rowMask|=1<<i;if(nativeRowVisible(rows[i]))rowActionable|=1<<i;
+                    }
+                    if(first.isEmpty())first=java.util.Collections.singletonList(rows[0].input);
+                    if(second.isEmpty())second=java.util.Collections.singletonList(rows[1].input);
+                    if(third.isEmpty()&&rows[2]!=null)third=java.util.Collections.singletonList(rows[2].input);
+                    feedback.nativeRowSequenceProbe(rowMask,rowActionable,SystemClock.elapsedRealtime());
+                }else rows=null;
             }
         }
         if(smart&&(first.isEmpty()||second.isEmpty())&&first.size()<=1&&second.size()<=1){
@@ -2986,10 +3006,18 @@ public final class LocalFormAssistService extends AccessibilityService {
         // immediately before a write. A changed field gets a fresh scan only.
         AccessibilityNodeInfo field=fields[i];
         boolean rowUsed=!geometryUsed&&rows!=null&&rows[i]!=null&&rows[i].input.equals(field);
+        FormAssistPolicy.NativeRowAction rowAction=FormAssistPolicy.nativeRowAction(plan,rowMask,rowActionable,rowMask!=0);
+        if(rowAction==FormAssistPolicy.NativeRowAction.WAIT||rowAction!=FormAssistPolicy.NativeRowAction.NORMAL&&!rowUsed){
+            clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return;
+        }
         if(rowUsed){
-            if(!stableNativeRows(rows,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return;}
-            if(!refreshNativeRows(rows,nodes)||!nativeRowVisible(rows[i])||pending!=pack||!approved(this,pack)
-                    ||SystemClock.elapsedRealtime()>=expires||new SaleCheckpoint(this).uncertain(pack)||new SaleCheckpoint(this).observed(pack)){
+            if(rowAction==FormAssistPolicy.NativeRowAction.REVEAL){
+                if(!revealNativeRow(rows,i,pack,nodes)&&!recoverFormCache(pack))note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);
+                return;
+            }
+            if(rowAction!=FormAssistPolicy.NativeRowAction.WRITE||!refreshNativeRows(rows,nodes)||!nativeRowVisible(rows[i])
+                    ||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires
+                    ||new SaleCheckpoint(this).uncertain(pack)||new SaleCheckpoint(this).observed(pack)){
                 clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
             }
             for(int j=0;j<3;j++)if((matching&(1<<j))!=0&&rows[j]!=null&&!values[j].equals(current(rows[j].input))){
@@ -2998,6 +3026,15 @@ public final class LocalFormAssistService extends AccessibilityService {
             // Independently refresh the native address, same Chrome root and
             // exclusive real window at the exact field center, without taps.
             if(!freshNativeRowSurface()||!nativeRowWindow(rows[i],nodes)){clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;}
+        }else if(rowMask!=0){
+            // Even a legacy native third field must not advance on stale
+            // structural title/description readback.
+            if(!refreshNativeRows(rows,nodes)||!freshNativeRowSurface()){
+                clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
+            }
+            for(int j=0;j<3;j++)if((matching&(1<<j))!=0&&rows[j]!=null&&!values[j].equals(current(rows[j].input))){
+                clearFieldGeometry();note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;
+            }
         }
         if(i==2&&!rowUsed&&nativeFieldMatches(nodes,2).isEmpty()){
             GeometryField rights=copyrightGeometry(nodes);
@@ -3053,6 +3090,9 @@ public final class LocalFormAssistService extends AccessibilityService {
                 ||!FormAssistPolicy.CHROME.equals(value(field.getPackageName()))
                 ||verifiedDocument==null||field.getWindowId()!=verifiedDocument.getWindowId()){
             if(!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_TREE_RECHECK);return;
+        }
+        if(rowUsed&&(!nativeRowVisible(rows[i])||!nativeRowWindow(rows[i],nodes))){
+            clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
         }
         String refreshed=current(field);
         if(values[i].equals(refreshed)){note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;}

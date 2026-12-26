@@ -176,6 +176,10 @@ final class AssistFeedback {
         expire(now);if(active)probe+="\n原生結構逐欄：角色 "+roles+"；證明 "+Integer.bitCount(proven)+"/3；可操作 "
             +Integer.bitCount(visible)+"/3；衝突 "+Integer.bitCount(ambiguous)+"；只使用獨立欄名及字數證據";
     }
+    synchronized void nativeRowSequenceProbe(int proven,int actionable,long now){
+        expire(now);if(active)probe+="\n逐欄安全續接：結構證明 "+Integer.bitCount(proven)+"/3；目前可操作 "
+            +Integer.bitCount(actionable)+"/3；畫面外只核對或顯示，不寫入";
+    }
     synchronized void auxiliaryFormProbe(int excluded,long now){
         expire(now);if(active)probe+="\n已獨立辨識並排除非目標欄位 "+excluded+"；不會寫入";
     }

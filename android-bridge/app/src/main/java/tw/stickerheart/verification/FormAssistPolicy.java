@@ -273,6 +273,18 @@ final class FormAssistPolicy {
     }
     // No hidden write. A clipped rectangle is sufficient only when the exact
     // native input's center belongs to the verified document, not just overlaps.
+    // A complete independently proved native pair need not fit on the
+    // screen at once. The existing fillPlan still governs every field and
+    // requested readback; this gate separates reveal from actual write.
+    enum NativeRowAction { NORMAL, WAIT, REVEAL, WRITE }
+    static NativeRowAction nativeRowAction(FillAction plan,int proven,int actionable,boolean fresh){
+        if(((proven|actionable)&~7)!=0||(actionable&~proven)!=0)return NativeRowAction.WAIT;
+        if(proven==0)return NativeRowAction.NORMAL;
+        if(!fresh||(proven&3)!=3)return NativeRowAction.WAIT;
+        int bit=plan==FillAction.WRITE_TITLE?1:plan==FillAction.WRITE_DESCRIPTION?2:plan==FillAction.WRITE_COPYRIGHT?4:0;
+        if(bit==0||(proven&bit)==0)return NativeRowAction.NORMAL;
+        return (actionable&bit)!=0?NativeRowAction.WRITE:NativeRowAction.REVEAL;
+    }
     static boolean scopedNativeCenter(int l,int t,int r,int b,int vl,int vt,int vr,int vb){
         return l<r&&t<b&&vl<vr&&vt<vb&&!(l==vl&&t==vt&&r==vr&&b==vb)
                 &&(long)l+r>=2L*vl&&(long)l+r<2L*vr&&(long)t+b>=2L*vt&&(long)t+b<2L*vb;

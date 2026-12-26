@@ -703,4 +703,38 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,true,false,true,true,100,200));
         assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,true,false,true,false,200,200));
     }
+
+    @org.junit.Test public void nativeRowsContinueSequentiallyAcrossDifferentViewports(){
+        // All three exact rows are structurally proven even when only one
+        // input lies in the viewport. No progress without actual readback.
+        FormAssistPolicy.FillAction a=FormAssistPolicy.fillPlan(7,0,0,0,0);
+        assertEquals(FormAssistPolicy.FillAction.WRITE_TITLE,a);
+        assertEquals(FormAssistPolicy.NativeRowAction.WRITE,FormAssistPolicy.nativeRowAction(a,7,1,true));
+        assertEquals(FormAssistPolicy.NativeRowAction.REVEAL,FormAssistPolicy.nativeRowAction(a,7,2,true));
+        assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,0,0,0,1));
+        a=FormAssistPolicy.fillPlan(7,1,0,0,1);
+        assertEquals(FormAssistPolicy.FillAction.WRITE_DESCRIPTION,a);
+        assertEquals(FormAssistPolicy.NativeRowAction.REVEAL,FormAssistPolicy.nativeRowAction(a,7,1,true));
+        assertEquals(FormAssistPolicy.NativeRowAction.WRITE,FormAssistPolicy.nativeRowAction(a,7,2,true));
+        assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,1,0,0,3));
+        a=FormAssistPolicy.fillPlan(7,3,0,0,3);
+        assertEquals(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,a);
+        assertEquals(FormAssistPolicy.NativeRowAction.REVEAL,FormAssistPolicy.nativeRowAction(a,7,2,true));
+        assertEquals(FormAssistPolicy.NativeRowAction.WRITE,FormAssistPolicy.nativeRowAction(a,7,4,true));
+        assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,3,0,0,7));
+        assertEquals(FormAssistPolicy.FillAction.VERIFIED,FormAssistPolicy.fillPlan(7,7,0,0,7));
+    }
+    @org.junit.Test public void nativeContinuationStillRequiresFreshExclusivePairAndNoReplay(){
+        FormAssistPolicy.FillAction a=FormAssistPolicy.FillAction.WRITE_TITLE;
+        assertEquals(FormAssistPolicy.NativeRowAction.WAIT,FormAssistPolicy.nativeRowAction(a,7,1,false));
+        assertEquals(FormAssistPolicy.NativeRowAction.WAIT,FormAssistPolicy.nativeRowAction(a,1,1,true));
+        assertEquals(FormAssistPolicy.NativeRowAction.WAIT,FormAssistPolicy.nativeRowAction(a,3,4,true));
+        assertEquals(FormAssistPolicy.NativeRowAction.WAIT,FormAssistPolicy.nativeRowAction(a,8,0,true));
+        assertEquals(FormAssistPolicy.NativeRowAction.NORMAL,FormAssistPolicy.nativeRowAction(a,0,0,false));
+        assertEquals(FormAssistPolicy.NativeRowAction.NORMAL,FormAssistPolicy.nativeRowAction(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,3,3,true));
+        assertEquals(FormAssistPolicy.FillAction.OCCUPIED,FormAssistPolicy.fillPlan(7,1,4,0,1));
+        assertEquals(FormAssistPolicy.FillAction.AMBIGUOUS,FormAssistPolicy.fillPlan(7,1,0,4,1));
+        assertEquals(FormAssistPolicy.FillAction.WAIT_FIELDS,FormAssistPolicy.fillPlan(1,0,0,0,0));
+        assertEquals(FormAssistPolicy.NativeRowAction.NORMAL,FormAssistPolicy.nativeRowAction(FormAssistPolicy.FillAction.WAIT_READBACK,7,7,true));
+    }
 }
