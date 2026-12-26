@@ -768,9 +768,30 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw&~FormAssistPolicy.COPYRIGHT_MARKER,5,2));
         assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw|FormAssistPolicy.EDIT_MARKER,5,2));
         assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,FormAssistPolicy.EDIT_MARKER,raw,5,2));
-        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,5,0));
+        assertTrue(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,5,0)); // inspection only
+        assertTrue(FormAssistPolicy.postTypeStructuralCandidate(true,0,127,5,1)); // 200132 real device
+        assertTrue(FormAssistPolicy.postTypeStructuralCandidate(true,0,127,4,0));
         assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,3,2));
         assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,6,3));
         assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,0,5,2));
+    }
+    @org.junit.Test public void excessNativeRolesRequireAllThreeExclusiveProofs(){
+        assertTrue(FormAssistPolicy.nativeRowProofSetAllowed(5,1,7,0,0));
+        assertTrue(FormAssistPolicy.nativeRowProofSetAllowed(5,0,7,0,0));
+        assertTrue(FormAssistPolicy.nativeRowProofSetAllowed(5,2,3,0,0));
+        assertTrue(FormAssistPolicy.nativeRowProofSetAllowed(2,0,3,0,0));
+        assertFalse(FormAssistPolicy.nativeRowProofSetAllowed(5,1,3,0,0));
+        assertFalse(FormAssistPolicy.nativeRowProofSetAllowed(5,1,7,2,0));
+        assertFalse(FormAssistPolicy.nativeRowProofSetAllowed(5,1,7,0,1));
+        assertFalse(FormAssistPolicy.nativeRowProofSetAllowed(6,2,7,0,0));
+        assertFalse(FormAssistPolicy.nativeRowProofSetAllowed(5,3,7,0,0));
+        assertFalse(FormAssistPolicy.nativeRowProofSetAllowed(3,1,7,0,0));
+        assertFalse(FormAssistPolicy.nativeRowProofSetAllowed(5,1,15,0,0));
+        assertTrue(FormAssistPolicy.targetFieldMetadata("English","標題",""));
+        assertTrue(FormAssistPolicy.targetFieldMetadata("版權標記"));
+        assertFalse(FormAssistPolicy.targetFieldMetadata("可確認作品的網址","其他、補充說明",""));
+        assertTrue(FormAssistPolicy.targetFieldLimit(50));
+        assertFalse(FormAssistPolicy.targetFieldLimit(255));
+        assertFalse(FormAssistPolicy.targetFieldLimit(-1));
     }
 }
