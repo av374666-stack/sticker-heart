@@ -59,4 +59,16 @@ public final class VisualRecognitionDeviceTest {
             assertTrue("Missing exact traffic title: "+actual,traffic);
         }finally{recognizer.close();bitmap.recycle();}
     }
+    @Test public void directManagerIntentTargetsFixedOfficialHttpsInChrome(){
+        android.content.Intent intent=MainActivity.directManagerIntent();
+        assertEquals(android.content.Intent.ACTION_VIEW,intent.getAction());
+        assertEquals("com.android.chrome",intent.getPackage());
+        assertEquals("https://creator.line.me/my/",intent.getDataString());
+        assertTrue(intent.hasCategory(android.content.Intent.CATEGORY_BROWSABLE));
+        assertTrue(intent.getBooleanExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB,false));
+        assertTrue(VisualManagerProof.managerAddress(intent.getDataString()));
+        assertNull(intent.getData().getQuery());
+        assertNull(intent.getData().getFragment());
+        assertEquals(1,intent.getExtras().size());
+    }
 }
