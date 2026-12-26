@@ -174,11 +174,17 @@ final class AssistFeedback {
     synchronized void clearTreeProbe(long now){expire(now);if(active)treeProbe="";}
     synchronized void nativeRowProbe(int roles,int proven,int visible,int ambiguous,long now){
         expire(now);if(active)probe+="\n原生結構逐欄：角色 "+roles+"；證明 "+Integer.bitCount(proven)+"/3；可操作 "
-            +Integer.bitCount(visible)+"/3；衝突 "+Integer.bitCount(ambiguous)+"；只使用獨立欄名及字數證據";
+            +Integer.bitCount(visible)+"/3；衝突 "+Integer.bitCount(ambiguous)+"；只使用獨立原生欄位證據";
     }
     synchronized void postTypeProbe(int visibleMarkers,int rawMarkers,int roles,int auxiliary,boolean candidate,boolean fresh,long now){
         expire(now);if(active)probe+="\n選類完成後表單續接：可見標記 "+visibleMarkers+"／原生結構標記 "+rawMarkers
             +"；文字角色 "+roles+"／已排除 "+auxiliary+"；結構候選 "+(candidate?1:0)+"；本次新讀 "+(fresh?1:0)+"；只補讀不重點選類型";
+    }
+    synchronized void missingRowProbe(int strict,int alternate,int mode,int proven,int actionable,long now){
+        expire(now);if(active)probe+="\n三欄原生證明：標題 "+((proven&1)!=0?1:0)+"／說明 "+((proven&2)!=0?1:0)
+            +"／版權 "+((proven&4)!=0?1:0)+"；獨立字數 "+Integer.bitCount(strict)+"/3；補證 "
+            +((alternate&1)!=0?"標題":(alternate&2)!=0?"說明":(alternate&4)!=0?"版權":"無")
+            +" "+(mode==1?"分段計數":mode==2?"原生同行關聯":"無")+"；可操作 "+Integer.bitCount(actionable)+"/3";
     }
     synchronized void nativeExcessProbe(int total,int excluded,int unassigned,int conflict,boolean ready,long now){
         expire(now);if(active)probe+="\n額外欄位安全核對：角色 "+total+"；已排除 "+excluded+"；未配對 "+unassigned

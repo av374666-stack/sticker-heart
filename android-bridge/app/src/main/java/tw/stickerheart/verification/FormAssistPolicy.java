@@ -271,6 +271,29 @@ final class FormAssistPolicy {
         int expected=type==0?40:type==1?160:50;
         return (nativeMax==-1||nativeMax==expected)&&(nativeMax==expected||counters>0);
     }
+    // Alternate proof is limited to ONE still-unproven target after two
+    // strict independent rows on the verified newly selected official form.
+    static boolean missingRowRecoveryAllowed(boolean trusted,int roles,int strictMask,int ambiguous,int type){
+        return trusted&&roles>=3&&roles<=5&&type>=0&&type<3&&(strictMask&~7)==0
+            &&Integer.bitCount(strictMask)==2&&(strictMask&(1<<type))==0&&ambiguous==0;
+    }
+    static boolean splitCounterPart(String raw,int number,boolean limit){
+        if(raw==null||number<0)return false;
+        String normalized=java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKC).trim();
+        return limit?normalized.matches("/[\\s\\p{Z}]*"+number):normalized.equals(Integer.toString(number));
+    }
+    static boolean splitCounterAllowed(int currentParts,int limitParts,boolean sameParent,boolean distinct){
+        return currentParts==1&&limitParts==1&&sameParent&&distinct;
+    }
+    // No native length available: exact scoped label + independently
+    // linked native label, or exclusive native row alignment and shape.
+    // This authorizes identity only, not visibility, action or readback.
+    static boolean missingRowAssociationAllowed(int type,boolean compatible,boolean multiline,int nativeMax,
+            int roles,int labels,int counters,int conflicts,boolean linked,int aligned,int foreign,int overlap){
+        if(type<0||type>2||!compatible||nativeMax!=-1||roles!=1||labels<1||labels>4
+                ||counters!=0||conflicts!=0||foreign!=0||overlap!=0||type!=1&&multiline)return false;
+        return linked||(aligned>=1&&aligned<=4&&multiline==(type==1));
+    }
     // No hidden write. A clipped rectangle is sufficient only when the exact
     // native input's center belongs to the verified document, not just overlaps.
     // A complete independently proved native pair need not fit on the
