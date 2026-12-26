@@ -131,10 +131,11 @@ public final class LocalFormAssistService extends AccessibilityService {
         }catch(RuntimeException ignored){}
         return AssistConnectionState.resolve(pkg,cls,listed,managerMatch,connected);
     }
-    private boolean homeEntryClosed,homeEntryDispatched,homeSeenThisScan;
+    private boolean homeEntryClosed,googleEntryClosed,homeEntryDispatched,homeSeenThisScan;
+    private String homeAddress;
     private int homeWindow=-1,homePack=-1;
     private long homeSince;
-    private void clearHomeObservation(){homeWindow=-1;homePack=-1;homeSince=0;}
+    private void clearHomeObservation(){homeWindow=-1;homePack=-1;homeSince=0;homeAddress=null;}
     private int directChooserWindow=-1,directChooserPhase=-1;
     private long directChooserSince,directChooserGuardUntil;
     private boolean directChooserSeenThisScan;
@@ -221,7 +222,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
-        homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
+        homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
         formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();uploadReadback.reset();pickerEntryUncertain=false;
         restoreNormalTree();
@@ -508,7 +509,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1)){
             // A foreground change must break an incomplete two-read observation.
-            uploadReadback.reset();return;
+            uploadReadback.reset();clearHomeObservation();return;
         }
         if(visualInFlight){
             if(visualScope!=null&&visualLive(visualScope)){
@@ -577,7 +578,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             // never a dispatched write, saved draft edit or upload/picker step.
             // Do not open another login URL, fill credentials or extend consent.
             if(FormAssistPolicy.lineLoginRedirect(address)){
-                homeEntryClosed=true;clearHomeObservation();
+                homeEntryClosed=true;googleEntryClosed=true;clearHomeObservation();
                 resetTlsProof();clearNavigationObservation();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;restoreNormalTree();
                 if(FormAssistPolicy.loginNavigationRecoverable(smart,verifyOnly,navigationStage,stage,fillRequestedMask,
                         loginNavigationRecovered,new SaleCheckpoint(this).uncertain(pack),now,expires)){
@@ -600,6 +601,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             // the launcher restored Chrome, not the official manager. This
             // exception requests only the same fixed official entry as Manual
             // Open. It grants no trust to the eventual web surface.
+            if(tlsProof==null&&recoverGoogleLanding(root,nodes,address,pack,now))return;
             if(tlsProof==null&&recoverChromeHome(root,nodes,address,pack,now))return;
             if(address==null){note(tlsProof!=null?AssistFeedback.Step.TLS_RETURN_WAIT:homeEntryDispatched?AssistFeedback.Step.CHROME_HOME_ENTRY:AssistFeedback.Step.URL_UNAVAILABLE);return;}
             int nativeSecurity=nativeSecurityFlags(nodes);
@@ -694,6 +696,73 @@ public final class LocalFormAssistService extends AccessibilityService {
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
         finally {restoreCaptureCache();if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
+    /** A launcher can restore an unrelated Google Ads/search tab instead of
+     * the official LINE tab (observed on device 200120). No foreign page is
+     * ever clicked, filled or read for content; open the fixed official entry
+     * once in a separate tab, before any official action, only after two
+     * matching native foreground URL observations in this original consent. */
+    private boolean recoverGoogleLanding(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> nodes,
+            String address,int pack,long now){
+        if(!FormAssistPolicy.googleLandingAddress(address)){
+            if(address!=null&&!FormAssistPolicy.chromeHomeAddress(address))googleEntryClosed=true;
+            return false;
+        }
+        if(!smart||verifyOnly||stage!=0||navigationStage!=0||fillRequestedMask!=0||batchNeedsManager)return false;
+        if(homeEntryDispatched){note(AssistFeedback.Step.CHROME_GOOGLE_ENTRY);return true;}
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(googleEntryClosed||state.uncertain(pack)||state.observed(pack)||!approved(this,pack))return false;
+        int window=root.getWindowId();
+        if(window<0)return false;
+        AccessibilityNodeInfo foreground=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        boolean sameForeground=foreground!=null&&foreground.equals(root)&&foreground.getWindowId()==window;
+        if(foreground!=null)foreground.recycle();
+        if(!FormAssistPolicy.googleLandingProof(address,nativeSecurityFlags(nodes),sameForeground))return false;
+        homeSeenThisScan=true;
+        boolean same=homeWindow==window&&homePack==pack&&address.equals(homeAddress);
+        if(!same){
+            homeWindow=window;homePack=pack;homeAddress=address;homeSince=now;
+            note(AssistFeedback.Step.CHROME_GOOGLE_WAIT);return true;
+        }
+        if(!FormAssistPolicy.googleEntryAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                batchNeedsManager,googleEntryClosed,homeEntryDispatched,state.uncertain(pack)||state.observed(pack),
+                approved(this,pack),same,homeAddress,address,homeSince,now,expires)){
+            note(AssistFeedback.Step.CHROME_GOOGLE_WAIT);return true;
+        }
+        long deadline=expires;
+        if(!freshGoogleLanding(root,window,address)||pending!=pack||expires!=deadline){
+            clearHomeObservation();note(AssistFeedback.Step.CHROME_GOOGLE_WAIT);return true;
+        }
+        state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.googleEntryAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                batchNeedsManager,googleEntryClosed,homeEntryDispatched,state.uncertain(pack)||state.observed(pack),
+                approved(this,pack),same,homeAddress,address,homeSince,SystemClock.elapsedRealtime(),expires))return false;
+        // Consume BEFORE dispatch. Never replace, close, click or submit the
+        // foreign tab. Chrome alone may choose how to honor the new-tab hint.
+        homeEntryClosed=true;googleEntryClosed=true;homeEntryDispatched=true;clearHomeObservation();
+        restoreNormalTree();
+        try{
+            android.content.Intent entry=new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(FormAssistPolicy.OFFICIAL_ENTRY))
+                .setPackage(FormAssistPolicy.CHROME)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB,true);
+            startActivity(entry);
+            note(AssistFeedback.Step.CHROME_GOOGLE_ENTRY);
+        }catch(RuntimeException ignored){finish(AssistFeedback.Step.BROWSER_LAUNCH_FAILED);}
+        return true;
+    }
+    private boolean freshGoogleLanding(AccessibilityNodeInfo previous,int window,String address){
+        AccessibilityNodeInfo foreground=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        if(foreground==null)return false;
+        if(!foreground.equals(previous)||foreground.getWindowId()!=window){foreground.recycle();return false;}
+        ArrayList<AccessibilityNodeInfo> fresh=new ArrayList<>();
+        try{
+            truncated=false;collect(foreground,fresh,0,null);
+            if(truncated||fresh.size()>=FormAssistPolicy.MAX_NODES)return false;
+            String current=chromeAddress(fresh);
+            return address.equals(current)&&FormAssistPolicy.googleLandingProof(current,nativeSecurityFlags(fresh),true);
+        }finally{for(AccessibilityNodeInfo n:fresh)n.recycle();}
+    }
     /** Fixed-purpose, once-per-consent recovery for a native Chrome new tab.
      * Not a web click, not a typed URL, never a login replay or a draft reload. */
     private boolean recoverChromeHome(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> nodes,
@@ -731,8 +800,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         int window=root.getWindowId();
         if(window<0)return false;
         homeSeenThisScan=true;
-        boolean same=homeWindow==window&&homePack==pack;
-        if(!same){homeWindow=window;homePack=pack;homeSince=now;note(AssistFeedback.Step.CHROME_HOME_WAIT);return true;}
+        boolean same=homeWindow==window&&homePack==pack&&homeAddress==null;
+        if(!same){homeWindow=window;homePack=pack;homeSince=now;homeAddress=null;note(AssistFeedback.Step.CHROME_HOME_WAIT);return true;}
         SaleCheckpoint checkpoint=new SaleCheckpoint(this);
         if(!FormAssistPolicy.chromeHomeEntryAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
                 batchNeedsManager,homeEntryClosed,checkpoint.uncertain(pack)||checkpoint.observed(pack),approved(this,pack),
@@ -746,7 +815,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         // Consume BEFORE attempting the Android intent; even a launch failure
         // cannot repeat or extend the user's original authorization.
-        homeEntryClosed=true;homeEntryDispatched=true;clearHomeObservation();
+        homeEntryClosed=true;googleEntryClosed=true;homeEntryDispatched=true;clearHomeObservation();
         restoreNormalTree();
         try{
             android.content.Intent entry=new android.content.Intent(android.content.Intent.ACTION_VIEW,

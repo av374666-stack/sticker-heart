@@ -59,6 +59,32 @@ final class FormAssistPolicy {
             &&!batchNeedsManager&&!closed&&!uncertain&&approved&&sameWindow
             &&first>=0&&now>=first&&now-first>=1500&&now<expires;
     }
+    // A native URL bar may display only the Google host on the real device.
+    // This is a stop/redirect classification, NOT permission to operate that
+    // document. Never use a web link, arbitrary page label or search result.
+    static boolean googleLandingAddress(String address){
+        if(address==null||address.isEmpty()||address.indexOf('\\')>=0)return false;
+        for(int i=0;i<address.length();i++)if(address.charAt(i)<=32||address.charAt(i)==127)return false;
+        try{
+            URI u=URI.create(address.contains("://")?address:"https://"+address);
+            String host=u.getHost();
+            return "https".equals(u.getScheme())&&("google.com".equals(host)||"www.google.com".equals(host)
+                ||"ads.google.com".equals(host))&&host.equals(u.getRawAuthority())
+                &&u.getRawUserInfo()==null&&u.getPort()==-1;
+        }catch(RuntimeException e){return false;}
+    }
+    static boolean googleLandingProof(String address,int securityFlags,boolean foreground){
+        return foreground&&(securityFlags&2)==0&&googleLandingAddress(address);
+    }
+    // Share the one-entry budget with the native new-tab recovery, and
+    // require two consecutive reads of precisely the same native address.
+    static boolean googleEntryAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,
+            int fillRequested,boolean batchNeedsManager,boolean closed,boolean dispatched,boolean uncertain,
+            boolean approved,boolean sameWindow,String firstAddress,String address,long first,long now,long expires){
+        return !dispatched&&googleLandingAddress(address)&&address.equals(firstAddress)
+            &&chromeHomeEntryAllowed(smart,verifyOnly,pack,navigation,stage,fillRequested,batchNeedsManager,
+                closed,uncertain,approved,sameWindow,first,now,expires);
+    }
     static boolean waitForOwnerLogin(boolean verifyOnly,int navigation,int stage){
         // Never replay a navigation/picker/write already requested. Before any
         // write or navigation, wait read-only within the existing consent.
