@@ -262,6 +262,27 @@ final class FormAssistPolicy {
         return smart&&!verifyOnly&&(navigation==2||navigation==3)&&roles>=2&&roles<=8
             &&(markers&required)==required&&(markers&EDIT_MARKER)==0;
     }
+    // Row identity comes from one bounded native ancestor, not its order or
+    // screen position. Duplicate AX labels are allowed only if all agree.
+    static boolean scopedNativeRowAllowed(int type,boolean compatible,boolean multiline,int nativeMax,
+            int roles,int labels,int counters,int conflicts){
+        if(type<0||type>2||!compatible||roles!=1||labels<1||labels>4||counters<0||counters>4||conflicts!=0
+                ||type!=1&&multiline)return false;
+        int expected=type==0?40:type==1?160:50;
+        return (nativeMax==-1||nativeMax==expected)&&(nativeMax==expected||counters>0);
+    }
+    // No hidden write. A clipped rectangle is sufficient only when the exact
+    // native input's center belongs to the verified document, not just overlaps.
+    static boolean scopedNativeCenter(int l,int t,int r,int b,int vl,int vt,int vr,int vb){
+        return l<r&&t<b&&vl<vr&&vt<vb&&!(l==vl&&t==vt&&r==vr&&b==vb)
+                &&(long)l+r>=2L*vl&&(long)l+r<2L*vr&&(long)t+b>=2L*vt&&(long)t+b<2L*vb;
+    }
+    static boolean scopedNativeRevealAllowed(boolean smart,boolean verifyOnly,int navigation,int stage,
+            boolean approved,boolean uncertain,boolean exactRow,boolean alreadyVisible,boolean showAction,
+            boolean used,long now,long expires){
+        return smart&&!verifyOnly&&(navigation==2||navigation==3)&&(stage==0||stage==2)&&approved&&!uncertain
+                &&exactRow&&!alreadyVisible&&showAction&&!used&&now>=0&&now<expires;
+    }
     static boolean fieldCounter(String label,int length,int maximum){
         if(label==null||length<0||length>maximum)return false;
         String normalized=java.text.Normalizer.normalize(label,java.text.Normalizer.Form.NFKC).trim();

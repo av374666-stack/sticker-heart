@@ -172,6 +172,10 @@ final class AssistFeedback {
             +"／讀取逾時 "+((reasons&8)!=0?1:0)+"；新讀 "+(fresh?1:0)+"；不操作不完整畫面";
     }
     synchronized void clearTreeProbe(long now){expire(now);if(active)treeProbe="";}
+    synchronized void nativeRowProbe(int roles,int proven,int visible,int ambiguous,long now){
+        expire(now);if(active)probe+="\n原生結構逐欄：角色 "+roles+"；證明 "+Integer.bitCount(proven)+"/3；可操作 "
+            +Integer.bitCount(visible)+"/3；衝突 "+Integer.bitCount(ambiguous)+"；只使用獨立欄名及字數證據";
+    }
     synchronized void auxiliaryFormProbe(int excluded,long now){
         expire(now);if(active)probe+="\n已獨立辨識並排除非目標欄位 "+excluded+"；不會寫入";
     }
