@@ -664,4 +664,43 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.longFormPairAllowed(true,true,2,required,5));
         assertFalse(FormAssistPolicy.longFormPairAllowed(false,false,2,required,5));
     }
+
+    @org.junit.Test public void nativeRowProofNeedsExclusiveLabelAndLength(){
+        assertTrue(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,-1,1,2,1,0));
+        assertTrue(FormAssistPolicy.scopedNativeRowAllowed(1,true,true,-1,1,2,1,0));
+        assertTrue(FormAssistPolicy.scopedNativeRowAllowed(1,true,false,160,1,2,0,0));
+        assertTrue(FormAssistPolicy.scopedNativeRowAllowed(2,true,false,-1,1,1,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,-1,1,2,0,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,-1,2,2,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,-1,1,0,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,-1,1,5,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,-1,1,2,5,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,-1,1,2,1,1));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,true,-1,1,2,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(2,true,true,50,1,1,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,true,false,160,1,2,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(2,true,false,255,1,1,1,0));
+        assertFalse(FormAssistPolicy.scopedNativeRowAllowed(0,false,false,40,1,2,1,0));
+    }
+    @org.junit.Test public void nativeClippedFieldCenterNeverGrantsOffscreenWrite(){
+        assertTrue(FormAssistPolicy.scopedNativeCenter(10,20,100,60,0,0,120,200));
+        assertTrue(FormAssistPolicy.scopedNativeCenter(-10,20,100,60,0,0,120,200));
+        assertFalse(FormAssistPolicy.scopedNativeCenter(-100,20,10,60,0,0,120,200));
+        assertFalse(FormAssistPolicy.scopedNativeCenter(10,200,100,240,0,0,120,200));
+        assertFalse(FormAssistPolicy.scopedNativeCenter(0,0,120,200,0,0,120,200));
+        assertFalse(FormAssistPolicy.scopedNativeCenter(10,20,10,60,0,0,120,200));
+    }
+    @org.junit.Test public void nativeRevealOnlyWithinOriginalApprovalAndConfirmedNewForm(){
+        assertTrue(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,true,false,true,false,100,200));
+        assertTrue(FormAssistPolicy.scopedNativeRevealAllowed(true,false,3,2,true,false,true,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,1,0,true,false,true,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,true,2,0,true,false,true,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,false,false,true,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,true,true,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,false,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,true,true,true,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,true,false,true,true,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeRevealAllowed(true,false,2,0,true,false,true,false,true,false,200,200));
+    }
 }

@@ -2322,6 +2322,137 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         return FormAssistPolicy.longFormPairAllowed(smart,verifyOnly,navigationStage,markers,roles);
     }
+    // Exact native row proof is independent of geometry. A hidden structural
+    // role may only be revealed; ACTION_SET_TEXT still needs a visible, exact,
+    // refreshed writable field in the same live official Chrome document.
+    private static final class NativeRowField {
+        final AccessibilityNodeInfo input,scope;
+        final int proof;
+        NativeRowField(AccessibilityNodeInfo i,AccessibilityNodeInfo s,int p){input=i;scope=s;proof=p;}
+        int key(){return java.util.Objects.hash(input,scope,proof);}
+    }
+    private NativeRowField nativeRowField(AccessibilityNodeInfo input,int type,List<AccessibilityNodeInfo> nodes){
+        if(!textInputRole(input)||!input.isEnabled()||!webScope(input)||input.getWindowId()!=verifiedDocument.getWindowId()
+                ||!FormAssistPolicy.CHROME.equals(value(input.getPackageName()))||!exactFieldMetadata(input,type,nodes))return null;
+        int max=type==0?40:type==1?160:50,length=current(input).length();
+        if(length>max)return null;
+        AccessibilityNodeInfo scope=scanParents.get(input);
+        for(int depth=0;scope!=null&&depth<7;scope=scanParents.get(scope),depth++){
+            List<AccessibilityNodeInfo> local=fieldScope(input,scope);
+            if(local==null)break;
+            int roles=0,labels=0,counters=0,conflicts=0,proof=0;
+            for(AccessibilityNodeInfo n:local){
+                if(textInputRole(n)){roles++;continue;}
+                boolean own=exactFormLabel(n,type);
+                if(own){labels++;proof+=java.util.Objects.hash(n,1);}
+                for(int other=0;other<3;other++)if(other!=type&&exactFormLabel(n,other))conflicts++;
+                if(FormAssistPolicy.auxiliaryFormKind(value(n.getText()))!=0||FormAssistPolicy.auxiliaryFormKind(value(n.getContentDescription()))!=0)conflicts++;
+                if(exactCounter(n,length,max)){counters++;proof+=java.util.Objects.hash(n,2);}
+                for(int other:new int[]{40,160,50,255,2000})if(other!=max&&exactCounter(n,length,other))conflicts++;
+            }
+            if(FormAssistPolicy.scopedNativeRowAllowed(type,true,input.isMultiLine(),input.getMaxTextLength(),roles,labels,counters,conflicts))
+                return new NativeRowField(input,scope,java.util.Objects.hash(proof,roles,labels,counters,input.isMultiLine(),input.getMaxTextLength(),length));
+            if(roles>1||labels>4||counters>4||conflicts!=0)break;
+        }
+        return null;
+    }
+    private NativeRowField[] nativeRowFields(List<AccessibilityNodeInfo> nodes,boolean report){
+        if(verifiedDocument==null||!smart||verifyOnly||batchNeedsManager)return null;
+        ArrayList<AccessibilityNodeInfo> inputs=new ArrayList<>();
+        for(AccessibilityNodeInfo n:nodes){
+            if(n.isPassword())return null;
+            if(textInputRole(n)&&!auxiliaryDetailsRole(n,nodes))inputs.add(n);
+        }
+        // The full long new-form markers (including offscreen native labels)
+        // are required. Do not apply this fallback to older/edit forms.
+        if(inputs.size()<2||inputs.size()>3||!longDetailsPair(nodes,inputs.size()))return null;
+        NativeRowField[] result=new NativeRowField[3];
+        int proven=0,actionable=0,ambiguous=0;
+        for(int type=0;type<3;type++){
+            for(AccessibilityNodeInfo input:inputs){
+                NativeRowField f=nativeRowField(input,type,nodes);
+                if(f==null)continue;
+                if(result[type]!=null){ambiguous|=1<<type;break;}
+                result[type]=f;
+            }
+            if(result[type]!=null){proven|=1<<type;if(nativeRowVisible(result[type]))actionable|=1<<type;}
+        }
+        for(int i=0;i<3;i++)for(int j=0;j<i;j++)if(result[i]!=null&&result[j]!=null&&result[i].input.equals(result[j].input))ambiguous|=(1<<i)|(1<<j);
+        if(report)feedback.nativeRowProbe(inputs.size(),proven,actionable,ambiguous,SystemClock.elapsedRealtime());
+        return ambiguous==0&&(proven&3)==3?result:null;
+    }
+    private boolean nativeRowVisible(NativeRowField f){
+        if(f==null||!writableInput(f.input))return false;
+        Rect box=new Rect(),viewport=new Rect();f.input.getBoundsInScreen(box);verifiedDocument.getBoundsInScreen(viewport);
+        return FormAssistPolicy.scopedNativeCenter(box.left,box.top,box.right,box.bottom,viewport.left,viewport.top,viewport.right,viewport.bottom);
+    }
+    private boolean stableNativeRows(NativeRowField[] rows,int pack){
+        int window=verifiedDocument.getWindowId(),key=0x524f5753;
+        for(NativeRowField f:rows)key=31*key+(f==null?0:f.key());
+        long now=SystemClock.elapsedRealtime();fieldGeometrySeenThisScan=true;
+        boolean same=fieldGeometryWindow==window&&fieldGeometryPack==pack&&fieldGeometryMask==fillRequestedMask&&fieldGeometryKey==key;
+        if(!same){fieldGeometryWindow=window;fieldGeometryPack=pack;fieldGeometryMask=fillRequestedMask;fieldGeometryKey=key;fieldGeometrySince=now;return false;}
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        return FormAssistPolicy.fieldGeometryStable(smart,verifyOnly,true,same,pack,stage,state.uncertain(pack)||state.observed(pack),
+            approved(this,pack),fieldGeometrySince,now,expires);
+    }
+    private boolean refreshNativeRows(NativeRowField[] prior,List<AccessibilityNodeInfo> nodes){
+        if(!verifiedDocument.refresh())return false;
+        for(AccessibilityNodeInfo n:nodes){
+            boolean evidence=textInputRole(n)||exactFormLabel(n,0)||exactFormLabel(n,1)||exactFormLabel(n,2)
+                ||FormAssistPolicy.auxiliaryFormKind(value(n.getText()))!=0||FormAssistPolicy.auxiliaryFormKind(value(n.getContentDescription()))!=0;
+            // Refresh the exact auxiliary markers and counters as well; the
+            // other-field exclusion cannot survive on stale cached evidence.
+            if(exactCounter(n,0,255)||exactCounter(n,0,2000))evidence=true;
+            for(int i=0;i<3;i++)if(prior[i]!=null){
+                int max=i==0?40:i==1?160:50;
+                if(exactCounter(n,current(prior[i].input).length(),max)||n.equals(prior[i].scope))evidence=true;
+            }
+            if(evidence&&!n.refresh())return false;
+        }
+        NativeRowField[] fresh=nativeRowFields(nodes,false);
+        if(fresh==null)return false;
+        for(int i=0;i<3;i++)if((prior[i]==null)!=(fresh[i]==null)||prior[i]!=null&&
+            (!prior[i].input.equals(fresh[i].input)||!prior[i].scope.equals(fresh[i].scope)||prior[i].key()!=fresh[i].key()))return false;
+        return true;
+    }
+    private boolean freshNativeRowSurface(){
+        if(verifiedDocument==null||verifiedAddress==null||!verifiedDocument.refresh())return false;
+        ArrayList<AccessibilityNodeInfo> browser=new ArrayList<>(scanParents.keySet());
+        int bars=0;
+        for(AccessibilityNodeInfo n:browser)if(nativeChrome(n)&&"com.android.chrome:id/url_bar".equals(n.getViewIdResourceName())){
+            if(!n.refresh())return false;bars++;
+        }
+        if(bars!=1||!verifiedAddress.equals(chromeAddress(browser))||(nativeSecurityFlags(browser)&2)!=0)return false;
+        AccessibilityNodeInfo root=getRootInActiveWindow();
+        if(root==null)return false;
+        try{return root.getWindowId()==verifiedDocument.getWindowId()&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));}
+        finally{root.recycle();}
+    }
+    private boolean nativeRowWindow(NativeRowField f,List<AccessibilityNodeInfo> nodes){
+        Rect box=new Rect();f.input.getBoundsInScreen(box);int x=box.centerX(),y=box.centerY(),competing=0;
+        for(AccessibilityNodeInfo n:nodes)if(!n.equals(f.input)&&textInputRole(n)&&visible(n)){
+            Rect b=new Rect();n.getBoundsInScreen(b);if(b.contains(x,y))competing++;
+        }
+        return nativeRowVisible(f)&&proveTapWindow(f.input.getWindowId(),x,y,competing,2,1,0)==null;
+    }
+    private boolean revealNativeRow(NativeRowField[] rows,int i,int pack,List<AccessibilityNodeInfo> nodes){
+        if(rows==null||rows[i]==null||nativeRowVisible(rows[i]))return false;
+        NativeRowField f=rows[i];int bit=i==2?1<<pack:1<<(pack*2+i);
+        boolean used=i==2?(copyrightRevealMask&bit)!=0:(fieldRevealMask&bit)!=0;
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        boolean action=Build.VERSION.SDK_INT>=23&&f.input.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN);
+        if(!FormAssistPolicy.scopedNativeRevealAllowed(smart,verifyOnly,navigationStage,stage,approved(this,pack),
+            state.uncertain(pack)||state.observed(pack),true,false,action,used,SystemClock.elapsedRealtime(),expires))return false;
+        if(!stableNativeRows(rows,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return true;}
+        if(!refreshNativeRows(rows,nodes)||!freshNativeRowSurface()||nativeRowVisible(f)||!f.input.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN)
+                ||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires){clearFieldGeometry();return false;}
+        // Native semantic reveal only, never a coordinate tap or hidden write.
+        if(i==2)copyrightRevealMask|=bit;else fieldRevealMask|=bit;
+        clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_REVEAL);
+        f.input.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN.getId());
+        return true;
+    }
     private static boolean textInputRole(AccessibilityNodeInfo n){
         return !n.isPassword()&&(n.isEditable()||"android.widget.EditText".equals(value(n.getClassName()))
             ||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)!=0);
@@ -2786,9 +2917,22 @@ public final class LocalFormAssistService extends AccessibilityService {
         int present=0,matching=0,occupied=0,ambiguous=0;
         GeometryField[] geometryPair=null;
         boolean geometryUsed=false,pairedUsed=false;
-        List<AccessibilityNodeInfo> first=fieldMatches(nodes,0),second=fieldMatches(nodes,1);
-        if(smart&&(first.isEmpty()||second.isEmpty())&&first.size()<=1&&second.size()<=1){
+        List<AccessibilityNodeInfo> first=fieldMatches(nodes,0),second=fieldMatches(nodes,1),third=fieldMatches(nodes,2);
+        NativeRowField[] rows=null;
+        if(smart&&(first.isEmpty()||second.isEmpty()||third.isEmpty())&&first.size()<=1&&second.size()<=1&&third.size()<=1){
             formStructureProbe(nodes);
+            rows=nativeRowFields(nodes,true);
+            if(rows!=null){
+                List<List<AccessibilityNodeInfo>> known=java.util.Arrays.asList(first,second,third);
+                for(int i=0;i<3;i++)if(rows[i]!=null&&!known.get(i).isEmpty()&&!rows[i].input.equals(known.get(i).get(0))){
+                    note(AssistFeedback.Step.FILL_AMBIGUOUS);return;
+                }
+                if(first.isEmpty()&&nativeRowVisible(rows[0]))first=java.util.Collections.singletonList(rows[0].input);
+                if(second.isEmpty()&&nativeRowVisible(rows[1]))second=java.util.Collections.singletonList(rows[1].input);
+                if(third.isEmpty()&&nativeRowVisible(rows[2]))third=java.util.Collections.singletonList(rows[2].input);
+            }
+        }
+        if(smart&&(first.isEmpty()||second.isEmpty())&&first.size()<=1&&second.size()<=1){
             geometryPair=geometryFieldPair(nodes);
             if(geometryPair==null){geometryPair=pairedVisibleFields(nodes,true);pairedUsed=geometryPair!=null;}
             if(geometryPair!=null){
@@ -2802,7 +2946,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             }else feedback.geometryFormProbe(false,false,false,SystemClock.elapsedRealtime());
         }
         for(int i=0;i<3;i++){
-            List<AccessibilityNodeInfo> candidates=i==0?first:i==1?second:fieldMatches(nodes,i);
+            List<AccessibilityNodeInfo> candidates=i==0?first:i==1?second:third;
             if(geometryUsed&&i<2&&candidates.isEmpty())candidates=java.util.Collections.singletonList(geometryPair[i].input);
             if(candidates.size()>1){ambiguous|=1<<i;continue;}
             if(candidates.isEmpty())continue;
@@ -2817,13 +2961,16 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(plan==FormAssistPolicy.FillAction.OCCUPIED){finish(AssistFeedback.Step.OCCUPIED);return;}
         if(plan==FormAssistPolicy.FillAction.AMBIGUOUS){note(AssistFeedback.Step.FILL_AMBIGUOUS);return;}
         if(plan==FormAssistPolicy.FillAction.WAIT_FIELDS){
+            if(rows!=null&&revealNativeRow(rows,(present&1)==0?0:1,pack,nodes))return;
             if(recoverFormCache(pack)||recoverFormReadback(pack,true)||(smart&&stage==0&&(requestExpandedTree()||recoverUnknownTree(pack))))return;
             note((present&1)==0?AssistFeedback.Step.FILL_TITLE_MISSING:AssistFeedback.Step.FILL_DESCRIPTION_MISSING);return;
         }
         if(plan==FormAssistPolicy.FillAction.WAIT_READBACK){
+            for(int j=0;j<3;j++)if((fillRequestedMask&(1<<j))!=0&&(matching&(1<<j))==0&&revealNativeRow(rows,j,pack,nodes))return;
             if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;
         }
         if(plan==FormAssistPolicy.FillAction.WAIT_COPYRIGHT){
+            if(revealNativeRow(rows,2,pack,nodes))return;
             if(continueCopyright(nodes,fields,values,pack,matching))return;
             if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_COPYRIGHT_WAIT);return;
         }
@@ -2838,7 +2985,21 @@ public final class LocalFormAssistService extends AccessibilityService {
         // Refresh the exact field and confirm the same live Chrome document
         // immediately before a write. A changed field gets a fresh scan only.
         AccessibilityNodeInfo field=fields[i];
-        if(i==2&&nativeFieldMatches(nodes,2).isEmpty()){
+        boolean rowUsed=!geometryUsed&&rows!=null&&rows[i]!=null&&rows[i].input.equals(field);
+        if(rowUsed){
+            if(!stableNativeRows(rows,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return;}
+            if(!refreshNativeRows(rows,nodes)||!nativeRowVisible(rows[i])||pending!=pack||!approved(this,pack)
+                    ||SystemClock.elapsedRealtime()>=expires||new SaleCheckpoint(this).uncertain(pack)||new SaleCheckpoint(this).observed(pack)){
+                clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
+            }
+            for(int j=0;j<3;j++)if((matching&(1<<j))!=0&&rows[j]!=null&&!values[j].equals(current(rows[j].input))){
+                clearFieldGeometry();note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;
+            }
+            // Independently refresh the native address, same Chrome root and
+            // exclusive real window at the exact field center, without taps.
+            if(!freshNativeRowSurface()||!nativeRowWindow(rows[i],nodes)){clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;}
+        }
+        if(i==2&&!rowUsed&&nativeFieldMatches(nodes,2).isEmpty()){
             GeometryField rights=copyrightGeometry(nodes);
             if(rights==null||!rights.input.equals(field)||!stableCopyright(rights,pack)){
                 note(AssistFeedback.Step.COPYRIGHT_GEOMETRY_WAIT);return;

@@ -274,4 +274,12 @@ public class AssistFeedbackTest {
         assertTrue(f.description(401).contains("排除非目標欄位 2"));
         assertTrue(f.description(401).contains("不會寫入"));
     }
+
+    @Test public void nativeRowDiagnosticsReportOnlyCounts(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.nativeRowProbe(3,3,1,0,200);
+        assertTrue(f.description(201).contains("角色 3；證明 2/3；可操作 1/3；衝突 0"));
+        assertTrue(f.description(201).contains("只使用獨立欄名及字數證據"));
+    }
 }
