@@ -17,7 +17,7 @@ final class FormAssistPolicy {
     static final String COPYRIGHT = "© Sticker Heart";
     static final String[] FILES = {"LINE_2-Religion-16.zip","LINE_3-Daily-8.zip","LINE_4-Deity1-40.zip","LINE_5-Deity2-24.zip"};
     // Still require a complete bounded tree: no operations against partial snapshots.
-    static final int MAX_NODES=1200, MAX_DEPTH=64;
+    static final int MAX_NODES=1200, MAX_FORM_NODES=2400, MAX_DEPTH=64;
     private FormAssistPolicy() {}
     // LINE Creators Market official 個人頁面 link; existing Chrome session may redirect to manager.
     static final String OFFICIAL_ENTRY = "https://creator.line.me/signup/line_auth";
@@ -217,6 +217,50 @@ final class FormAssistPolicy {
         if(type<0||type>1||editables<2||editables>3||titleLabels!=1||descriptionLabels!=1||!compatible)return false;
         int expected=type==0?40:160;
         return multiLine==(type==1)&&(maxLength==expected||(maxLength==-1&&exactCounter));
+    }
+    // Allow a more complete bounded READ of the long desktop form only
+    // after official chooser/draft navigation; all normal origin, complete
+    // snapshot, unique document, field and live-window gates still apply.
+    static int formCaptureNodeLimit(boolean chrome,boolean smart,boolean verifyOnly,int navigation,int stage,
+            boolean approved,boolean uncertain,long now,long expires){
+        return chrome&&smart&&!verifyOnly&&(navigation==2||navigation==3)&&(stage==0||stage==2)
+            &&approved&&!uncertain&&now>=0&&now<expires?MAX_FORM_NODES:MAX_NODES;
+    }
+    static long formCacheReadWindow(boolean form){return form?25000L:12000L;}
+    static long formCacheCaptureWindow(boolean form){return form?6000L:4000L;}
+    // These lower rights-declaration fields are NEVER writable by this app.
+    // Their exact native labels/limits can only exclude them from the
+    // title, description and copyright candidate set of a verified form.
+    static int auxiliaryFormKind(String raw){
+        String label=markerText(raw);
+        if(label.equals("可確認作品的網址")||label.equals("可確認作品原始網址")
+            ||label.equals("可確認作品的網頁")||label.equals("url of the original work"))return 1;
+        if(label.equals("其他、補充說明")||label.equals("其他,補充說明")
+            ||label.equals("其他・補充說明")||label.equals("其他/補充說明")
+            ||label.equals("other information")||label.equals("additional information"))return 2;
+        return 0;
+    }
+    static int auxiliaryFormMax(int kind){return kind==1?255:kind==2?2000:0;}
+    static boolean auxiliaryMetadataCompatible(int kind,String... labels){
+        if(auxiliaryFormMax(kind)==0)return false;
+        for(String label:labels)if(label!=null&&!label.trim().isEmpty()&&auxiliaryFormKind(label)!=kind)return false;
+        return true;
+    }
+    static boolean auxiliaryFormProof(int kind,boolean compatible,boolean exactMetadata,int max,boolean multiline,
+            int roles,int exactLabels,int counters,int conflicts){
+        int desired=auxiliaryFormMax(kind);
+        if(desired==0||!compatible||(max!=-1&&max!=desired)||conflicts!=0||kind==1&&multiline)return false;
+        if(exactMetadata&&max==desired)return true;
+        return roles==1&&exactLabels>=1&&exactLabels<=4&&counters>=0&&counters<=4
+            &&(max==desired||counters>0);
+    }
+    // A longer official form can contain visible, unrelated text roles.
+    // A target pair still needs exclusive exact labels, native length/counter
+    // evidence and no overlap or duplicate candidate. Never guess by order.
+    static boolean longFormPairAllowed(boolean smart,boolean verifyOnly,int navigation,int markers,int roles){
+        int required=DETAILS_HEADING|SALES_MARKER|TITLE_MARKER|DESCRIPTION_MARKER|COPYRIGHT_MARKER;
+        return smart&&!verifyOnly&&(navigation==2||navigation==3)&&roles>=2&&roles<=8
+            &&(markers&required)==required&&(markers&EDIT_MARKER)==0;
     }
     static boolean fieldCounter(String label,int length,int maximum){
         if(label==null||length<0||length>maximum)return false;
