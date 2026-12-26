@@ -272,6 +272,17 @@ final class FormAssistPolicy {
             &&stage==2&&requested==3&&matching==3&&roles==2&&labels==0&&hidden==0&&focusedRoles==0
             &&!scroll&&action&&exactPair&&!usedBlur&&!usedReveal;
     }
+    /** Scroll only the independently verified details document, not a nested
+     * control or a guessed screen coordinate. This is a reveal request only:
+     * all three values still need normal readback before further work. */
+    static boolean copyrightScrollAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
+            int matching,boolean uncertain,boolean approved,int roles,int labels,int hidden,int focusedRoles,
+            int scrollSurfaces,boolean documentScrollable,boolean exactPair,boolean usedScroll,
+            boolean usedFocus,boolean usedReveal,long now,long expires){
+        return copyrightRevealAllowed(smart,verifyOnly,pack,stage,requested,matching,uncertain,approved,1,usedScroll,now,expires)
+            &&stage==2&&requested==3&&matching==3&&roles==2&&labels==0&&hidden==0&&focusedRoles==0
+            &&scrollSurfaces==1&&documentScrollable&&exactPair&&!usedFocus&&!usedReveal;
+    }
     static boolean fieldFocusAllowed(boolean visible,boolean role,boolean writable,boolean focusAction,boolean alreadyFocused,boolean used,
             boolean uncertain,boolean approved,long now,long expires){
         return visible&&role&&!writable&&focusAction&&!alreadyFocused&&!used&&!uncertain&&approved&&now>=0&&now<expires;
