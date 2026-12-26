@@ -23,6 +23,34 @@ public class BatchSalePolicyTest {
   assertEquals(-1,BatchSalePolicy.next(14,15,1,3));
   assertEquals(-1,BatchSalePolicy.next(0,15,0,0));
  }
+ @Test public void resumeConsentRequiresAllUnresolvedAndOnlyStillEligibleNewPacks(){
+  assertTrue(BatchSalePolicy.resumeAdmissible(3,12,15,3,0));
+  assertTrue(BatchSalePolicy.resumeAdmissible(1,8,9,1,0));
+  assertFalse(BatchSalePolicy.resumeAdmissible(1,12,15,3,0)); // skipped pending
+  assertFalse(BatchSalePolicy.resumeAdmissible(3,8,15,3,0)); // changed admitted new mask
+  assertFalse(BatchSalePolicy.resumeAdmissible(3,12,11,3,0)); // missing approval
+  assertFalse(BatchSalePolicy.resumeAdmissible(3,12,15,3,1)); // old state changed
+  assertFalse(BatchSalePolicy.resumeAdmissible(3,13,15,3,0)); // replay old pack
+  assertFalse(BatchSalePolicy.resumeAdmissible(0,15,15,0,0));
+  assertFalse(BatchSalePolicy.resumeAdmissible(3,0,3,3,0));
+  assertFalse(BatchSalePolicy.resumeAdmissible(19,12,15,3,0));
+ }
+ @Test public void resumedQueueWaitsForEveryOldReviewAndFreshLastCard(){
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,3,0,0,100,200));
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,3,1,0,100,200));
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,3,3,-1,100,200)); // no current card
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,3,3,2,100,200)); // wrong card
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,1,3,1,100,200)); // old ambiguity reset
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,11,3,3,1,100,200)); // ZIP expired
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,7,3,1,100,200)); // new pack uncertain
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,3,7,1,100,200)); // new pack observed
+  assertEquals(-1,BatchSalePolicy.resumeNext(3,12,15,3,3,1,200,200)); // original new deadline
+  assertEquals(2,BatchSalePolicy.resumeNext(3,12,15,3,3,1,100,200));
+  assertEquals(-1,BatchSalePolicy.remainingAfterReview(12,2,7,3,120,200));
+  assertEquals(8,BatchSalePolicy.remainingAfterReview(12,2,7,7,120,200));
+  assertEquals(3,BatchSalePolicy.next(8,15,7,7));
+  assertEquals(0,BatchSalePolicy.remainingAfterReview(8,3,15,15,140,200));
+ }
  @Test public void fourPacksAdvanceOnlyAfterEachIndependentReview(){
   int remaining=15, observed=0, uncertain=0;
   for(int pack=0;pack<4;pack++){

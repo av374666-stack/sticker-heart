@@ -310,9 +310,15 @@ public class MainActivity extends FragmentActivity {
             return;
         }
         if(smartMode){
-            int next=checkpoint.next(approvedMask());
+            int approved=approvedMask();
+            int reviews=checkpoint.reviewTargets();
+            int eligible=BatchSalePolicy.eligible(15,approved,checkpoint.uncertainMask(),checkpoint.observedMask());
+            // A timed-out batch must not silently skip the unresolved prior
+            // packs. Offer one fresh consent for read-only verification first
+            // and only then the still-eligible new packs.
+            if(reviews!=0&&eligible!=0){confirmResumedBatch(reviews,eligible);return;}
+            int next=checkpoint.next(approved);
             if(next>=0){
-                int eligible=BatchSalePolicy.eligible(15,approvedMask(),checkpoint.uncertainMask(),checkpoint.observedMask());
                 if(Integer.bitCount(eligible)>=2)confirmBatch(eligible,next);
                 else confirmPack(next,true,true);
                 return;
@@ -328,6 +334,33 @@ public class MainActivity extends FragmentActivity {
             return;
         }
         choosePack(smartMode);
+    }
+    private void confirmResumedBatch(int reviews,int nextPacks){
+        StringBuilder detail=new StringBuilder("先唯讀核對（不再上傳）：");
+        for(int i=0;i<4;i++)if((reviews&(1<<i))!=0)
+            detail.append("\n").append(FormAssistPolicy.SERIES[i]).append(" ").append(FormAssistPolicy.COUNTS[i]).append(" 張");
+        detail.append("\n\n全部核對為等待審核或審查中後，才接續：");
+        for(int i=0;i<4;i++)if((nextPacks&(1<<i))!=0)
+            detail.append("\n").append(FormAssistPolicy.SERIES[i]).append(" ").append(FormAssistPolicy.COUNTS[i]).append(" 張\n")
+                .append(FormAssistPolicy.TITLES[i]).append("\n").append(FormAssistPolicy.DESCRIPTIONS[i]);
+        detail.append("\n\n").append(FormAssistPolicy.COPYRIGHT)
+            .append("；建議售價 NT$42 起。這是新的五分鐘明確授權，不延長先前授權。")
+            .append("待核對系列不會重選 ZIP、修改或送審。僅在官方管理頁核對後接續新增系列；")
+            .append("新系列仍由您本人核對內容、儲存並確認送審。不代填登入資料或接受條款。")
+            .append("僅在已核驗的官方管理頁節點不足時，限次以手機內影像辨識唯一新增，不保存或傳送影像。")
+            .append(queueSummary());
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("接續連續智慧販售")
+            .setMessage(detail)
+            .setPositiveButton("核對後接續",(d,w)->{
+                if(!assistEnabled()||!LocalFormAssistService.armResumeBatch(this,reviews,nextPacks)){
+                    status.setText("續接未啟動；核准或進度已變更，未操作官方頁");
+                    refreshAssistReadiness();return;
+                }
+                refreshAssistReadiness();openLine(true);
+            })
+            .setNeutralButton("只核對",(d,w)->offerQueueReview(false))
+            .setNegativeButton("取消",null).show();
     }
     private void confirmBatch(int requested,int first){
         StringBuilder details=new StringBuilder();

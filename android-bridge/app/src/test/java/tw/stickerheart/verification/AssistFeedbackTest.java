@@ -204,6 +204,16 @@ public class AssistFeedbackTest {
         f.visualGate(AssistFeedback.VisualGate.WINDOW,0,160);
         assertTrue(f.description(160).contains("前景視窗證明不足"));
     }
+    @org.junit.Test public void resumedBatchFeedbackSeparatesReadOnlyAndNextPack(){
+        AssistFeedback f=new AssistFeedback();f.start(100,1000);
+        f.note(AssistFeedback.Step.BATCH_RESUME_WAIT,110);
+        assertTrue(f.description(111).contains("唯讀核對"));
+        assertTrue(f.description(111).contains("不重複上傳"));
+        f.note(AssistFeedback.Step.BATCH_RESUME_NEXT,120);
+        assertTrue(f.description(121).contains("本次授權"));
+        assertTrue(f.description(121).contains("尚未送審"));
+        assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
+    }
     @org.junit.Test public void uploadDisplayDoesNotConfuseCountWithOfficialReview(){
         AssistFeedback f=new AssistFeedback();f.start(100,1000);
         f.uploadProbe(16,16,false,110);f.note(AssistFeedback.Step.FILE_UPLOAD_RECHECK,110);
