@@ -11,6 +11,8 @@ final class AssistFeedback {
         CHROME_HOME_RECHECK("正在補讀 Chrome 原生首頁結構；未操作網頁"),
         CHROME_HOME_WAIT("已辨識 Chrome 原生首頁，等待第二次前景核對；未操作表單"),
         CHROME_HOME_ENTRY("已限次請求 LINE 官方入口；等待官方安全網址及頁面，未操作表單"),
+        CHROME_GOOGLE_WAIT("Chrome 停在 Google 非 LINE 頁；等待第二次原生網址及前景核對，未操作廣告或表單"),
+        CHROME_GOOGLE_ENTRY("已限一次請求新分頁開啟固定 LINE 官方入口；等待獨立安全核對，未操作廣告或表單"),
         URL_UNAVAILABLE("Chrome 完整網址尚未可安全讀取；等待切換完成，未操作"),
         HTTPS_PROOF("已辨識官方主機名稱，尚缺 Chrome 明確 HTTPS 安全證據；未操作"),
         TLS_CHECKING("正在由 Chrome 原生網站資訊確認 HTTPS；不操作官方表單"),

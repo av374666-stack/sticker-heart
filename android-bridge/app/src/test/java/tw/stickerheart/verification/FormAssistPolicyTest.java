@@ -68,6 +68,39 @@ public class FormAssistPolicyTest {
   assertEquals("https://creator.line.me/signup/line_auth",FormAssistPolicy.OFFICIAL_ENTRY);
   assertTrue(FormAssistPolicy.official(FormAssistPolicy.OFFICIAL_ENTRY,false));
  }
+ @Test public void googleAdsNativeHostIsNavigationHintNotOfficialOrigin(){
+  for(String address:new String[]{"google.com","www.google.com","ads.google.com","https://ads.google.com/intl/zh-TW/home/","google.com/ads?lang=zh-TW"}){
+   assertTrue(FormAssistPolicy.googleLandingAddress(address));
+   assertFalse(FormAssistPolicy.official(address,true));
+   assertTrue(FormAssistPolicy.googleLandingProof(address,0,true));
+   assertFalse(FormAssistPolicy.googleLandingProof(address,2,true));
+   assertFalse(FormAssistPolicy.googleLandingProof(address,3,true));
+   assertFalse(FormAssistPolicy.googleLandingProof(address,0,false));
+  }
+  for(String address:new String[]{null,"","https://creator.line.me/my/","https://access.line.me/oauth2/","https://accounts.google.com/","http://ads.google.com/","google.com.evil.example","evil-google.com","google.com@evil.example","https://evil.example@google.com","https://google.com:443/","google.com\\evil.example","Google Ads","https://%67oogle.com/","chrome://newtab/","https://google.com /ads"}){
+   assertFalse(FormAssistPolicy.googleLandingAddress(address));
+   assertFalse(FormAssistPolicy.googleLandingProof(address,0,true));
+  }
+ }
+ @Test public void googleEntryNeedsTheSameAddressAndOriginalUntouchedConsent(){
+  String g="google.com";
+  assertTrue(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(false,false,0,0,0,0,false,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,true,0,0,0,0,false,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,4,0,0,0,false,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,1,0,0,false,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,1,0,false,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,1,false,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,true,false,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,true,false,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,true,false,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,false,true,true,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,false,false,false,true,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,false,false,true,false,g,g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,false,false,true,true,"ads.google.com",g,1000,2500,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,false,false,true,true,g,g,1000,2499,6000));
+  assertFalse(FormAssistPolicy.googleEntryAllowed(true,false,0,0,0,0,false,false,false,false,true,true,g,g,1000,6000,6000));
+ }
  @Test public void loginIsReadonlyOnlyBeforeRequestedOperation(){
   assertTrue(FormAssistPolicy.waitForOwnerLogin(false,0,0));
   assertTrue(FormAssistPolicy.waitForOwnerLogin(true,0,0));

@@ -239,4 +239,14 @@ public class AssistFeedbackTest {
         f.start(150,1000);
         assertFalse(f.description(150).contains("版權續接"));
     }
+    @Test public void googleRecoveryStatusDoesNotClaimAFormAction(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.note(AssistFeedback.Step.CHROME_GOOGLE_WAIT,200);
+        assertEquals(AssistFeedback.Step.CHROME_GOOGLE_WAIT,f.snapshot(201));
+        f.note(AssistFeedback.Step.CHROME_GOOGLE_ENTRY,300);
+        assertEquals(AssistFeedback.Step.CHROME_GOOGLE_ENTRY,f.snapshot(301));
+        assertTrue(AssistFeedback.Step.CHROME_GOOGLE_ENTRY.message.contains("未操作廣告或表單"));
+        assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
+    }
 }
