@@ -697,6 +697,25 @@ final class FormAssistPolicy {
         if(label.equals("編輯貼圖")||label.equals("edit stickers"))return EDIT_MARKER;
         return 0;
     }
+    // A rich but stale native snapshot after choosing Sticker can report
+    // zero visible form markers. Its visible ratio is not a valid reason to
+    // skip one bounded read-only form recapture. Never authorize a click/write.
+    static boolean postTypeReadAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,int requested,
+            boolean approved,boolean uncertain,boolean batchReady,boolean trustedDocument,
+            boolean manager,boolean chooser,boolean existing,boolean editing,long requestedAt,long now,long expires){
+        return smart&&!verifyOnly&&validPack(pack)&&navigation==2&&(stage==0||stage==2)
+            &&requested>=0&&requested<=7&&(stage==2||requested==0)&&approved&&!uncertain&&batchReady&&trustedDocument
+            &&!manager&&!chooser&&!existing&&!editing&&requestedAt>0&&now>=requestedAt&&now<expires;
+    }
+    // This is a route to native row PROOF only, not to ordinary geometric
+    // writes. Exact structural markers may be offscreen in Chrome's desktop
+    // tree. Require a new-form section set and independently classified roles.
+    static boolean postTypeStructuralCandidate(boolean allowed,int visibleMarkers,int rawMarkers,int textRoles,int auxiliary){
+        int required=DETAILS_HEADING|TYPE_MARKER|SALES_MARKER|TITLE_MARKER|DESCRIPTION_MARKER|COPYRIGHT_MARKER;
+        return allowed&&(visibleMarkers&EDIT_MARKER)==0&&(rawMarkers&EDIT_MARKER)==0
+            &&(rawMarkers&required)==required&&textRoles>=2&&textRoles<=5&&auxiliary>=0&&auxiliary<=2
+            &&textRoles-auxiliary>=2&&textRoles-auxiliary<=3;
+    }
     static boolean detailsSurface(int markers,boolean uniquePair){
         if((markers&DETAILS_HEADING)!=0)return true;
         boolean labels=(markers&(TITLE_MARKER|DESCRIPTION_MARKER))==(TITLE_MARKER|DESCRIPTION_MARKER);

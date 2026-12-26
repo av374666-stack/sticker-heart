@@ -290,4 +290,13 @@ public class AssistFeedbackTest {
         assertTrue(f.description(201).contains("結構證明 3/3；目前可操作 1/3"));
         assertTrue(f.description(201).contains("畫面外只核對或顯示，不寫入"));
     }
+
+    @Test public void postTypeHandoffDisplaysDistinctVisibleAndRawEvidence(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.postTypeProbe(0,123,5,2,true,false,200);
+        assertTrue(f.description(201).contains("可見標記 0／原生結構標記 123"));
+        assertTrue(f.description(201).contains("文字角色 5／已排除 2；結構候選 1"));
+        assertTrue(f.description(201).contains("只補讀不重點選類型"));
+    }
 }
