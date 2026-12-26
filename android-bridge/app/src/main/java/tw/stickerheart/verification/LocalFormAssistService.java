@@ -2367,11 +2367,74 @@ public final class LocalFormAssistService extends AccessibilityService {
     // refreshed writable field in the same live official Chrome document.
     private static final class NativeRowField {
         final AccessibilityNodeInfo input,scope;
-        final int proof;
-        NativeRowField(AccessibilityNodeInfo i,AccessibilityNodeInfo s,int p){input=i;scope=s;proof=p;}
-        int key(){return java.util.Objects.hash(input,scope,proof);}
+        final int proof,mode;
+        NativeRowField(AccessibilityNodeInfo i,AccessibilityNodeInfo s,int p,int m){input=i;scope=s;proof=p;mode=m;}
+        int key(){return java.util.Objects.hash(input,scope,proof,mode);}
     }
-    private NativeRowField nativeRowField(AccessibilityNodeInfo input,int type,List<AccessibilityNodeInfo> nodes){
+    private static boolean counterPart(AccessibilityNodeInfo n,int number,boolean limit){
+        return !textInputRole(n)&&!n.isPassword()&&!n.isClickable()
+            &&(FormAssistPolicy.splitCounterPart(value(n.getText()),number,limit)
+                ||FormAssistPolicy.splitCounterPart(value(n.getContentDescription()),number,limit));
+    }
+    // Chrome can expose the number and '/maximum' in separate sibling
+    // nodes. Only the exact pair under a common parent INSIDE this row counts.
+    private int splitCounterKey(List<AccessibilityNodeInfo> local,int length,int max){
+        AccessibilityNodeInfo currentPart=null,limitPart=null;
+        int currents=0,limits=0;
+        for(AccessibilityNodeInfo n:local){
+            if(counterPart(n,length,false)){currents++;currentPart=n;}
+            if(counterPart(n,max,true)){limits++;limitPart=n;}
+        }
+        if(currentPart==null||limitPart==null)return 0;
+        AccessibilityNodeInfo parent=scanParents.get(currentPart);
+        if(!FormAssistPolicy.splitCounterAllowed(currents,limits,parent!=null&&local.contains(parent)
+            &&parent.equals(scanParents.get(limitPart)),!currentPart.equals(limitPart)))return 0;
+        int key=java.util.Objects.hash(currentPart,limitPart,parent,length,max);
+        return key==0?1:key;
+    }
+    private boolean linkedScopedLabel(AccessibilityNodeInfo input,int type,List<AccessibilityNodeInfo> local){
+        AccessibilityNodeInfo linked=input.getLabeledBy();
+        try{
+            if(linked==null)return false;
+            int index=local.indexOf(linked);
+            return index>=0&&exactFormLabel(local.get(index),type)&&webScope(local.get(index))
+                &&local.get(index).getWindowId()==input.getWindowId();
+        }finally{if(linked!=null)linked.recycle();}
+    }
+    // Second, independent association of a missing row: geometry is
+    // corroboration of an exact bounded native label, not a selection by
+    // field position. The input must be live-visible; no hidden write.
+    private int missingRowAssociationKey(AccessibilityNodeInfo input,int type,List<AccessibilityNodeInfo> nodes,
+            List<AccessibilityNodeInfo> local,int roles,int labels,int counters,int conflicts){
+        Rect viewport=new Rect(),ib=new Rect();verifiedDocument.getBoundsInScreen(viewport);
+        if(!writableInput(input)||!geometryInside(input,viewport,ib))return 0;
+        boolean linked=linkedScopedLabel(input,type,local);
+        int aligned=0,foreign=0,overlap=0,key=0;
+        for(AccessibilityNodeInfo n:nodes){
+            if(n.equals(input))continue;
+            Rect b=new Rect();
+            if(!geometryInside(n,viewport,b))continue;
+            if(textInputRole(n)){
+                if(Rect.intersects(ib,b))overlap++;
+                continue;
+            }
+            boolean same=FormAssistPolicy.pairedRowLabel(b.left,b.top,b.right,b.bottom,ib.left,ib.top,ib.right,ib.bottom);
+            if(!same)continue;
+            if(exactFormLabel(n,type)){
+                if(!local.contains(n))foreign++;
+                else {aligned++;key+=java.util.Objects.hash(n,b,1);}
+            }else {
+                for(int other=0;other<3;other++)if(other!=type&&exactFormLabel(n,other))foreign++;
+                if(FormAssistPolicy.auxiliaryFormKind(value(n.getText()))!=0
+                    ||FormAssistPolicy.auxiliaryFormKind(value(n.getContentDescription()))!=0)foreign++;
+            }
+        }
+        if(!FormAssistPolicy.missingRowAssociationAllowed(type,true,input.isMultiLine(),input.getMaxTextLength(),
+            roles,labels,counters,conflicts,linked,aligned,foreign,overlap))return 0;
+        int proof=java.util.Objects.hash(key,ib,linked,aligned,roles,labels);
+        return proof==0?1:proof;
+    }
+    private NativeRowField nativeRowField(AccessibilityNodeInfo input,int type,List<AccessibilityNodeInfo> nodes,boolean alternate){
         if(!textInputRole(input)||!input.isEnabled()||!webScope(input)||input.getWindowId()!=verifiedDocument.getWindowId()
                 ||!FormAssistPolicy.CHROME.equals(value(input.getPackageName()))||!exactFieldMetadata(input,type,nodes))return null;
         int max=type==0?40:type==1?160:50,length=current(input).length();
@@ -2391,7 +2454,15 @@ public final class LocalFormAssistService extends AccessibilityService {
                 for(int other:new int[]{40,160,50,255,2000})if(other!=max&&exactCounter(n,length,other))conflicts++;
             }
             if(FormAssistPolicy.scopedNativeRowAllowed(type,true,input.isMultiLine(),input.getMaxTextLength(),roles,labels,counters,conflicts))
-                return new NativeRowField(input,scope,java.util.Objects.hash(proof,roles,labels,counters,input.isMultiLine(),input.getMaxTextLength(),length));
+                return new NativeRowField(input,scope,java.util.Objects.hash(proof,roles,labels,counters,input.isMultiLine(),input.getMaxTextLength(),length),0);
+            if(alternate&&roles==1&&labels>0&&counters==0&&conflicts==0){
+                for(int other:new int[]{40,160,50,255,2000})if(other!=max&&splitCounterKey(local,length,other)!=0)conflicts++;
+                int split=splitCounterKey(local,length,max);
+                if(split!=0&&FormAssistPolicy.scopedNativeRowAllowed(type,true,input.isMultiLine(),input.getMaxTextLength(),roles,labels,1,conflicts))
+                    return new NativeRowField(input,scope,java.util.Objects.hash(proof,roles,labels,split,input.isMultiLine(),input.getMaxTextLength(),length),1);
+                int association=missingRowAssociationKey(input,type,nodes,local,roles,labels,counters,conflicts);
+                if(association!=0)return new NativeRowField(input,scope,java.util.Objects.hash(proof,association,length),2);
+            }
             if(roles>1||labels>4||counters>4||conflicts!=0)break;
         }
         return null;
@@ -2428,6 +2499,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(FormAssistPolicy.targetFieldMetadata(value(n.getText()),value(n.getContentDescription())))return true;
                 for(int max:new int[]{40,160,50})if(exactCounter(n,current(input).length(),max))return true;
             }
+            for(int max:new int[]{40,160,50})if(splitCounterKey(local,current(input).length(),max)!=0)return true;
         }
         return !inspected;
     }
@@ -2447,16 +2519,15 @@ public final class LocalFormAssistService extends AccessibilityService {
         // may only be inspected on the verified post-type handoff; this never
         // grants the ordinary geometry or partial native route.
         if(total>5||excluded>2||roles<2||roles>5||!longDetailsPair(nodes,roles))return null;
-        if(roles>3){
-            int visible=detailMarkers(nodes),raw=structuralDetailsMarkers(nodes);
-            if(!FormAssistPolicy.postTypeStructuralCandidate(postTypeReadGate(pending,false,false,false,visible|raw),
-                visible,raw,total,excluded))return null;
-        }
+        int visibleMarkers=detailMarkers(nodes),raw=structuralDetailsMarkers(nodes);
+        boolean postType=FormAssistPolicy.postTypeStructuralCandidate(postTypeReadGate(pending,false,false,false,visibleMarkers|raw),
+            visibleMarkers,raw,total,excluded);
+        if(roles>3&&!postType)return null;
         NativeRowField[] result=new NativeRowField[3];
         int proven=0,actionable=0,ambiguous=0;
         for(int type=0;type<3;type++){
             for(AccessibilityNodeInfo input:inputs){
-                NativeRowField f=nativeRowField(input,type,nodes);
+                NativeRowField f=nativeRowField(input,type,nodes,false);
                 if(f==null)continue;
                 if(result[type]!=null){ambiguous|=1<<type;break;}
                 result[type]=f;
@@ -2464,6 +2535,22 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(result[type]!=null){proven|=1<<type;if(nativeRowVisible(result[type]))actionable|=1<<type;}
         }
         for(int i=0;i<3;i++)for(int j=0;j<i;j++)if(result[i]!=null&&result[j]!=null&&result[i].input.equals(result[j].input))ambiguous|=(1<<i)|(1<<j);
+        int strict=proven,alternateMode=0,alternateMask=0;
+        for(int type=0;type<3;type++)if(FormAssistPolicy.missingRowRecoveryAllowed(postType,roles,strict,ambiguous,type)){
+            NativeRowField alternative=null;
+            for(AccessibilityNodeInfo input:inputs){
+                boolean assigned=false;
+                for(NativeRowField f:result)if(f!=null&&f.input.equals(input))assigned=true;
+                NativeRowField f=nativeRowField(input,type,nodes,true);
+                if(f==null)continue;
+                if(assigned||alternative!=null){ambiguous|=1<<type;break;}
+                alternative=f;
+            }
+            if(alternative!=null&&ambiguous==0){
+                result[type]=alternative;proven|=1<<type;alternateMask=1<<type;alternateMode=alternative.mode;
+                if(nativeRowVisible(alternative))actionable|=1<<type;
+            }
+        }
         int unassigned=0,unassignedConflict=0;
         if(roles>3)for(AccessibilityNodeInfo input:inputs){
             boolean assigned=false;
@@ -2473,6 +2560,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean ready=FormAssistPolicy.nativeRowProofSetAllowed(total,excluded,proven,ambiguous,unassignedConflict);
         if(report){
             feedback.nativeRowProbe(roles,proven,actionable,ambiguous,SystemClock.elapsedRealtime());
+            feedback.missingRowProbe(strict,alternateMask,alternateMode,proven,actionable,SystemClock.elapsedRealtime());
             if(roles>3)feedback.nativeExcessProbe(total,excluded,unassigned,unassignedConflict,ready,SystemClock.elapsedRealtime());
         }
         return ready?result:null;
@@ -2503,6 +2591,10 @@ public final class LocalFormAssistService extends AccessibilityService {
             // Refresh the exact auxiliary markers and counters as well; the
             // other-field exclusion cannot survive on stale cached evidence.
             if(exactCounter(n,0,255)||exactCounter(n,0,2000))evidence=true;
+            if(roleLengths.size()>=3&&!evidence){
+                for(int max:new int[]{40,160,50,255,2000})if(counterPart(n,max,true))evidence=true;
+                for(int length:roleLengths)if(counterPart(n,length,false))evidence=true;
+            }
             if(!evidence&&roleLengths.size()>3&&(value(n.getText()).contains("/")||value(n.getContentDescription()).contains("/")))
                 for(int length:roleLengths)for(int max:new int[]{40,160,50,255,2000})
                     if(exactCounter(n,length,max))evidence=true;

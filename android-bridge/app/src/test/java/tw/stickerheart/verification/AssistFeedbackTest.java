@@ -280,7 +280,7 @@ public class AssistFeedbackTest {
         f.start(100,1000);
         f.nativeRowProbe(3,3,1,0,200);
         assertTrue(f.description(201).contains("角色 3；證明 2/3；可操作 1/3；衝突 0"));
-        assertTrue(f.description(201).contains("只使用獨立欄名及字數證據"));
+        assertTrue(f.description(201).contains("只使用獨立原生欄位證據"));
     }
 
     @Test public void nativeSequenceDistinguishesProvenFromWritableFields(){
@@ -306,5 +306,12 @@ public class AssistFeedbackTest {
         assertTrue(f.description(201).contains("角色 5；已排除 1；未配對 2"));
         assertTrue(f.description(201).contains("疑似目標衝突 1；三欄完整證明 0"));
         assertTrue(f.description(201).contains("未配對欄位不寫入"));
+    }
+    @Test public void missingRowDiagnosticNamesActualTargetsWithoutValues(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.missingRowProbe(5,2,1,7,3,200);
+        assertTrue(f.description(201).contains("標題 1／說明 1／版權 1"));
+        assertTrue(f.description(201).contains("獨立字數 2/3；補證 說明 分段計數"));
     }
 }

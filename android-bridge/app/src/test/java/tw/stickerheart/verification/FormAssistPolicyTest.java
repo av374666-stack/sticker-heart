@@ -794,4 +794,36 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.targetFieldLimit(255));
         assertFalse(FormAssistPolicy.targetFieldLimit(-1));
     }
+    @org.junit.Test public void missingRowRecoveryRequiresTwoStrictUniqueTargets(){
+        assertTrue(FormAssistPolicy.missingRowRecoveryAllowed(true,4,3,0,2));
+        assertTrue(FormAssistPolicy.missingRowRecoveryAllowed(true,4,5,0,1));
+        assertTrue(FormAssistPolicy.missingRowRecoveryAllowed(true,4,6,0,0));
+        assertFalse(FormAssistPolicy.missingRowRecoveryAllowed(false,4,3,0,2));
+        assertFalse(FormAssistPolicy.missingRowRecoveryAllowed(true,4,1,0,2));
+        assertFalse(FormAssistPolicy.missingRowRecoveryAllowed(true,4,3,2,2));
+        assertFalse(FormAssistPolicy.missingRowRecoveryAllowed(true,4,3,0,0));
+        assertFalse(FormAssistPolicy.missingRowRecoveryAllowed(true,6,3,0,2));
+    }
+    @org.junit.Test public void splitCounterProofCannotCombineUnrelatedNodes(){
+        assertTrue(FormAssistPolicy.splitCounterPart("0",0,false));
+        assertTrue(FormAssistPolicy.splitCounterPart("／ ５０",50,true));
+        assertFalse(FormAssistPolicy.splitCounterPart("0/50",50,true));
+        assertFalse(FormAssistPolicy.splitCounterPart("150",50,true));
+        assertFalse(FormAssistPolicy.splitCounterPart("1",0,false));
+        assertTrue(FormAssistPolicy.splitCounterAllowed(1,1,true,true));
+        assertFalse(FormAssistPolicy.splitCounterAllowed(1,1,false,true));
+        assertFalse(FormAssistPolicy.splitCounterAllowed(2,1,true,true));
+        assertFalse(FormAssistPolicy.splitCounterAllowed(1,1,true,false));
+    }
+    @org.junit.Test public void missingRowAssociationCannotUseGeometryAloneOrConflictingRole(){
+        assertTrue(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,-1,1,1,0,0,true,0,0,0));
+        assertTrue(FormAssistPolicy.missingRowAssociationAllowed(1,true,true,-1,1,2,0,0,false,1,0,0));
+        assertFalse(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,-1,1,0,0,0,false,1,0,0));
+        assertFalse(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,-1,2,1,0,0,true,1,0,0));
+        assertFalse(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,-1,1,1,0,1,true,1,0,0));
+        assertFalse(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,-1,1,1,0,0,true,1,1,0));
+        assertFalse(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,-1,1,1,0,0,true,1,0,1));
+        assertFalse(FormAssistPolicy.missingRowAssociationAllowed(1,true,false,-1,1,1,0,0,false,1,0,0));
+        assertFalse(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,255,1,1,0,0,true,1,0,0));
+    }
 }
