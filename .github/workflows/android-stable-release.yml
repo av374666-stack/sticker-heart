@@ -1,0 +1,135 @@
+name: Stable Android signed delivery
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android-bridge/**'
+      - '.github/workflows/android-stable-release.yml'
+      - 'tools/stickerbridge_stable_signing.py'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'android-bridge/**'
+      - '.github/workflows/android-stable-release.yml'
+      - 'tools/stickerbridge_stable_signing.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: stickerbridge-stable-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify stable signing guard without secrets or release credentials
+        run: |
+          python3 - <<'PY'
+          import base64, importlib.util, json, os, pathlib, subprocess, tempfile, unittest
+          from unittest.mock import patch
+          spec = importlib.util.spec_from_file_location('signing', 'tools/stickerbridge_stable_signing.py')
+          signing = importlib.util.module_from_spec(spec)
+          spec.loader.exec_module(signing)
+          pin = 'a' * 64
+          class SigningGuardTests(unittest.TestCase):
+              def test_pr_cannot_sign(self):
+                  with patch.dict(os.environ, {'GITHUB_REF': 'refs/pull/21/merge'}, clear=True):
+                      with self.assertRaisesRegex(SystemExit, 'restricted to main'):
+                          signing.main()
+              def test_device_owned_cannot_be_rotated(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      root = pathlib.Path(tmp)
+                      mode = root / 'android-bridge/signing/stable-signing-mode'
+                      mode.parent.mkdir(parents=True)
+                      mode.write_text('device-owned\n')
+                      with patch.object(signing, 'ROOT', root), patch.dict(os.environ, {'GITHUB_REF': 'refs/heads/main'}, clear=True):
+                          with self.assertRaisesRegex(SystemExit, 'never rotate a device-owned identity'):
+                              signing.main()
+              def test_pin_validation(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      p = pathlib.Path(tmp) / 'pin'
+                      for invalid in ('UNPROVISIONED', 'a' * 63, 'g' * 64):
+                          p.write_text(invalid)
+                          with self.assertRaises(ValueError): signing.pin_value(p)
+                      p.write_text(pin.upper() + '\n')
+                      self.assertEqual(signing.pin_value(p), pin)
+              def test_bundle_validation(self):
+                  good = {'pkcs12_b64': base64.b64encode(b'x' * 500).decode(), 'password': 'a' * 32}
+                  self.assertEqual(signing.parse_bundle(json.dumps(good)), (b'x' * 500, 'a' * 32))
+                  for bad in ({}, dict(good, password='short'), dict(good, pkcs12_b64='eA==')):
+                      with self.assertRaises(ValueError): signing.parse_bundle(json.dumps(bad))
+              def test_artifact_verification(self):
+                  with tempfile.TemporaryDirectory() as tmp:
+                      apk = pathlib.Path(tmp) / 'fixture.apk'
+                      apk.write_bytes(b'synthetic fixture; never publish')
+                      cert = f'Signer #1 certificate SHA-256 digest: {pin}'
+                      meta = f"package: name='{signing.PACKAGE}' versionCode='1001'"
+                      def check(c, m):
+                          result = [subprocess.CompletedProcess([], 0, c), subprocess.CompletedProcess([], 0, m)]
+                          with patch.object(signing.subprocess, 'run', side_effect=result):
+                              return signing.verify_apk(apk, pathlib.Path(tmp), pin, 1001)
+                      self.assertEqual(check(cert, meta)['certificate_sha256'], pin)
+                      for c, m in ((cert.replace(pin, 'b'*64), meta), (cert, meta.replace('1001', '1002')),
+                                   (cert, meta.replace(signing.PACKAGE, 'wrong.package')),
+                                   (cert, meta + '\napplication-debuggable'), (cert + '\n' + cert, meta)):
+                          with self.assertRaises(ValueError): check(c, m)
+          unittest.main(verbosity=2)
+          PY
+  readiness:
+    needs: preflight
+    runs-on: ubuntu-24.04
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    outputs:
+      ready: ${{ steps.gate.outputs.ready }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require both the secret and public certificate pin
+        id: gate
+        env:
+          HAS_SIGNING_SECRET: ${{ secrets.STICKERBRIDGE_SIGNING_BUNDLE != '' }}
+        run: |
+          if grep -qx 'server-owned' android-bridge/signing/stable-signing-mode && grep -Eq '^[a-fA-F0-9]{64}$' android-bridge/signing/stable-cert.sha256 && [ "$HAS_SIGNING_SECRET" = "true" ]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo 'ready=false' >> "$GITHUB_OUTPUT"
+            echo 'BLOCKED — server-owned signing is not selected or provisioned; no centrally signed APK will be built or uploaded.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+  sign:
+    needs: readiness
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.readiness.outputs.ready == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools'
+      - run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build stable APK and verify certificate, version and identity
+        env:
+          STICKERBRIDGE_SIGNING_BUNDLE: ${{ secrets.STICKERBRIDGE_SIGNING_BUNDLE }}
+        run: python3 tools/stickerbridge_stable_signing.py
+      - name: Publish verified signed APK only
+        uses: actions/upload-artifact@v4
+        with:
+          name: stickerbridge-stable-signed-apk
+          path: android-bridge/stable-output/
+          if-no-files-found: error
+          retention-days: 30
+

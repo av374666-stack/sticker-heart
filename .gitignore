@@ -1,0 +1,14 @@
+# Local build and secret material; never commit signing keys or private ZIPs.
+.gradle/
+**/build/
+android-bridge/local.properties
+android-bridge/stable-output/
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.signing-backup
+*.signing-secret
+*.apk
+LINE_*.zip
+__pycache__/
