@@ -180,6 +180,10 @@ final class AssistFeedback {
         expire(now);if(active)probe+="\n選類完成後表單續接：可見標記 "+visibleMarkers+"／原生結構標記 "+rawMarkers
             +"；文字角色 "+roles+"／已排除 "+auxiliary+"；結構候選 "+(candidate?1:0)+"；本次新讀 "+(fresh?1:0)+"；只補讀不重點選類型";
     }
+    synchronized void nativeExcessProbe(int total,int excluded,int unassigned,int conflict,boolean ready,long now){
+        expire(now);if(active)probe+="\n額外欄位安全核對：角色 "+total+"；已排除 "+excluded+"；未配對 "+unassigned
+            +"；疑似目標衝突 "+conflict+"；三欄完整證明 "+(ready?1:0)+"；未配對欄位不寫入";
+    }
     synchronized void nativeRowSequenceProbe(int proven,int actionable,long now){
         expire(now);if(active)probe+="\n逐欄安全續接：結構證明 "+Integer.bitCount(proven)+"/3；目前可操作 "
             +Integer.bitCount(actionable)+"/3；畫面外只核對或顯示，不寫入";

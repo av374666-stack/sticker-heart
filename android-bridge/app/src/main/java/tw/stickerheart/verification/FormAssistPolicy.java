@@ -709,13 +709,30 @@ final class FormAssistPolicy {
     }
     // This is a route to native row PROOF only, not to ordinary geometric
     // writes. Exact structural markers may be offscreen in Chrome's desktop
-    // tree. Require a new-form section set and independently classified roles.
+    // tree. The observed five-role form can have only one proven auxiliary.
+    // Allow bounded inspection of every role; no unknown role becomes writable.
     static boolean postTypeStructuralCandidate(boolean allowed,int visibleMarkers,int rawMarkers,int textRoles,int auxiliary){
         int required=DETAILS_HEADING|TYPE_MARKER|SALES_MARKER|TITLE_MARKER|DESCRIPTION_MARKER|COPYRIGHT_MARKER;
         return allowed&&(visibleMarkers&EDIT_MARKER)==0&&(rawMarkers&EDIT_MARKER)==0
             &&(rawMarkers&required)==required&&textRoles>=2&&textRoles<=5&&auxiliary>=0&&auxiliary<=2
-            &&textRoles-auxiliary>=2&&textRoles-auxiliary<=3;
+            &&textRoles-auxiliary>=2;
     }
+    // Do not use a count of unknown roles as field identity. If there are
+    // more than three unexcluded roles, require ALL THREE distinct native
+    // row proofs and reject any remaining role with target evidence or a
+    // missing exclusive scope. No partial proof can authorize a write here.
+    static boolean nativeRowProofSetAllowed(int total,int excluded,int proven,int ambiguous,int unassignedConflict){
+        int roles=total-excluded;
+        if(total<2||total>5||excluded<0||excluded>2||roles<2||roles>5
+            ||(proven&~7)!=0||Integer.bitCount(proven)>roles||ambiguous!=0||unassignedConflict!=0)return false;
+        return roles>3?proven==7:(proven&3)==3;
+    }
+    static boolean targetFieldMetadata(String... labels){
+        for(String label:labels)for(int type=0;type<3;type++)if(matchField(label,type))return true;
+        return false;
+    }
+    static boolean targetFieldLimit(int max){return max==40||max==160||max==50;}
+
     static boolean detailsSurface(int markers,boolean uniquePair){
         if((markers&DETAILS_HEADING)!=0)return true;
         boolean labels=(markers&(TITLE_MARKER|DESCRIPTION_MARKER))==(TITLE_MARKER|DESCRIPTION_MARKER);

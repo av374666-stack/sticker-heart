@@ -299,4 +299,12 @@ public class AssistFeedbackTest {
         assertTrue(f.description(201).contains("文字角色 5／已排除 2；結構候選 1"));
         assertTrue(f.description(201).contains("只補讀不重點選類型"));
     }
+    @Test public void excessRolesReportBlockWithoutClaimingFill(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.nativeExcessProbe(5,1,2,1,false,200);
+        assertTrue(f.description(201).contains("角色 5；已排除 1；未配對 2"));
+        assertTrue(f.description(201).contains("疑似目標衝突 1；三欄完整證明 0"));
+        assertTrue(f.description(201).contains("未配對欄位不寫入"));
+    }
 }
