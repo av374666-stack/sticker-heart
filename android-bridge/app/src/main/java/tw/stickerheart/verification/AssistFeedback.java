@@ -62,6 +62,8 @@ final class AssistFeedback {
         FILE_UPLOAD_SCREEN_COMPLETE("官方頁兩次顯示指定完整張數；請本人核對內容、儲存及確認送審。不是官方回執"),
         EXISTING_UPLOAD_SCREEN("編輯頁顯示已有上傳張數或互相衝突的張數；停止選檔，請本人核對，避免重複上傳"),
         BATCH_NEXT("已辨識上一套審查狀態；原授權內準備接續下一套，尚未送審"),
+        BATCH_RESUME_WAIT("續接：唯讀核對先前待確認系列；不重複上傳。全部辨識審查狀態後才接續本次核准的新系列"),
+        BATCH_RESUME_NEXT("續接：已核對先前待確認系列；在本次授權內準備下一套，尚未送審"),
         BATCH_PAUSED("連續販售已安全暫停；保留進度，不重複上傳"),
         BATCH_REVIEW_DONE("本次核准系列均已辨識等待審核或審核中；不是 LINE 官方回執"),
         QUEUE_REVIEW_WAIT("集中唯讀核對待確認系列；未辨識者仍禁止重複上傳"),

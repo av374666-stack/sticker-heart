@@ -6,6 +6,24 @@ final class BatchSalePolicy {
     static int eligible(int requested,int approved,int uncertain,int observed){
         return requested&approved&~(uncertain|observed)&15;
     }
+    /** Fresh owner-confirmed resume: every unresolved old pack is read-only,
+     * and every explicitly authorized new pack must still be eligible. */
+    static boolean resumeAdmissible(int reviews,int newPacks,int approved,int uncertain,int observed){
+        return reviews>0&&newPacks>0&&(reviews&~15)==0&&(newPacks&~15)==0
+            &&(reviews&newPacks)==0&&reviews==(uncertain&~observed&15)
+            &&newPacks==eligible(15,approved,uncertain,observed);
+    }
+    /** All originally unresolved packs must now have review evidence; the
+     * final matching card must have been observed in THIS scan, not a stale
+     * checkpoint alone. Do not extend consent or silently skip expired ZIPs. */
+    static int resumeNext(int reviews,int newPacks,int approved,int uncertain,int observed,
+            int lastMatched,long now,long deadline){
+        if(reviews<=0||(reviews&~15)!=0||(reviews&newPacks)!=0
+            ||(reviews&uncertain)!=reviews||(reviews&observed)!=reviews
+            ||!FormAssistPolicy.validPack(lastMatched)||(reviews&(1<<lastMatched))==0
+            ||now<0||now>=deadline)return -1;
+        return next(newPacks,approved,uncertain,observed);
+    }
     /** Only the just-dispatched, independently observed current pack may advance. */
     static int remainingAfterReview(int requested,int current,int uncertain,int observed,long now,long deadline){
         if(current<0||current>=4||now<0||now>=deadline)return -1;
