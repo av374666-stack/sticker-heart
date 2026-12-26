@@ -167,7 +167,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         cacheDisabledThisScan=false;cacheFreshThisScan=false;cacheCaptureDeadline=0;
     }
-    private int copyrightRevealMask,copyrightBlurMask,copyrightFocusMask;
+    private int copyrightRevealMask,copyrightBlurMask,copyrightFocusMask,copyrightScrollMask;
     private int copyrightWindow=-1,copyrightPack=-1,copyrightKey;
     private long copyrightSince;
     private boolean copyrightSeenThisScan;
@@ -215,7 +215,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         clearVisualScope();visualAttempted=false;visualAttempts=0;visualRetryAddress=null;visualRetryWindow=-1;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
-        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;clearCopyrightObservation();
+        treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
         homeEntryClosed=false;homeEntryDispatched=false;clearHomeObservation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
         formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();
@@ -2327,7 +2327,8 @@ public final class LocalFormAssistService extends AccessibilityService {
      * may only clear input focus from the verified description. If the
      * document exposes exactly the already read-back title and description,
      * with neither a copyright role nor a scroll surface, a single native
-     * focus request may precede that blur. No click, reload, scroll or write. */
+     * focus request may precede that blur. An exclusive native document scroll
+     * may reveal the missing row in a scrollable form; no click, reload or write. */
     private boolean continueCopyright(List<AccessibilityNodeInfo> nodes,AccessibilityNodeInfo[] fields,
             String[] values,int pack,int matching){
         int labels=0,visibleLabels=0,roles=0,hidden=0,focusedRoles=0;
@@ -2349,7 +2350,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean focusAction=fields[1]!=null&&visible(fields[1])&&writableInput(fields[1])
             &&(fields[1].getActions()&AccessibilityNodeInfo.ACTION_FOCUS)!=0;
         feedback.copyrightProbe(roles,labels,visibleLabels,hidden,targets.size(),copyrightGeometry(nodes)==null?0:1,
-            focus,scroll,usedReveal,usedBlur,focusAction,usedFocus,SystemClock.elapsedRealtime());
+            focus,scroll,usedReveal,usedBlur,focusAction,usedFocus,(copyrightScrollMask&bit)!=0,SystemClock.elapsedRealtime());
         SaleCheckpoint checkpoint=new SaleCheckpoint(this);
         long now=SystemClock.elapsedRealtime();
         boolean uncertain=checkpoint.uncertain(pack)||checkpoint.observed(pack);
@@ -2360,6 +2361,8 @@ public final class LocalFormAssistService extends AccessibilityService {
             &&(fields[1].getActions()&AccessibilityNodeInfo.ACTION_CLEAR_FOCUS)!=0
             &&FormAssistPolicy.copyrightRevealAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,
                 matching,uncertain,approved(this,pack),1,usedBlur,now,expires);
+        if(!reveal&&!blur&&scroll&&continueCopyrightScroll(nodes,fields,values,pack,matching,
+                roles,labels,hidden,focusedRoles))return true;
         GeometryField[] focusPair=null;
         if(!reveal&&!blur&&focusAction&&!usedFocus&&roles==2&&labels==0&&hidden==0&&focusedRoles==0&&!scroll){
             GeometryField[] pair=pairedVisibleFields(nodes,false);
@@ -2406,6 +2409,64 @@ public final class LocalFormAssistService extends AccessibilityService {
             // simulate a tap. Read back actual focus on the next trusted scan.
             target.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
         }
+        return true;
+    }
+    /** Only one semantic forward scroll per pack within this consent. Never
+     * scroll a nested text field, a different window, or a partially known
+     * document. A subsequent scan must rediscover every field independently. */
+    private boolean continueCopyrightScroll(List<AccessibilityNodeInfo> nodes,AccessibilityNodeInfo[] fields,
+            String[] values,int pack,int matching,int roles,int labels,int hidden,int focusedRoles){
+        int bit=1<<pack,scrollSurfaces=0;
+        for(AccessibilityNodeInfo n:nodes)if(n.isScrollable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=0)scrollSurfaces++;
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        boolean used=(copyrightScrollMask&bit)!=0,usedFocus=(copyrightFocusMask&bit)!=0,usedReveal=(copyrightRevealMask&bit)!=0;
+        boolean docScrollable=visible(verifiedDocument)&&verifiedDocument.isScrollable()
+            &&(verifiedDocument.getActions()&AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=0;
+        // Prove the two exact visible fields before considering a document action.
+        GeometryField[] pair=pairedVisibleFields(nodes,false);
+        boolean exactPair=pair!=null&&fields[0]!=null&&fields[1]!=null
+            &&fields[0].equals(pair[0].input)&&fields[1].equals(pair[1].input);
+        if(!FormAssistPolicy.copyrightScrollAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,matching,
+                state.uncertain(pack)||state.observed(pack),approved(this,pack),roles,labels,hidden,focusedRoles,
+                scrollSurfaces,docScrollable,exactPair,used,usedFocus,usedReveal,SystemClock.elapsedRealtime(),expires))return false;
+        if(!stableFieldGeometry(pair,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return true;}
+        if(!verifiedDocument.refresh()||!refreshPairedFields(pair,nodes)||!proveGeometryFieldWindow(pair[1])
+                ||!values[0].equals(current(fields[0]))||!values[1].equals(current(fields[1])))return false;
+        // Recheck all original document nodes for stale labels, focus, and
+        // competing scroll surfaces. No action is dispatched on a failed read.
+        int liveRoles=0,liveLabels=0,liveHidden=0,liveFocus=0,liveScroll=0;
+        for(AccessibilityNodeInfo n:nodes){
+            if(!n.refresh()||!webScope(n)||n.isPassword()||n.getWindowId()!=verifiedDocument.getWindowId())return false;
+            if(textInputRole(n)){
+                liveRoles++;if(n.isFocused())liveFocus++;
+                if(!visible(n)&&explicitCopyrightRole(n,nodes))liveHidden++;
+            }
+            if(exactFormLabel(n,2))liveLabels++;
+            if(n.isScrollable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=0)liveScroll++;
+        }
+        // Recheck the native URL and security indicators from this same
+        // snapshot; a change of address or explicit security error stops recovery.
+        ArrayList<AccessibilityNodeInfo> browserNodes=new ArrayList<>(scanParents.keySet());
+        for(AccessibilityNodeInfo n:browserNodes){
+            String id=n.getViewIdResourceName();
+            if(("com.android.chrome:id/url_bar".equals(id)||statusId(id)
+                    ||"com.android.chrome:id/location_bar_verbose_status".equals(id))&&!n.refresh())return false;
+        }
+        int markers=detailMarkers(nodes);
+        if(pending!=pack||!verifiedDocument.refresh()||!visible(verifiedDocument)||!chromeDocument(verifiedDocument)
+                ||verifiedAddress==null||!verifiedAddress.equals(chromeAddress(browserNodes))||(nativeSecurityFlags(browserNodes)&2)!=0
+                ||!detailsPage(nodes,markers)||(markers&FormAssistPolicy.EDIT_MARKER)!=0
+                ||!refreshPairedFields(pair,nodes)||!values[0].equals(current(fields[0]))||!values[1].equals(current(fields[1]))
+                ||!proveGeometryFieldWindow(pair[1])
+                ||!FormAssistPolicy.copyrightScrollAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,matching,
+                    state.uncertain(pack)||state.observed(pack),approved(this,pack),liveRoles,liveLabels,liveHidden,liveFocus,
+                    liveScroll,verifiedDocument.isScrollable()&&(verifiedDocument.getActions()&AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)!=0,
+                    true,(copyrightScrollMask&bit)!=0,(copyrightFocusMask&bit)!=0,(copyrightRevealMask&bit)!=0,
+                    SystemClock.elapsedRealtime(),expires))return false;
+        // A false return is still a dispatched request; never replay it.
+        copyrightScrollMask|=bit;clearFieldGeometry();clearCopyrightObservation();
+        note(AssistFeedback.Step.COPYRIGHT_SCROLL);
+        verifiedDocument.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD);
         return true;
     }
     private boolean stableFieldGeometry(GeometryField[] pair,int pack){

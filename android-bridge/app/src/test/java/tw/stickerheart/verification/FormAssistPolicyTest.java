@@ -491,6 +491,29 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.pairedVisibleShape(true,true,false,true,-1,-1,true,false,286,452,500,495,286,435,500,448));
         assertFalse(FormAssistPolicy.pairedRowLabel(500,437,525,447,286,435,500,448));
     }
+    @org.junit.Test public void copyrightScrollOnlyForExclusiveVerifiedPartialDocument(){
+        for(int pack=0;pack<4;pack++)
+            assertTrue(FormAssistPolicy.copyrightScrollAllowed(true,false,pack,2,3,3,false,true,2,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,0,2,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,0,1,false,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,0,1,true,false,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,0,1,true,true,true,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,0,1,true,true,false,true,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,0,1,true,true,false,false,true,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,3,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,1,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,1,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,1,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,0,3,3,false,true,2,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,1,3,false,true,2,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,1,false,true,2,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,true,true,2,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,false,2,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,true,0,2,3,3,false,true,2,0,0,0,1,true,true,false,false,false,100,200));
+        assertFalse(FormAssistPolicy.copyrightScrollAllowed(true,false,0,2,3,3,false,true,2,0,0,0,1,true,true,false,false,false,200,200));
+        // Revealing the missing row must never count as a filled/read-back value.
+        assertEquals(FormAssistPolicy.FillAction.WAIT_COPYRIGHT,FormAssistPolicy.fillPlan(3,3,0,0,3));
+    }
     @org.junit.Test public void copyrightFocusOnlyForVerifiedTwoFieldPartialForm(){
         assertTrue(FormAssistPolicy.copyrightFocusAllowed(true,false,0,2,3,3,false,true,2,0,0,0,false,true,true,false,false,false,100,200));
         assertFalse(FormAssistPolicy.copyrightFocusAllowed(true,false,0,0,3,3,false,true,2,0,0,0,false,true,true,false,false,false,100,200));
