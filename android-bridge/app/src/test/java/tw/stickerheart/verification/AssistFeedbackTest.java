@@ -260,4 +260,18 @@ public class AssistFeedbackTest {
         assertTrue(AssistFeedback.Step.DIRECT_MANAGER_ENTRY.message.contains("尚未操作商品"));
         assertEquals(AssistFeedback.Step.EXPIRED,f.snapshot(1100));
     }
+
+    @Test public void incompleteTreeReportsOnlyBoundedDiagnostics(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.treeProbe(450,2400,12,true,200);
+        assertTrue(f.description(201).contains("節點 450/2400"));
+        assertTrue(f.description(201).contains("缺子節點 1／讀取逾時 1"));
+        assertTrue(f.description(201).contains("不操作不完整畫面"));
+        f.clearTreeProbe(300);
+        assertFalse(f.description(301).contains("完整樹補讀"));
+        f.auxiliaryFormProbe(2,400);
+        assertTrue(f.description(401).contains("排除非目標欄位 2"));
+        assertTrue(f.description(401).contains("不會寫入"));
+    }
 }

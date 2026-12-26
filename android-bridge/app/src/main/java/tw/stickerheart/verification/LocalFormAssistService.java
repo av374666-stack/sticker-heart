@@ -333,7 +333,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         clearCacheSchedule();
         cachePendingPhase=phase;cachePendingWindow=window;cachePendingMode=attempt+1;cachePendingReads=2;
         cachePendingAddress=verifiedAddress;
-        cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+12000);
+        cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+FormAssistPolicy.formCacheReadWindow(false));
         feedback.cacheProbe(rawManager,rawOld,rawNew,attempt+1,cacheFreshThisScan,now);
         note(AssistFeedback.Step.CACHE_FRESH_REQUESTED);
         return true;
@@ -360,7 +360,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         clearCacheSchedule();
         cachePendingForm=true;cachePendingPhase=phase;cachePendingWindow=window;cachePendingMode=attempt+1;cachePendingReads=2;
         cachePendingAddress=verifiedAddress;
-        cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+12000);
+        cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+FormAssistPolicy.formCacheReadWindow(true));
         feedback.formCacheProbe(attempt+1,cachePendingReads,cacheFreshThisScan,now);
         note(AssistFeedback.Step.FORM_CACHE_RECHECK);return true;
     }
@@ -395,7 +395,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(!setCacheEnabled(false)){clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return null;}
                 cacheDisabledThisScan=true;
             }
-            cacheFreshThisScan=true;cacheCaptureDeadline=Math.min(expires,now+4000);
+            cacheFreshThisScan=true;cacheCaptureDeadline=Math.min(Math.min(expires,cacheReadDeadline),now+FormAssistPolicy.formCacheCaptureWindow(cachePendingForm));
             AccessibilityNodeInfo fresh=mode==2?getRootInActiveWindow(0):getRootInActiveWindow();
             if(fresh==null||fresh.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(fresh.getPackageName()))){
                 if(fresh!=null)fresh.recycle();
@@ -410,6 +410,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!requestExpandedTree())note(webRootIssue);
     }
     private boolean truncated;
+    private int captureNodeLimit=FormAssistPolicy.MAX_NODES,treeLimitReason;
     private AccessibilityNodeInfo verifiedDocument;
     static synchronized void arm(int pack,boolean uploadMode) {
         if(!FormAssistPolicy.validPack(pack)) return;
@@ -548,10 +549,17 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,upload&&stage==1)){
                 root.recycle();resetTlsProof();clearNavigationObservation();note(AssistFeedback.Step.WINDOW_TRANSITION);return;
             }
-            truncated=false;
+            truncated=false;treeLimitReason=0;
+            captureNodeLimit=FormAssistPolicy.MAX_NODES;
+            if(FormAssistPolicy.CHROME.equals(name)&&smart&&!verifyOnly&&(navigationStage==2||navigationStage==3)){
+                SaleCheckpoint captureState=new SaleCheckpoint(this);
+                captureNodeLimit=FormAssistPolicy.formCaptureNodeLimit(true,smart,verifyOnly,navigationStage,stage,
+                    approved(this,pack),captureState.uncertain(pack)||captureState.observed(pack),SystemClock.elapsedRealtime(),expires);
+            }
             scanParents.clear();
             collect(root,nodes,0,null);
-            if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
+            if(truncated||nodes.size()>=captureNodeLimit){reportTreeLimit(nodes.size());return;}
+            feedback.clearTreeProbe(SystemClock.elapsedRealtime());
             // Preflight the existing native address/security before spending a
             // bounded fresh read. A panel opening/closing, absent proof, or
             // different URL must use the existing origin verification path.
@@ -574,8 +582,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                             nodes.clear();scanParents.clear();
                             root=freshScheduledRoot(window,captureNow);
                             if(root==null)return;
-                            truncated=false;collect(root,nodes,0,null);
-                            if(truncated||nodes.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
+                            truncated=false;treeLimitReason=0;collect(root,nodes,0,null);
+                            if(truncated||nodes.size()>=captureNodeLimit){reportTreeLimit(nodes.size());return;}
                             if(!addressBefore.equals(chromeAddress(nodes))){
                                 clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return;
                             }
@@ -722,7 +730,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {restoreCaptureCache();if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A launcher can restore an unrelated Google Ads/search tab instead of
      * the official LINE tab (observed on device 200120). No foreign page is
@@ -1856,15 +1864,29 @@ public final class LocalFormAssistService extends AccessibilityService {
         for(int i=0;i<n.getChildCount();i++)if(!collectCard(n.getChild(i),out,depth+1))return false;
         return true;
     }
+    private void reportTreeLimit(int nodes){
+        if(treeLimitReason==0&&nodes>=captureNodeLimit)treeLimitReason=1;
+        feedback.treeProbe(nodes,captureNodeLimit,treeLimitReason,cacheFreshThisScan,SystemClock.elapsedRealtime());
+        note(AssistFeedback.Step.TREE_LIMIT);
+    }
     private void collect(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,int depth,AccessibilityNodeInfo parent){
         if(root==null)return;
-        if(depth>FormAssistPolicy.MAX_DEPTH||out.size()>=FormAssistPolicy.MAX_NODES
-            ||(cacheFreshThisScan&&SystemClock.elapsedRealtime()>=cacheCaptureDeadline)){truncated=true;root.recycle();return;}
+        if(depth>FormAssistPolicy.MAX_DEPTH||out.size()>=captureNodeLimit
+            ||(cacheFreshThisScan&&SystemClock.elapsedRealtime()>=cacheCaptureDeadline)){
+            if(depth>FormAssistPolicy.MAX_DEPTH)treeLimitReason|=2;
+            if(out.size()>=captureNodeLimit)treeLimitReason|=1;
+            if(cacheFreshThisScan&&SystemClock.elapsedRealtime()>=cacheCaptureDeadline)treeLimitReason|=8;
+            truncated=true;root.recycle();return;
+        }
         out.add(root);scanParents.put(root,parent);
         for(int i=0;i<root.getChildCount();i++){
-            if(out.size()>=FormAssistPolicy.MAX_NODES||(cacheFreshThisScan&&SystemClock.elapsedRealtime()>=cacheCaptureDeadline)){truncated=true;break;}
+            if(out.size()>=captureNodeLimit||(cacheFreshThisScan&&SystemClock.elapsedRealtime()>=cacheCaptureDeadline)){
+                if(out.size()>=captureNodeLimit)treeLimitReason|=1;
+                else treeLimitReason|=8;
+                truncated=true;break;
+            }
             AccessibilityNodeInfo child=cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33?root.getChild(i,0):root.getChild(i);
-            if(child==null){truncated=true;continue;}
+            if(child==null){truncated=true;treeLimitReason|=4;continue;}
             collect(child,out,depth+1,root);
         }
     }
@@ -2104,7 +2126,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         ArrayList<AccessibilityNodeInfo> result=new ArrayList<>();
         int titleLabels=0,descriptionLabels=0,editables=0;
         for(AccessibilityNodeInfo n:nodes)if(readable(n)){
-            if(n.isEditable()){editables++;continue;}
+            if(n.isEditable()){if(!auxiliaryDetailsRole(n,nodes))editables++;continue;}
             String text=value(n.getText()),description=value(n.getContentDescription());
             if(FormAssistPolicy.matchField(text,0)||FormAssistPolicy.matchField(description,0))titleLabels++;
             if(FormAssistPolicy.matchField(text,1)||FormAssistPolicy.matchField(description,1))descriptionLabels++;
@@ -2112,7 +2134,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         for(AccessibilityNodeInfo n:nodes){
             // The caller has already scoped these original nodes to the unique verified document.
             // A separate live parent query may omit flattened Chrome nodes; never use it to broaden scope.
-            if(!visible(n)||!webScope(n)||!n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0)continue;
+            if(!visible(n)||!webScope(n)||!n.isEditable()||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0
+                ||auxiliaryDetailsRole(n,nodes))continue;
             String hint=Build.VERSION.SDK_INT>=26?value(n.getHintText()):"";
             String linkedText="",linkedDescription="";
             AccessibilityNodeInfo label=n.getLabeledBy();
@@ -2241,6 +2264,64 @@ public final class LocalFormAssistService extends AccessibilityService {
         }finally{if(linked!=null)linked.recycle();}
         return FormAssistPolicy.fieldMetadataAllowsRow(type,hint,value(n.getContentDescription()),lt,ld);
     }
+    /** The complete desktop form includes two unrelated rights-declaration
+     * inputs further down. An independently identified one is only excluded
+     * from the three-field matcher. It can never become a write candidate.
+     * Unknown/conflicting metadata or a shared row remains a blocker. */
+    private boolean auxiliaryDetailsRole(AccessibilityNodeInfo input,List<AccessibilityNodeInfo> nodes){
+        if(verifiedDocument==null||!smart||verifyOnly||(navigationStage!=2&&navigationStage!=3)
+            ||!textInputRole(input)||!webScope(input)||input.isPassword()||input.getWindowId()!=verifiedDocument.getWindowId()
+            ||!FormAssistPolicy.CHROME.equals(value(input.getPackageName())))return false;
+        int nativeMax=input.getMaxTextLength();
+        if(nativeMax!=-1&&nativeMax!=255&&nativeMax!=2000)return false;
+        String hint=Build.VERSION.SDK_INT>=26?value(input.getHintText()):"",lt="",ld="";
+        AccessibilityNodeInfo linked=input.getLabeledBy();
+        try{
+            if(linked!=null){
+                int k=nodes.indexOf(linked);
+                if(k<0)return false;
+                AccessibilityNodeInfo label=nodes.get(k);
+                if(!webScope(label)||label.isPassword()||label.isEditable()||label.getWindowId()!=input.getWindowId())return false;
+                lt=value(label.getText());ld=value(label.getContentDescription());
+            }
+        }finally{if(linked!=null)linked.recycle();}
+        String[] metadata={hint,value(input.getContentDescription()),lt,ld};
+        for(int kind=1;kind<=2;kind++){
+            if(!FormAssistPolicy.auxiliaryMetadataCompatible(kind,metadata))continue;
+            boolean exactMetadata=false;
+            for(String label:metadata)if(FormAssistPolicy.auxiliaryFormKind(label)==kind)exactMetadata=true;
+            int max=input.getMaxTextLength();
+            if(FormAssistPolicy.auxiliaryFormProof(kind,true,exactMetadata,max,input.isMultiLine(),0,0,0,0))return true;
+            if(max!=-1&&max!=FormAssistPolicy.auxiliaryFormMax(kind))continue;
+            // Exact bounded row proof may also identify a non-visible lower
+            // field. It is read-only classification, not a visibility grant.
+            AccessibilityNodeInfo scope=scanParents.get(input);
+            for(int depth=0;scope!=null&&depth<7;scope=scanParents.get(scope),depth++){
+                List<AccessibilityNodeInfo> local=fieldScope(input,scope);
+                if(local==null)break;
+                int roles=0,labels=0,counters=0,conflicts=0;
+                for(AccessibilityNodeInfo n:local){
+                    if(textInputRole(n)){roles++;continue;}
+                    String t=value(n.getText()),d=value(n.getContentDescription());int a=FormAssistPolicy.auxiliaryFormKind(t),b=FormAssistPolicy.auxiliaryFormKind(d);
+                    if(a==kind||b==kind)labels++;
+                    if((a!=0&&a!=kind)||(b!=0&&b!=kind))conflicts++;
+                    for(int type=0;type<3;type++)if(FormAssistPolicy.matchField(t,type)||FormAssistPolicy.matchField(d,type))conflicts++;
+                    if(exactCounter(n,current(input).length(),FormAssistPolicy.auxiliaryFormMax(kind)))counters++;
+                }
+                if(FormAssistPolicy.auxiliaryFormProof(kind,true,exactMetadata,max,input.isMultiLine(),roles,labels,counters,conflicts))return true;
+                if(roles>1||conflicts!=0||labels>4||counters>4)break;
+            }
+        }
+        return false;
+    }
+    private boolean longDetailsPair(List<AccessibilityNodeInfo> nodes,int roles){
+        int markers=0;
+        for(AccessibilityNodeInfo n:nodes)if(!n.isEditable()&&!n.isPassword()&&webScope(n)){
+            markers|=FormAssistPolicy.detailMarker(value(n.getText()));
+            markers|=FormAssistPolicy.detailMarker(value(n.getContentDescription()));
+        }
+        return FormAssistPolicy.longFormPairAllowed(smart,verifyOnly,navigationStage,markers,roles);
+    }
     private static boolean textInputRole(AccessibilityNodeInfo n){
         return !n.isPassword()&&(n.isEditable()||"android.widget.EditText".equals(value(n.getClassName()))
             ||(n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)!=0);
@@ -2257,12 +2338,12 @@ public final class LocalFormAssistService extends AccessibilityService {
             ||FormAssistPolicy.fieldCounter(value(n.getContentDescription()),length,maximum));
     }
     private void formStructureProbe(List<AccessibilityNodeInfo> nodes){
-        int roles=0,editable=0,settable=0,visibleRoles=0,inBounds=0,labelsTitle=0,labelsDescription=0,limit40=0,limit160=0,counter40=0,counter160=0;
+        int roles=0,editable=0,settable=0,visibleRoles=0,inBounds=0,labelsTitle=0,labelsDescription=0,limit40=0,limit160=0,counter40=0,counter160=0,auxiliary=0;
         Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
         for(AccessibilityNodeInfo n:nodes){
             if(n.isPassword())continue;
             if(textInputRole(n)){
-                roles++;if(n.isEditable())editable++;if((n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)!=0)settable++;
+                roles++;if(auxiliaryDetailsRole(n,nodes))auxiliary++;if(n.isEditable())editable++;if((n.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)!=0)settable++;
                 if(visible(n))visibleRoles++;if(geometryInside(n,viewport,new Rect()))inBounds++;
                 if(n.getMaxTextLength()==40)limit40++;if(n.getMaxTextLength()==160)limit160++;
             }else{
@@ -2272,6 +2353,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         feedback.formStructureProbe(nodes.size(),roles,editable,settable,visibleRoles,inBounds,labelsTitle,labelsDescription,
             limit40,limit160,counter40,counter160,cacheFreshThisScan,SystemClock.elapsedRealtime());
+        feedback.auxiliaryFormProbe(auxiliary,SystemClock.elapsedRealtime());
     }
     /** Exact desktop table row proof: require independent field role + exact
      * label + exact limit or exact current counter. A counter may be omitted by
@@ -2286,9 +2368,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         ArrayList<AccessibilityNodeInfo> inputs=new ArrayList<>();
         for(AccessibilityNodeInfo n:nodes){
             if(n.isPassword())return null;
-            if(textInputRole(n)&&n.isEnabled()&&geometryInside(n,viewport,new Rect()))inputs.add(n);
+            if(textInputRole(n)&&n.isEnabled()&&geometryInside(n,viewport,new Rect())&&!auxiliaryDetailsRole(n,nodes))inputs.add(n);
         }
-        if(inputs.size()<2||inputs.size()>3)return null;
+        boolean longer=inputs.size()>3;
+        if(inputs.size()<2||longer&&!longDetailsPair(nodes,inputs.size()))return null;
         GeometryField[] pair=new GeometryField[2];
         for(int type=0;type<2;type++){
             int max=type==0?40:160,candidates=0;
@@ -2297,9 +2380,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                 String cur=current(input);
                 if(cur.length()>max||!exactFieldMetadata(input,type,nodes))continue;
                 boolean conflict=false;
-                for(AccessibilityNodeInfo other:inputs)if(!other.equals(input)){
-                    Rect ob=new Rect();other.getBoundsInScreen(ob);
-                    if(Rect.intersects(ib,ob))conflict=true;
+                for(AccessibilityNodeInfo other:nodes)if(!other.equals(input)&&textInputRole(other)){
+                    Rect ob=new Rect();if(geometryInside(other,viewport,ob)&&Rect.intersects(ib,ob))conflict=true;
                 }
                 if(conflict)continue;
                 for(AccessibilityNodeInfo label:nodes){
@@ -2313,7 +2395,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                             ib.left,ib.top,ib.right,ib.bottom,b.left,b.top,b.right,b.bottom))continue;
                         counters++;uniqueCounter=counter;cb.set(b);
                     }
-                    if(counters>1||!FormAssistPolicy.fieldRoleShape(type,true,true,input.isMultiLine(),input.getMaxTextLength(),counters==1))continue;
+                    if(counters>1||longer&&(!writableInput(input)||counters!=1)
+                        ||!FormAssistPolicy.fieldRoleShape(type,true,true,input.isMultiLine(),input.getMaxTextLength(),counters==1))continue;
                     candidates++;pair[type]=new GeometryField(input,label,uniqueCounter,ib,lb,cb);
                 }
             }
@@ -2345,6 +2428,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(n.isPassword())return null;
             if(textInputRole(n)){
                 diagnostic[0]++;
+                if(auxiliaryDetailsRole(n,nodes))continue;
                 // An exact, independently labeled non-visible third role may
                 // be excluded for READBACK of the two visible fields only.
                 // Revealing it does not authorize a hidden write.
@@ -2355,17 +2439,20 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         if(offscreenRights>1||offscreenRights==1&&inputs.size()!=2)return null;
         Rect copyrightBox=null;
-        if(inputs.size()==3){
+        boolean longer=inputs.size()>3;
+        if(longer&&!longDetailsPair(nodes,inputs.size()))return null;
+        if(inputs.size()>=3){
             // Copyright may appear later, but only its old explicit semantic
             // proof may exclude it from the title/description pair.
             List<AccessibilityNodeInfo> copyright=fieldMatches(nodes,2);
             if(copyright.size()!=1||!inputs.remove(copyright.get(0)))return null;
             copyrightBox=new Rect();if(!geometryInside(copyright.get(0),viewport,copyrightBox))return null;
         }
-        if(inputs.size()!=2)return null;
+        if(inputs.size()<2||!longer&&inputs.size()!=2)return null;
         GeometryField[] answer=null;
-        for(int orientation=0;orientation<2;orientation++){
-            AccessibilityNodeInfo title=inputs.get(orientation),desc=inputs.get(1-orientation);
+        for(int titleIndex=0;titleIndex<inputs.size();titleIndex++)for(int descIndex=0;descIndex<inputs.size();descIndex++){
+            if(titleIndex==descIndex)continue;
+            AccessibilityNodeInfo title=inputs.get(titleIndex),desc=inputs.get(descIndex);
             if(offscreenRights==1&&(!FormAssistPolicy.validPack(pending)
                 ||!FormAssistPolicy.TITLES[pending].equals(current(title))
                 ||!FormAssistPolicy.DESCRIPTIONS[pending].equals(current(desc))))continue;
@@ -2374,6 +2461,11 @@ public final class LocalFormAssistService extends AccessibilityService {
             Rect tb=new Rect(),db=new Rect();
             if(!geometryInside(title,viewport,tb)||!geometryInside(desc,viewport,db)||Rect.intersects(tb,db)
                 ||(copyrightBox!=null&&(Rect.intersects(copyrightBox,tb)||Rect.intersects(copyrightBox,db))))continue;
+            boolean otherOverlap=false;
+            for(AccessibilityNodeInfo n:nodes)if(textInputRole(n)&&!n.equals(title)&&!n.equals(desc)){
+                Rect box=new Rect();if(geometryInside(n,viewport,box)&&(Rect.intersects(box,tb)||Rect.intersects(box,db)))otherOverlap=true;
+            }
+            if(otherOverlap)continue;
             AccessibilityNodeInfo[] fields={title,desc};Rect[] bounds={tb,db};
             GeometryField[] pair=new GeometryField[2];
             boolean[] counters={false,false};int count=0;
@@ -2411,7 +2503,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 pair[type]=new GeometryField(fields[type],label,counter,own,labelBox,counterBox,key==0?1:key);
                 count++;
             }
-            if(count!=2||!FormAssistPolicy.pairedVisibleShape(writableInput(title),writableInput(desc),title.isMultiLine(),desc.isMultiLine(),
+            if(count!=2||longer&&(!counters[0]||!counters[1])||!FormAssistPolicy.pairedVisibleShape(writableInput(title),writableInput(desc),title.isMultiLine(),desc.isMultiLine(),
                 title.getMaxTextLength(),desc.getMaxTextLength(),counters[0],counters[1],tb.left,tb.top,tb.right,tb.bottom,db.left,db.top,db.right,db.bottom))continue;
             diagnostic[5]++;
             if(answer!=null)return null;

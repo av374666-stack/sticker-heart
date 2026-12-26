@@ -618,4 +618,50 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,false,0,2,3,3,false,true,1,false,200,200));
         assertFalse(FormAssistPolicy.copyrightRevealAllowed(true,true,0,2,3,3,false,true,1,false,100,200));
     }
+
+    @org.junit.Test public void longCaptureRequiresFreshApprovedNavigation(){
+        assertEquals(FormAssistPolicy.MAX_FORM_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,false,2,0,true,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_FORM_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,false,3,2,true,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(false,true,false,2,0,true,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(true,false,false,2,0,true,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,true,2,0,true,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,false,1,0,true,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,false,2,1,true,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,false,2,0,false,false,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,false,2,0,true,true,1,200));
+        assertEquals(FormAssistPolicy.MAX_NODES,FormAssistPolicy.formCaptureNodeLimit(true,true,false,2,0,true,false,200,200));
+        assertEquals(25000L,FormAssistPolicy.formCacheReadWindow(true));
+        assertEquals(12000L,FormAssistPolicy.formCacheReadWindow(false));
+        assertEquals(6000L,FormAssistPolicy.formCacheCaptureWindow(true));
+        assertEquals(4000L,FormAssistPolicy.formCacheCaptureWindow(false));
+    }
+    @org.junit.Test public void unrelatedRightsFieldsRequireExactIndependentProof(){
+        assertEquals(1,FormAssistPolicy.auxiliaryFormKind("可確認作品的網址"));
+        assertEquals(2,FormAssistPolicy.auxiliaryFormKind("其他、補充說明"));
+        assertEquals(0,FormAssistPolicy.auxiliaryFormKind("版權標記"));
+        assertEquals(0,FormAssistPolicy.auxiliaryFormKind("說明"));
+        assertEquals(0,FormAssistPolicy.auxiliaryFormKind("其他"));
+        assertTrue(FormAssistPolicy.auxiliaryMetadataCompatible(1,"可確認作品的網址",""));
+        assertFalse(FormAssistPolicy.auxiliaryMetadataCompatible(1,"可確認作品的網址","標題"));
+        assertTrue(FormAssistPolicy.auxiliaryFormProof(1,true,true,255,false,0,0,0,0));
+        assertTrue(FormAssistPolicy.auxiliaryFormProof(2,true,false,-1,true,1,1,1,0));
+        assertFalse(FormAssistPolicy.auxiliaryFormProof(1,true,true,40,false,1,1,1,0));
+        assertFalse(FormAssistPolicy.auxiliaryFormProof(1,true,true,255,true,1,1,1,0));
+        assertFalse(FormAssistPolicy.auxiliaryFormProof(2,true,false,-1,true,2,1,1,0));
+        assertFalse(FormAssistPolicy.auxiliaryFormProof(2,true,false,-1,true,1,1,0,0));
+        assertFalse(FormAssistPolicy.auxiliaryFormProof(2,true,false,-1,true,1,1,1,1));
+        assertFalse(FormAssistPolicy.auxiliaryFormProof(2,false,true,2000,true,1,1,1,0));
+    }
+    @org.junit.Test public void longerPairRequiresExclusiveOfficialNewFormMarkers(){
+        int required=FormAssistPolicy.DETAILS_HEADING|FormAssistPolicy.SALES_MARKER|FormAssistPolicy.TITLE_MARKER|FormAssistPolicy.DESCRIPTION_MARKER|FormAssistPolicy.COPYRIGHT_MARKER;
+        assertTrue(FormAssistPolicy.longFormPairAllowed(true,false,2,required,5));
+        assertTrue(FormAssistPolicy.longFormPairAllowed(true,false,3,required,8));
+        assertFalse(FormAssistPolicy.longFormPairAllowed(true,false,2,required,9));
+        assertFalse(FormAssistPolicy.longFormPairAllowed(true,false,2,required,1));
+        assertFalse(FormAssistPolicy.longFormPairAllowed(true,false,2,required&~FormAssistPolicy.COPYRIGHT_MARKER,5));
+        assertFalse(FormAssistPolicy.longFormPairAllowed(true,false,2,required|FormAssistPolicy.EDIT_MARKER,5));
+        assertFalse(FormAssistPolicy.longFormPairAllowed(true,false,1,required,5));
+        assertFalse(FormAssistPolicy.longFormPairAllowed(true,true,2,required,5));
+        assertFalse(FormAssistPolicy.longFormPairAllowed(false,false,2,required,5));
+    }
 }
