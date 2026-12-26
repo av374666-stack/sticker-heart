@@ -737,4 +737,40 @@ public class FormAssistPolicyTest {
         assertEquals(FormAssistPolicy.FillAction.WAIT_FIELDS,FormAssistPolicy.fillPlan(1,0,0,0,0));
         assertEquals(FormAssistPolicy.NativeRowAction.NORMAL,FormAssistPolicy.nativeRowAction(FormAssistPolicy.FillAction.WAIT_READBACK,7,7,true));
     }
+
+    @org.junit.Test public void postTypeReadDoesNotDependOnSparseVisibility(){
+        assertFalse(FormAssistPolicy.sparseCacheEvidence(450,255,false,false,false));
+        assertTrue(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,true,false,false,false,false,100,120,200));
+        assertTrue(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,2,3,true,false,true,true,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,1,0,0,true,false,true,true,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,3,0,0,true,false,true,true,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,true,0,2,0,0,true,false,true,true,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,false,false,true,true,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,true,true,true,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,false,true,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,false,false,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,true,true,false,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,true,false,true,false,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,true,false,false,true,false,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,true,false,false,false,true,100,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,true,false,false,false,false,0,120,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,0,true,false,true,true,false,false,false,false,100,200,200));
+        assertFalse(FormAssistPolicy.postTypeReadAllowed(true,false,0,2,0,1,true,false,true,true,false,false,false,false,100,120,200));
+    }
+    @org.junit.Test public void invisibleStructuralDetailsAreOnlyProofCandidates(){
+        int raw=FormAssistPolicy.DETAILS_HEADING|FormAssistPolicy.TYPE_MARKER|FormAssistPolicy.SALES_MARKER|
+            FormAssistPolicy.TITLE_MARKER|FormAssistPolicy.DESCRIPTION_MARKER|FormAssistPolicy.COPYRIGHT_MARKER;
+        assertFalse(FormAssistPolicy.detailsSurface(0,false));
+        assertTrue(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,5,2));
+        assertTrue(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,3,0));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(false,0,raw,5,2));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw&~FormAssistPolicy.DETAILS_HEADING,5,2));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw&~FormAssistPolicy.COPYRIGHT_MARKER,5,2));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw|FormAssistPolicy.EDIT_MARKER,5,2));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,FormAssistPolicy.EDIT_MARKER,raw,5,2));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,5,0));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,3,2));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,raw,6,3));
+        assertFalse(FormAssistPolicy.postTypeStructuralCandidate(true,0,0,5,2));
+    }
 }

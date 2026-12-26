@@ -693,7 +693,9 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(smart){
                 if(new SaleCheckpoint(this).observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
                 int markers=detailMarkers(pageNodes);
-                boolean details=detailsPage(pageNodes,markers);
+                boolean visibleDetails=detailsPage(pageNodes,markers);
+                boolean structuralDetails=!visibleDetails&&postTypeStructuralDetails(pageNodes,pack,markers,true);
+                boolean details=visibleDetails||structuralDetails;
                 boolean stickers=(markers&FormAssistPolicy.EDIT_MARKER)!=0;
                 if(FormAssistPolicy.directManagerWait(directManagerRequested,navigationStage)){
                     // Do not fill a stale editor or act on the old chooser
@@ -720,13 +722,18 @@ public final class LocalFormAssistService extends AccessibilityService {
                     return;
                 }
                 if(stage==0&&!details&&!stickers&&navigate(pageNodes,pack))return;
+                if(stage==2&&!details&&!stickers&&postTypeReadGate(pack,false,false,false,markers|structuralDetailsMarkers(pageNodes))){
+                    feedback.clearFormProbe(SystemClock.elapsedRealtime());
+                    if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true))note(AssistFeedback.Step.DETAILS_WAIT);
+                    return;
+                }
                 FormAssistPolicy.SmartAction next=FormAssistPolicy.smartAction(details,stickers,stage==2);
                 if(next==FormAssistPolicy.SmartAction.FILL){
                     if(navigationStage==3&&!has(pageNodes,FormAssistPolicy.TITLES[pack])){note(AssistFeedback.Step.DRAFT);return;}
-                    fill(pageNodes,pack);
+                    fill(pageNodes,pack,structuralDetails);
                 }
                 else if(next==FormAssistPolicy.SmartAction.UPLOAD)launchPicker(pageNodes,pack);
-                else if(stage==2&&details&&!stickers)fill(pageNodes,pack);
+                else if(stage==2&&details&&!stickers)fill(pageNodes,pack,structuralDetails);
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
@@ -1459,7 +1466,18 @@ public final class LocalFormAssistService extends AccessibilityService {
             filterSticker&&filterEmoji&&filterTheme,search,type,false);
         boolean manager=managerBody;
         boolean existing=hasReadableLabel(nodes,FormAssistPolicy.TITLES[pack],FormAssistPolicy.SERIES[pack]);
-        feedback.pageProbe(nodes.size(),visibleNodes,managerLabel,managerTitles,traffic,military,newActions.size(),chooserTitles,detailMarkers(nodes),SystemClock.elapsedRealtime());
+        int pageMarkers=detailMarkers(nodes);
+        feedback.pageProbe(nodes.size(),visibleNodes,managerLabel,managerTitles,traffic,military,newActions.size(),chooserTitles,pageMarkers,SystemClock.elapsedRealtime());
+        if(postTypeReadGate(pack,managerBody,type,existing,pageMarkers|structuralDetailsMarkers(nodes))){
+            feedback.clearFormProbe(SystemClock.elapsedRealtime());
+            postTypeStructuralDetails(nodes,pack,pageMarkers,true);
+            // A populated-looking tree can still be stale. Reuse the two
+            // existing form-cache strategies under the same pack/URL/window,
+            // never retry New/Sticker or broaden action authority.
+            if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true)&&!requestExpandedTree()&&!recoverUnknownTree(pack))
+                note(AssistFeedback.Step.DETAILS_WAIT);
+            return true;
+        }
         if(!managerBody&&!type&&!existing&&recoverManagerGeometry(nodes,pack,visibleNodes))return true;
         if(!managerBody&&!type&&!existing&&newActions.isEmpty()&&!editable&&detailMarkers(nodes)==0
                 &&recoverVisualManager(nodes.size(),visibleNodes,pack))return true;
@@ -2107,6 +2125,33 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         return markers;
     }
+    private int structuralDetailsMarkers(List<AccessibilityNodeInfo> nodes){
+        int markers=0;
+        for(AccessibilityNodeInfo n:nodes)if(!n.isEditable()&&!n.isPassword()&&webScope(n)){
+            markers|=FormAssistPolicy.detailMarker(value(n.getText()));
+            markers|=FormAssistPolicy.detailMarker(value(n.getContentDescription()));
+        }
+        return markers;
+    }
+    private boolean postTypeReadGate(int pack,boolean manager,boolean chooser,boolean existing,int markers){
+        if(verifiedDocument==null||verifiedAddress==null||navigationStage!=2||!smart||verifyOnly)return false;
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        return FormAssistPolicy.postTypeReadAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+            approved(this,pack),state.uncertain(pack)||state.observed(pack),!batchNeedsManager,
+            FormAssistPolicy.official(verifiedAddress,true),manager,chooser,existing,
+            (markers&FormAssistPolicy.EDIT_MARKER)!=0,navigationRequestedAt,SystemClock.elapsedRealtime(),expires);
+    }
+    private boolean postTypeStructuralDetails(List<AccessibilityNodeInfo> nodes,int pack,int visibleMarkers,boolean report){
+        if(!postTypeReadGate(pack,false,false,false,visibleMarkers))return false;
+        int raw=structuralDetailsMarkers(nodes),roles=0,auxiliary=0;
+        for(AccessibilityNodeInfo n:nodes){
+            if(n.isPassword())return false;
+            if(textInputRole(n)){roles++;if(auxiliaryDetailsRole(n,nodes))auxiliary++;}
+        }
+        boolean candidate=FormAssistPolicy.postTypeStructuralCandidate(true,visibleMarkers,raw,roles,auxiliary);
+        if(report)feedback.postTypeProbe(visibleMarkers,raw,roles,auxiliary,candidate,cacheFreshThisScan,SystemClock.elapsedRealtime());
+        return candidate;
+    }
     private boolean detailsPage(List<AccessibilityNodeInfo> nodes,int markers){
         if(FormAssistPolicy.detailsSurface(markers,false))return true;
         if((markers&(FormAssistPolicy.TYPE_MARKER|FormAssistPolicy.SALES_MARKER))==0)return false;
@@ -2315,12 +2360,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         return false;
     }
     private boolean longDetailsPair(List<AccessibilityNodeInfo> nodes,int roles){
-        int markers=0;
-        for(AccessibilityNodeInfo n:nodes)if(!n.isEditable()&&!n.isPassword()&&webScope(n)){
-            markers|=FormAssistPolicy.detailMarker(value(n.getText()));
-            markers|=FormAssistPolicy.detailMarker(value(n.getContentDescription()));
-        }
-        return FormAssistPolicy.longFormPairAllowed(smart,verifyOnly,navigationStage,markers,roles);
+        return FormAssistPolicy.longFormPairAllowed(smart,verifyOnly,navigationStage,structuralDetailsMarkers(nodes),roles);
     }
     // Exact native row proof is independent of geometry. A hidden structural
     // role may only be revealed; ACTION_SET_TEXT still needs a visible, exact,
@@ -2909,11 +2949,14 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         return proveTapWindow(f.input.getWindowId(),x,y,competing,2,1,0)==null;
     }
-    private void fill(List<AccessibilityNodeInfo> nodes,int pack){
+    private void fill(List<AccessibilityNodeInfo> nodes,int pack){fill(nodes,pack,false);}
+    private void fill(List<AccessibilityNodeInfo> nodes,int pack,boolean structuralMode){
         int markers=detailMarkers(nodes);
-        if(!detailsPage(nodes,markers)||(markers&FormAssistPolicy.EDIT_MARKER)!=0){
+        if((!detailsPage(nodes,markers)&&!(structuralMode&&postTypeStructuralDetails(nodes,pack,markers,false)))
+                ||(markers&FormAssistPolicy.EDIT_MARKER)!=0){
             note(FormAssistPolicy.partialDetailsSurface(markers)?AssistFeedback.Step.FORM_PARTIAL:AssistFeedback.Step.PAGE);return;
         }
+        if(structuralMode)feedback.clearFormProbe(SystemClock.elapsedRealtime());
         String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
         AccessibilityNodeInfo[] fields=new AccessibilityNodeInfo[3];
         int present=0,matching=0,occupied=0,ambiguous=0;
@@ -2922,7 +2965,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         List<AccessibilityNodeInfo> first=fieldMatches(nodes,0),second=fieldMatches(nodes,1),third=fieldMatches(nodes,2);
         NativeRowField[] rows=null;
         int rowMask=0,rowActionable=0;
-        if(smart&&(first.isEmpty()||second.isEmpty()||third.isEmpty())&&first.size()<=1&&second.size()<=1&&third.size()<=1){
+        if(smart&&(structuralMode||first.isEmpty()||second.isEmpty()||third.isEmpty())&&first.size()<=1&&second.size()<=1&&third.size()<=1){
             formStructureProbe(nodes);
             rows=nativeRowFields(nodes,true);
             if(rows!=null){
@@ -2930,7 +2973,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 for(int i=0;i<3;i++)if(rows[i]!=null&&!known.get(i).isEmpty()&&!rows[i].input.equals(known.get(i).get(0))){
                     note(AssistFeedback.Step.FILL_AMBIGUOUS);return;
                 }
-                boolean useRows=first.isEmpty()||second.isEmpty()||third.isEmpty()&&rows[2]!=null;
+                boolean useRows=structuralMode||first.isEmpty()||second.isEmpty()||third.isEmpty()&&rows[2]!=null;
                 if(useRows){
                     // Independently identified structural fields remain readable
                     // when offscreen, but never writable. Refresh and reconstruct
@@ -2951,6 +2994,18 @@ public final class LocalFormAssistService extends AccessibilityService {
                     feedback.nativeRowSequenceProbe(rowMask,rowActionable,SystemClock.elapsedRealtime());
                 }else rows=null;
             }
+        }
+        if(structuralMode){
+            // Hidden structure alone never grants permission to enter legacy
+            // geometry/native fallback. Require the exact refreshed row proof.
+            if(rowMask==0||first.size()!=1||second.size()!=1||third.size()>1){
+                feedback.clearFormProbe(SystemClock.elapsedRealtime());
+                if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true))note(AssistFeedback.Step.FORM_PARTIAL);
+                return;
+            }
+            // A third result without independent native row proof remains
+            // read-only unavailable in structural-only mode; re-observe it.
+            if((rowMask&4)==0)third=java.util.Collections.emptyList();
         }
         if(smart&&(first.isEmpty()||second.isEmpty())&&first.size()<=1&&second.size()<=1){
             geometryPair=geometryFieldPair(nodes);
@@ -2991,7 +3046,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         if(plan==FormAssistPolicy.FillAction.WAIT_COPYRIGHT){
             if(revealNativeRow(rows,2,pack,nodes))return;
-            if(continueCopyright(nodes,fields,values,pack,matching))return;
+            if(!structuralMode&&continueCopyright(nodes,fields,values,pack,matching))return;
             if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_COPYRIGHT_WAIT);return;
         }
         if(plan==FormAssistPolicy.FillAction.VERIFIED){
