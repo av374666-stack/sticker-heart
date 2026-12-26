@@ -282,4 +282,12 @@ public class AssistFeedbackTest {
         assertTrue(f.description(201).contains("角色 3；證明 2/3；可操作 1/3；衝突 0"));
         assertTrue(f.description(201).contains("只使用獨立欄名及字數證據"));
     }
+
+    @Test public void nativeSequenceDistinguishesProvenFromWritableFields(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.nativeRowSequenceProbe(7,2,200);
+        assertTrue(f.description(201).contains("結構證明 3/3；目前可操作 1/3"));
+        assertTrue(f.description(201).contains("畫面外只核對或顯示，不寫入"));
+    }
 }
