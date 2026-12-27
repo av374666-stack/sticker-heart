@@ -302,6 +302,14 @@ final class FormAssistPolicy {
         return reasons==4&&count>0&&count<limit&&limit==MAX_FORM_NODES&&scoped&&authorized
             &&attempt>=0&&attempt<2&&now>=0&&now<deadline&&now<expires;
     }
+    // Give Chrome's changed field and its independent counter time to settle.
+    // This never delays or renews authorization, and never repeats a write.
+    static long postWriteReadDelay(boolean dispatchedScope){return dispatchedScope?1500L:0L;}
+    static boolean postWriteResumeAllowed(boolean sameDispatchScope,boolean interrupted,boolean used,
+            boolean approved,boolean uncertain,int requested,long now,long expires){
+        return sameDispatchScope&&interrupted&&!used&&approved&&!uncertain&&requested>0&&requested<=7
+            &&now>=0&&now+postWriteReadDelay(true)<expires;
+    }
     static long formCacheReadWindow(boolean form){return form?25000L:12000L;}
     static long formCacheCaptureWindow(boolean form){return form?6000L:4000L;}
     // These lower rights-declaration fields are NEVER writable by this app.

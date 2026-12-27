@@ -361,6 +361,15 @@ public class AssistFeedbackTest {
         f.start(400,1000);
         assertFalse(f.description(401).contains("缺節點獨立重讀"));
     }
+    @Test public void postWriteDiagnosticsNeverReportDispatchAsReadback(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.nativePostWriteProbe(1,1,true,false,200);
+        assertTrue(f.description(201).contains("前景中斷保留請求；請求欄數 1；曾中斷 1；續接已用 0；不重送"));
+        f.nativePostWriteProbe(3,1,true,true,202);
+        assertTrue(f.description(203).contains("同文件限次續接；請求欄數 1；曾中斷 1；續接已用 1；不重送"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("寫後安全讀回"));
+    }
     @Test public void nativeShellDiagnosticsExposeOnlyEvidenceFlags(){
         AssistFeedback f=new AssistFeedback();
         f.start(100,1000);

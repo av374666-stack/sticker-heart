@@ -184,6 +184,51 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         cacheDisabledThisScan=false;cacheFreshThisScan=false;cacheCaptureDeadline=0;
     }
+    // Keep only the dispatched document identity and its exact scope, not
+    // a stale field or text. It is never a write permit or reusable authorization.
+    private AccessibilityNodeInfo postWriteDocument;
+    private String postWriteAddress;
+    private int postWritePack=-1,postWriteMask;
+    private boolean postWriteInterrupted,postWriteResumeUsed;
+    private void clearPostWriteScope(){
+        if(postWriteDocument!=null)postWriteDocument.recycle();
+        postWriteDocument=null;postWriteAddress=null;postWritePack=-1;postWriteMask=0;
+        postWriteInterrupted=false;postWriteResumeUsed=false;
+    }
+    private boolean postWriteScope(int pack){
+        return smart&&!verifyOnly&&stage==2&&fillRequestedMask!=0&&pending==pack&&postWritePack==pack
+            &&postWriteMask==fillRequestedMask&&verifiedDocument!=null&&postWriteDocument!=null
+            &&postWriteDocument.getWindowId()==verifiedDocument.getWindowId()&&postWriteDocument.equals(verifiedDocument)
+            &&postWriteAddress!=null&&postWriteAddress.equals(verifiedAddress);
+    }
+    private void rememberPostWriteScope(int pack){
+        clearPostWriteScope();
+        if(verifiedDocument==null||verifiedAddress==null)return;
+        postWriteDocument=AccessibilityNodeInfo.obtain(verifiedDocument);postWriteAddress=verifiedAddress;
+        postWritePack=pack;postWriteMask=fillRequestedMask;
+        feedback.nativePostWriteProbe(0,postWriteMask,false,false,SystemClock.elapsedRealtime());
+    }
+    private boolean resumePostWriteReadback(int pack){
+        // Called only after fresh nativeLiveGate PASS during a readback, not
+        // while Android shows another application or an unverified document.
+        if(Build.VERSION.SDK_INT<33||!postWriteScope(pack))return false;
+        long now=SystemClock.elapsedRealtime();
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.postWriteResumeAllowed(postWriteScope(pack),postWriteInterrupted,postWriteResumeUsed,
+                approved(this,pack),state.uncertain(pack)||state.observed(pack),fillRequestedMask,now,expires))return false;
+        int phase=FormAssistPolicy.formReadbackBit(pack,fillRequestedMask);
+        if(cachePendingForm&&cachePendingPhase==phase&&cachePendingWindow==verifiedDocument.getWindowId()
+                &&cachePendingReads>0&&now<cacheReadDeadline)return false;
+        postWriteResumeUsed=true;
+        clearCacheSchedule();
+        cachePendingForm=true;cachePendingPhase=phase;cachePendingWindow=verifiedDocument.getWindowId();
+        cachePendingMode=1;cachePendingReads=2;cachePendingAddress=verifiedAddress;
+        cacheReadNext=now+FormAssistPolicy.postWriteReadDelay(true);
+        cacheReadDeadline=Math.min(expires,now+FormAssistPolicy.formCacheReadWindow(true));
+        feedback.nativePostWriteProbe(3,postWriteMask,true,true,now);
+        note(AssistFeedback.Step.FORM_CACHE_RECHECK);
+        return true;
+    }
     private int copyrightRevealMask,copyrightBlurMask,copyrightFocusMask,copyrightScrollMask;
     private int copyrightWindow=-1,copyrightPack=-1,copyrightKey;
     private long copyrightSince;
@@ -252,6 +297,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void resetTlsSession(){
         clearVisualScope();visualAttempted=false;visualAttempts=0;visualRetryAddress=null;visualRetryWindow=-1;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
+        clearPostWriteScope();
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;missingTreeFirstMask=0;missingTreeSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
         homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
@@ -393,7 +439,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         clearCacheSchedule();
         cachePendingForm=true;cachePendingPhase=phase;cachePendingWindow=window;cachePendingMode=attempt+1;cachePendingReads=2;
         cachePendingAddress=verifiedAddress;
-        cacheReadNext=now;cacheReadDeadline=Math.min(expires,now+FormAssistPolicy.formCacheReadWindow(true));
+        cacheReadNext=now+FormAssistPolicy.postWriteReadDelay(postWriteScope(pack));
+        cacheReadDeadline=Math.min(expires,now+FormAssistPolicy.formCacheReadWindow(true));
         feedback.formCacheProbe(attempt+1,cachePendingReads,cacheFreshThisScan,now);
         note(AssistFeedback.Step.FORM_CACHE_RECHECK);return true;
     }
@@ -2970,6 +3017,17 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
     }
     private FormAssistPolicy.NativeLiveGate nativeLiveGate(NativeRowField[] rows,List<AccessibilityNodeInfo> nodes,int pack){
+        // Cache-independent full capture is already complete at this point.
+        // Restore normal Android root retrieval before independent live reproof
+        // following a dispatch. Retain the fresh-capture flag, and still refresh
+        // every row, verify the exact shell twice and check the foreground.
+        if(Build.VERSION.SDK_INT>=33&&cacheDisabledThisScan&&cacheFreshThisScan&&postWriteScope(pack)){
+            try{
+                if(!setCacheEnabled(true))return FormAssistPolicy.NativeLiveGate.ROOT;
+                cacheDisabledThisScan=false;
+                feedback.nativePostWriteProbe(2,postWriteMask,postWriteInterrupted,postWriteResumeUsed,SystemClock.elapsedRealtime());
+            }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.ROOT;}
+        }
         FormAssistPolicy.NativeLiveGate gate=freshNativeRowSurface();
         if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
         gate=refreshNativeRows(rows,nodes,gate);
@@ -2985,6 +3043,17 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void nativeLiveBlocked(int pack,int phase,int field,FormAssistPolicy.NativeLiveGate gate){
         clearFieldGeometry();
         feedback.nativeLiveProbe(phase,field,gate,SystemClock.elapsedRealtime());
+        // Do not spend either normal cache recovery mode while the actual
+        // foreground is unproved after a dispatch. Keep the exact requested
+        // mask; only a later successfully verified same-document read can
+        // schedule a single bounded, read-only continuation pair.
+        if(gate==FormAssistPolicy.NativeLiveGate.ROOT&&postWriteScope(pack)){
+            postWriteInterrupted=true;
+            if(cachePendingForm&&cachePendingPhase==FormAssistPolicy.formReadbackBit(pack,fillRequestedMask)
+                    &&cachePendingWindow==verifiedDocument.getWindowId())clearCacheSchedule();
+            feedback.nativePostWriteProbe(1,postWriteMask,true,postWriteResumeUsed,SystemClock.elapsedRealtime());
+            note(AssistFeedback.Step.WINDOW_TRANSITION);return;
+        }
         // A stale snapshot is never a write permit. Consume only the existing
         // bounded read-only recovery budget for this pack/requested mask.
         if(FormAssistPolicy.nativeLiveRetryAllowed(gate)&&(recoverFormCache(pack)||recoverFormReadback(pack,true)))return;
@@ -3560,7 +3629,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!FormAssistPolicy.nativeRowAdvanceAllowed(rowMask!=0,nativePairStable)){
             // Fresh content is reported above without granting permission to
             // reveal, write or enter the verified/complete state.
-            recoverFormCache(pack);
+            if(!resumePostWriteReadback(pack))recoverFormCache(pack);
             note(AssistFeedback.Step.NATIVE_ROW_SECOND_WAIT);return;
         }
         FormAssistPolicy.FillAction plan=FormAssistPolicy.fillPlan(present,matching,occupied,ambiguous,fillRequestedMask);
@@ -3722,7 +3791,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         clearFieldGeometry();
         // Prime the bounded fresh-cache pair for the NEW requested mask,
         // instead of waiting until a stale/unstable tree reaches fillPlan.
-        if(rowUsed)recoverFormCache(pack);
+        if(rowUsed){
+            rememberPostWriteScope(pack);
+            recoverFormCache(pack);
+        }
         scheduleScan();
     }
     private static boolean inWebTree(AccessibilityNodeInfo node){
