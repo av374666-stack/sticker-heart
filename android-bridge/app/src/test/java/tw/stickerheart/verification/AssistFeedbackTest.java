@@ -314,4 +314,16 @@ public class AssistFeedbackTest {
         assertTrue(f.description(201).contains("標題 1／說明 1／版權 1"));
         assertTrue(f.description(201).contains("獨立字數 2/3；補證 說明 分段計數"));
     }
+    @Test public void liveRowFailureDistinguishesGateFromSuccessfulWrite(){
+        AssistFeedback f=new AssistFeedback();f.start(100,1000);
+        f.nativeLiveProbe(2,2,FormAssistPolicy.NativeLiveGate.ROOT,200);
+        assertTrue(f.description(201).contains("寫入前；目標 版權；即時前景根不相符"));
+        assertTrue(f.description(201).contains("只等待重新讀取，不重送寫入"));
+        f.clearProbe(300);
+        assertTrue(f.description(301).contains("即時前景根不相符"));
+        f.nativeLiveProbe(3,1,FormAssistPolicy.NativeLiveGate.PASS,400);
+        assertTrue(f.description(401).contains("最後核驗；目標 說明；通過；未代表寫入成功"));
+        f.start(500,1000);
+        assertFalse(f.description(501).contains("逐欄即時核驗"));
+    }
 }
