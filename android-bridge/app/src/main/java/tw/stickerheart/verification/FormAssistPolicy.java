@@ -238,6 +238,17 @@ final class FormAssistPolicy {
         final String label;
         NativeLiveGate(String label){this.label=label;}
     }
+    // The live browser shell is independently obtained from the current
+    // Chrome root, never from the old accessibility nodes. The exact document
+    // and URL must survive, with current HTTPS evidence or a consumed native
+    // panel proof from this same scan only. A negative indication always wins.
+    static boolean liveNativeShellAllowed(boolean complete,int documents,int matchingDocuments,
+            String expectedAddress,String currentAddress,int security,boolean sameScanPanel,boolean panelOrMenu,
+            long now,long expires){
+        return complete&&documents==1&&matchingDocuments==1&&expectedAddress!=null
+            &&expectedAddress.equals(currentAddress)&&!panelOrMenu&&(security&2)==0
+            &&official(currentAddress,(security&1)!=0||sameScanPanel)&&now>=0&&now<expires;
+    }
     static boolean nativeLiveRetryAllowed(NativeLiveGate gate){
         return gate!=null&&gate!=NativeLiveGate.PASS&&gate!=NativeLiveGate.AUTHORIZATION;
     }
