@@ -210,6 +210,11 @@ final class AssistFeedback {
             +"；網址相符 "+(address?1:0)+"；安全正證 "+((security&1)!=0?1:0)+"／負證 "+((security&2)!=0?1:0)
             +"；本輪面板證明 "+(panel?1:0)+"；面板或選單遮擋 "+(blocked?1:0);
     }
+    synchronized void nativeDocumentProbe(int identity,int fresh,int bounds,long now){
+        expire(now);
+        if(active)nativeShellProbe+="\n即時文件重證：同一節點 "+identity+"；新節點刷新 "+fresh
+            +"；非空範圍相符 "+bounds+"；不以舊文件授權";
+    }
     synchronized void nativeLiveProbe(int phase,int target,FormAssistPolicy.NativeLiveGate gate,long now){
         expire(now);
         if(active)nativeLiveProbe="\n逐欄即時核驗："+(phase==0?"讀回":phase==1?"顯示":phase==2?"寫入前":"最後核驗")

@@ -2786,8 +2786,13 @@ public final class LocalFormAssistService extends AccessibilityService {
         return FormAssistPolicy.fieldGeometryStable(smart,verifyOnly,true,same,pack,stage,state.uncertain(pack)||state.observed(pack),
             approved(this,pack),fieldGeometrySince,now,expires);
     }
-    private FormAssistPolicy.NativeLiveGate refreshNativeRows(NativeRowField[] prior,List<AccessibilityNodeInfo> nodes){
-        if(verifiedDocument==null||!verifiedDocument.refresh())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
+    private FormAssistPolicy.NativeLiveGate refreshNativeRows(NativeRowField[] prior,List<AccessibilityNodeInfo> nodes,
+            FormAssistPolicy.NativeLiveGate liveDocument){
+        // The original document handle is only a snapshot identity/scope.
+        // The independently obtained and refreshed native shell document
+        // must already have passed; no stale handle refresh can authorize rows.
+        if(verifiedDocument==null)return FormAssistPolicy.NativeLiveGate.DOCUMENT;
+        if(liveDocument!=FormAssistPolicy.NativeLiveGate.PASS)return liveDocument;
         ArrayList<Integer> roleLengths=new ArrayList<>();
         java.util.HashSet<AccessibilityNodeInfo> exclusiveScopes=new java.util.HashSet<>();
         for(AccessibilityNodeInfo input:nodes)if(textInputRole(input)){
@@ -2833,8 +2838,10 @@ public final class LocalFormAssistService extends AccessibilityService {
     /** Capture only the current native browser shell. Never stitch stale
      * nodes from the prior form capture or traverse a second web document.
      * The already verified document is re-proved by exact node identity;
-     * all its rows were refreshed by nativeLiveGate before this check.
-     * No action is issued from this shell, and all its nodes are recycled. */
+     * the current same-identity WebView is refreshed independently, with
+     * unchanged nonempty viewport bounds. This brackets the original row
+     * evidence refresh; neither the stale document nor a shell-only proof
+     * can authorize a write. All shell nodes are recycled. */
     private boolean collectNativeShell(AccessibilityNodeInfo node,List<AccessibilityNodeInfo> shell,
             int window,int depth,long deadline){
         if(node==null)return false;
@@ -2853,13 +2860,15 @@ public final class LocalFormAssistService extends AccessibilityService {
         return node.getChildCount()==count;
     }
     private FormAssistPolicy.NativeLiveGate freshNativeRowSurface(){
-        if(verifiedDocument==null||verifiedAddress==null||!verifiedDocument.refresh())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
+        if(verifiedDocument==null||verifiedAddress==null)return FormAssistPolicy.NativeLiveGate.DOCUMENT;
         int window=verifiedDocument.getWindowId();
+        Rect snapshotBounds=new Rect();verifiedDocument.getBoundsInScreen(snapshotBounds);
         AccessibilityNodeInfo root=getRootInActiveWindow();
         if(root==null)root=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
         if(root==null)return FormAssistPolicy.NativeLiveGate.ROOT;
         ArrayList<AccessibilityNodeInfo> shell=new ArrayList<>();
         int documents=0,matchingDocuments=0,security=0;
+        int sameIdentity=0,freshDocument=0,matchingBounds=0;
         boolean complete=false,blocked=false,addressMatch=false;
         try{
             if(root.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(root.getPackageName()))){
@@ -2874,7 +2883,16 @@ public final class LocalFormAssistService extends AccessibilityService {
             for(AccessibilityNodeInfo n:shell){
                 if(chromeDocument(n)){
                     documents++;
-                    if(n.equals(verifiedDocument)&&n.refresh()&&chromeDocument(n)&&n.getWindowId()==window)matchingDocuments++;
+                    boolean same=n.equals(verifiedDocument)&&n.getWindowId()==window;
+                    if(same)sameIdentity++;
+                    boolean refreshed=same&&n.refresh()&&chromeDocument(n)&&n.getWindowId()==window
+                        &&FormAssistPolicy.CHROME.equals(value(n.getPackageName()));
+                    if(refreshed)freshDocument++;
+                    Rect freshBounds=new Rect();if(refreshed)n.getBoundsInScreen(freshBounds);
+                    boolean bounds=refreshed&&!snapshotBounds.isEmpty()&&!freshBounds.isEmpty()
+                        &&snapshotBounds.equals(freshBounds);
+                    if(bounds)matchingBounds++;
+                    if(FormAssistPolicy.liveNativeDocumentMatch(same,refreshed,bounds))matchingDocuments++;
                     continue;
                 }
                 String id=n.getViewIdResourceName();
@@ -2891,6 +2909,8 @@ public final class LocalFormAssistService extends AccessibilityService {
             String current=chromeAddress(shell);
             addressMatch=verifiedAddress.equals(current);
             security=nativeSecurityFlags(shell);
+            if(documents==1&&sameIdentity==1&&matchingDocuments!=1)
+                return FormAssistPolicy.NativeLiveGate.DOCUMENT;
             if(!FormAssistPolicy.liveNativeShellAllowed(complete,documents,matchingDocuments,verifiedAddress,current,
                     security,verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime(),expires))
                 return FormAssistPolicy.NativeLiveGate.ADDRESS;
@@ -2906,12 +2926,17 @@ public final class LocalFormAssistService extends AccessibilityService {
         finally{
             feedback.nativeShellProbe(shell.size(),complete,documents,matchingDocuments,addressMatch,security,
                     verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime());
+            feedback.nativeDocumentProbe(sameIdentity,freshDocument,matchingBounds,SystemClock.elapsedRealtime());
             if(shell.isEmpty())root.recycle();else for(AccessibilityNodeInfo n:shell)n.recycle();
         }
     }
     private FormAssistPolicy.NativeLiveGate nativeLiveGate(NativeRowField[] rows,List<AccessibilityNodeInfo> nodes,int pack){
-        FormAssistPolicy.NativeLiveGate gate=refreshNativeRows(rows,nodes);
+        FormAssistPolicy.NativeLiveGate gate=freshNativeRowSurface();
         if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
+        gate=refreshNativeRows(rows,nodes,gate);
+        if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
+        // The exact same live document, origin, geometry and foreground must
+        // still be present after independently refreshing every row dependency.
         gate=freshNativeRowSurface();
         if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
         SaleCheckpoint state=new SaleCheckpoint(this);

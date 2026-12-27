@@ -894,6 +894,10 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,max,max,true,true,0,100,250,300));
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,FormAssistPolicy.MAX_NODES,true,true,0,100,250,300));
     }
+    @Test public void liveNativeDocumentMustBeFreshAndKeepExactViewport(){
+        for(int flags=0;flags<8;flags++)
+            assertEquals(flags==7,FormAssistPolicy.liveNativeDocumentMatch((flags&1)!=0,(flags&2)!=0,(flags&4)!=0));
+    }
     @Test public void liveBrowserShellOnlyTrustsSameFreshOriginAndDocument(){
         String https="https://creator.line.me/my/sticker/create",bare="creator.line.me/my/sticker/create";
         assertTrue(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https,0,false,false,100,200));
