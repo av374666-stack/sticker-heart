@@ -449,6 +449,24 @@ final class FormAssistPolicy {
             boolean uncertain,boolean approved,long now,long expires){
         return visible&&role&&!writable&&focusAction&&!alreadyFocused&&!used&&!uncertain&&approved&&now>=0&&now<expires;
     }
+    // Between the two scheduled reads, a Chrome event can arrive too
+    // early. Keeping the first observation is NOT a second observation or
+    // permission to write. Only the identical verified document/scope may
+    // survive this bounded, read-only pause.
+    static boolean nativeRowScheduledHold(boolean nativeObservation,boolean exactScope,
+            boolean preflight,boolean authorized,long first,long now,long next,long deadline,long expires){
+        return nativeObservation&&exactScope&&preflight&&authorized&&first>=0&&now>=first
+            &&now-first<=10000&&now<next&&next<=deadline&&now<deadline&&now<expires;
+    }
+    static boolean nativeRowFreshPair(boolean same,long first,long now){
+        return same&&first>=0&&now>=first&&now-first<=10000;
+    }
+    // The first independently refreshed read may be reported, but cannot
+    // request any reveal, write, or mark a completed form until a second
+    // independent observation is stable.
+    static boolean nativeRowAdvanceAllowed(boolean nativeRows,boolean stable){
+        return !nativeRows||stable;
+    }
     static boolean fieldGeometryStable(boolean smart,boolean verifyOnly,boolean pair,boolean same,int pack,int stage,
             boolean uncertain,boolean approved,long first,long now,long expires){
         return smart&&!verifyOnly&&pair&&same&&validPack(pack)&&(stage==0||stage==2)&&!uncertain&&approved

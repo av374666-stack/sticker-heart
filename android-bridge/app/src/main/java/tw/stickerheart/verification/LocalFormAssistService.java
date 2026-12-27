@@ -59,14 +59,17 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static LocalFormAssistService liveService;
     private final android.os.Handler scanHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private boolean scanTickRunning,scanTickRequested;
     private final Runnable scanTick=new Runnable(){
         @Override public void run(){
             if(!connected||!FormAssistPolicy.validPack(pending))return;
-            scan(null);
-            if(connected&&FormAssistPolicy.validPack(pending))scanHandler.postDelayed(this,1500);
+            scanTickRunning=true;scanTickRequested=false;
+            try{scan(null);}finally{scanTickRunning=false;}
+            if(connected&&FormAssistPolicy.validPack(pending)&&!scanTickRequested)scanHandler.postDelayed(this,1500);
         }
     };
     private void scheduleScan(){
+        if(scanTickRunning)scanTickRequested=true;
         scanHandler.removeCallbacks(scanTick);
         scanHandler.postDelayed(scanTick,500);
     }
@@ -180,8 +183,29 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void clearCopyrightObservation(){copyrightWindow=-1;copyrightPack=-1;copyrightKey=0;copyrightSince=0;}
     private int fieldGeometryWindow=-1,fieldGeometryPack=-1,fieldGeometryMask=-1,fieldGeometryKey,fieldRevealMask;
     private long fieldGeometrySince;
-    private boolean fieldGeometrySeenThisScan;
-    private void clearFieldGeometry(){fieldGeometryWindow=-1;fieldGeometryPack=-1;fieldGeometryMask=-1;fieldGeometryKey=0;fieldGeometrySince=0;}
+    private boolean fieldGeometrySeenThisScan,fieldGeometryNative;
+    private int fieldGeometryStage=-1,fieldGeometryDocument;
+    private String fieldGeometryAddress;
+    private void clearFieldGeometry(){fieldGeometryWindow=-1;fieldGeometryPack=-1;fieldGeometryMask=-1;fieldGeometryKey=0;fieldGeometrySince=0;
+        fieldGeometryNative=false;fieldGeometryStage=-1;fieldGeometryDocument=0;fieldGeometryAddress=null;}
+    private boolean nativeGeometryScope(int window,int pack,String address,AccessibilityNodeInfo web){
+        return fieldGeometryNative&&web!=null&&fieldGeometryWindow==window&&web.getWindowId()==window
+            &&fieldGeometryPack==pack&&fieldGeometryMask==fillRequestedMask&&fieldGeometryStage==stage
+            &&fieldGeometryDocument==web.hashCode()&&fieldGeometryAddress!=null&&fieldGeometryAddress.equals(address);
+    }
+    private void holdNativeScheduledObservation(List<AccessibilityNodeInfo> nodes,String address,int window,int pack,long now){
+        if(!cachePendingForm||!fieldGeometryNative)return;
+        AccessibilityNodeInfo web=uniqueWebView(nodes);
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        boolean allowed=FormAssistPolicy.nativeRowScheduledHold(true,nativeGeometryScope(window,pack,address,web),true,
+            smart&&!verifyOnly&&pending==pack&&approved(this,pack)&&!state.uncertain(pack)&&!state.observed(pack),
+            fieldGeometrySince,now,cacheReadNext,cacheReadDeadline,expires);
+        if(allowed){
+            // No action, no timestamp update, and no second observation.
+            fieldGeometrySeenThisScan=true;
+            feedback.nativeRowPairProbe(false,false,true,now);
+        }
+    }
     private int geometryWindow=-1,geometryPack=-1,geometryControl;
     private final Rect geometryBounds=new Rect();
     private long geometrySince;
@@ -397,6 +421,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             cacheFreshThisScan=true;cacheCaptureDeadline=Math.min(Math.min(expires,cacheReadDeadline),now+FormAssistPolicy.formCacheCaptureWindow(cachePendingForm));
             AccessibilityNodeInfo fresh=mode==2?getRootInActiveWindow(0):getRootInActiveWindow();
+            if(fresh==null)fresh=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
             if(fresh==null||fresh.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(fresh.getPackageName()))){
                 if(fresh!=null)fresh.recycle();
                 note(AssistFeedback.Step.CACHE_FRESH_FAILED);return null;
@@ -528,7 +553,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1)){
             // A foreground change must break an incomplete two-read observation.
-            uploadReadback.reset();clearHomeObservation();return;
+            uploadReadback.reset();clearHomeObservation();clearFieldGeometry();return;
         }
         if(visualInFlight){
             if(visualScope!=null&&visualLive(visualScope)){
@@ -577,7 +602,10 @@ public final class LocalFormAssistService extends AccessibilityService {
                         if(cachePendingAddress==null||!cachePendingAddress.equals(addressBefore)&&FormAssistPolicy.official(addressBefore,true)){
                             clearCacheSchedule();
                         }else if(scheduledReadPreflight(nodes,addressBefore,window,pack,captureNow)){
-                            if(captureNow<cacheReadNext)return;
+                            if(captureNow<cacheReadNext){
+                                holdNativeScheduledObservation(nodes,addressBefore,window,pack,captureNow);
+                                return;
+                            }
                             for(AccessibilityNodeInfo node:nodes)node.recycle();
                             nodes.clear();scanParents.clear();
                             root=freshScheduledRoot(window,captureNow);
@@ -2574,8 +2602,13 @@ public final class LocalFormAssistService extends AccessibilityService {
         int window=verifiedDocument.getWindowId(),key=java.util.Objects.hash(0x524f5753,verifiedAddress);
         for(NativeRowField f:rows)key=31*key+(f==null?0:f.key());
         long now=SystemClock.elapsedRealtime();fieldGeometrySeenThisScan=true;
-        boolean same=fieldGeometryWindow==window&&fieldGeometryPack==pack&&fieldGeometryMask==fillRequestedMask&&fieldGeometryKey==key;
-        if(!same){fieldGeometryWindow=window;fieldGeometryPack=pack;fieldGeometryMask=fillRequestedMask;fieldGeometryKey=key;fieldGeometrySince=now;return false;}
+        boolean same=FormAssistPolicy.nativeRowFreshPair(nativeGeometryScope(window,pack,verifiedAddress,verifiedDocument)
+            &&fieldGeometryKey==key,fieldGeometrySince,now);
+        if(!same){
+            fieldGeometryWindow=window;fieldGeometryPack=pack;fieldGeometryMask=fillRequestedMask;fieldGeometryKey=key;fieldGeometrySince=now;
+            fieldGeometryNative=true;fieldGeometryStage=stage;fieldGeometryAddress=verifiedAddress;fieldGeometryDocument=verifiedDocument.hashCode();
+            return false;
+        }
         SaleCheckpoint state=new SaleCheckpoint(this);
         return FormAssistPolicy.fieldGeometryStable(smart,verifyOnly,true,same,pack,stage,state.uncertain(pack)||state.observed(pack),
             approved(this,pack),fieldGeometrySince,now,expires);
@@ -3117,8 +3150,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         int window=verifiedDocument.getWindowId(),key=31*pair[0].key()+pair[1].key();
         long now=SystemClock.elapsedRealtime();
         fieldGeometrySeenThisScan=true;
-        boolean same=fieldGeometryWindow==window&&fieldGeometryPack==pack&&fieldGeometryMask==fillRequestedMask&&fieldGeometryKey==key;
-        if(!same){fieldGeometryWindow=window;fieldGeometryPack=pack;fieldGeometryMask=fillRequestedMask;fieldGeometryKey=key;fieldGeometrySince=now;return false;}
+        boolean same=!fieldGeometryNative&&fieldGeometryWindow==window&&fieldGeometryPack==pack&&fieldGeometryMask==fillRequestedMask&&fieldGeometryKey==key;
+        if(!same){clearFieldGeometry();fieldGeometryWindow=window;fieldGeometryPack=pack;fieldGeometryMask=fillRequestedMask;fieldGeometryKey=key;fieldGeometrySince=now;return false;}
         SaleCheckpoint checkpoint=new SaleCheckpoint(this);
         return FormAssistPolicy.fieldGeometryStable(smart,verifyOnly,true,same,pack,stage,checkpoint.uncertain(pack)||checkpoint.observed(pack),
             approved(this,pack),fieldGeometrySince,now,expires);
@@ -3158,6 +3191,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         List<AccessibilityNodeInfo> first=fieldMatches(nodes,0),second=fieldMatches(nodes,1),third=fieldMatches(nodes,2);
         NativeRowField[] rows=null;
         int rowMask=0,rowActionable=0;
+        boolean nativePairStable=false;
         if(smart&&(structuralMode||first.isEmpty()||second.isEmpty()||third.isEmpty())
                 &&(structuralMode||first.size()<=1&&second.size()<=1&&third.size()<=1)){
             formStructureProbe(nodes);
@@ -3172,14 +3206,14 @@ public final class LocalFormAssistService extends AccessibilityService {
                 }
                 boolean useRows=structuralMode||first.isEmpty()||second.isEmpty()||third.isEmpty()&&rows[2]!=null;
                 if(useRows){
-                    // Independently identified structural fields remain readable
-                    // when offscreen, but never writable. Refresh and reconstruct
-                    // the whole exact pair before reporting any readback or
-                    // advancing the staged fill request.
-                    if(!stableNativeRows(rows,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return;}
+                    // First independently refresh and reconstruct the exact set.
+                    // The first reading is useful as readback feedback; the
+                    // second matching observation is still mandatory for actions.
                     FormAssistPolicy.NativeLiveGate gate=nativeLiveGate(rows,nodes,pack);
                     if(gate!=FormAssistPolicy.NativeLiveGate.PASS){nativeLiveBlocked(pack,0,-1,gate);return;}
                     feedback.nativeLiveProbe(0,-1,gate,SystemClock.elapsedRealtime());
+                    nativePairStable=stableNativeRows(rows,pack);
+                    feedback.nativeRowPairProbe(nativePairStable,cacheFreshThisScan,false,SystemClock.elapsedRealtime());
                     for(int i=0;i<3;i++)if(rows[i]!=null){
                         rowMask|=1<<i;if(nativeRowVisible(rows[i]))rowActionable|=1<<i;
                     }
@@ -3227,6 +3261,12 @@ public final class LocalFormAssistService extends AccessibilityService {
             for(int j=0;j<i;j++)if(fields[j]!=null&&fields[i].equals(fields[j]))ambiguous|=(1<<i)|(1<<j);
         }
         feedback.formProbe(present,matching,occupied,ambiguous,fillRequestedMask,SystemClock.elapsedRealtime());
+        if(!FormAssistPolicy.nativeRowAdvanceAllowed(rowMask!=0,nativePairStable)){
+            // Fresh content is reported above without granting permission to
+            // reveal, write or enter the verified/complete state.
+            if((fillRequestedMask&~matching)!=0)recoverFormCache(pack);
+            note(AssistFeedback.Step.NATIVE_ROW_SECOND_WAIT);return;
+        }
         FormAssistPolicy.FillAction plan=FormAssistPolicy.fillPlan(present,matching,occupied,ambiguous,fillRequestedMask);
         if(plan==FormAssistPolicy.FillAction.OCCUPIED){finish(AssistFeedback.Step.OCCUPIED);return;}
         if(plan==FormAssistPolicy.FillAction.AMBIGUOUS){note(AssistFeedback.Step.FILL_AMBIGUOUS);return;}
@@ -3373,13 +3413,20 @@ public final class LocalFormAssistService extends AccessibilityService {
         stage=2;fillRequestedMask|=1<<i;
         Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,values[i]);
         note(i==0?AssistFeedback.Step.FILL_TITLE_REQUESTED:i==1?AssistFeedback.Step.FILL_DESCRIPTION_REQUESTED:AssistFeedback.Step.FILL_COPYRIGHT_REQUESTED);
-        if(!field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b)){
+        boolean accepted=field.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b);
+        if(!accepted){
             // Android's false result does not prove the request had no effect.
             // Preserve the requested bit; wait read-only, never replay the write.
             note(AssistFeedback.Step.FILL_ACTION_READBACK);
         }
-        // Act only once. A prompt fresh scan is read-only until the exact
-        // requested value is independently read back.
+        // Update the REQUEST count immediately, never the matching count from
+        // a dispatch. The next independent native read proves the actual text.
+        feedback.formProbe(present,matching,occupied,ambiguous,fillRequestedMask,SystemClock.elapsedRealtime());
+        feedback.nativeDispatchProbe(i,accepted,SystemClock.elapsedRealtime());
+        clearFieldGeometry();
+        // Prime the bounded fresh-cache pair for the NEW requested mask,
+        // instead of waiting until a stale/unstable tree reaches fillPlan.
+        if(rowUsed)recoverFormCache(pack);
         scheduleScan();
     }
     private static boolean inWebTree(AccessibilityNodeInfo node){

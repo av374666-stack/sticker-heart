@@ -326,4 +326,19 @@ public class AssistFeedbackTest {
         f.start(500,1000);
         assertFalse(f.description(501).contains("逐欄即時核驗"));
     }
+    @Test public void nativeFirstReadAndDispatchAreNotCompletedWrite(){
+        AssistFeedback f=new AssistFeedback();f.start(100,1000);
+        f.formProbe(7,1,0,0,2,200);
+        f.nativeDispatchProbe(1,true,201);
+        f.nativeRowPairProbe(false,true,false,202);
+        assertTrue(f.description(203).contains("實際相符 1/3；已請求 1"));
+        assertTrue(f.description(203).contains("最近寫入請求：說明；Android 回傳 接受；等待獨立讀回，不重送"));
+        assertTrue(f.description(203).contains("第二次核驗 等待；快取新讀 1"));
+        f.formProbe(7,3,0,0,2,300);
+        f.nativeRowPairProbe(false,false,true,301);
+        assertTrue(f.description(302).contains("實際相符 2/3"));
+        assertTrue(f.description(302).contains("同文件間隔保留 1；單次讀回不授權寫入"));
+        f.start(400,1000);
+        assertFalse(f.description(401).contains("最近寫入請求"));
+    }
 }
