@@ -154,12 +154,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="",uploadProbe="",treeProbe="",missingTreeProbe="";
-    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="",nativeForegroundProbe="",nativePostWriteProbe="";
+    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="",nativeForegroundProbe="",nativePostWriteProbe="",nativePreWriteProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";nativeForegroundProbe="";nativePostWriteProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";nativeForegroundProbe="";nativePostWriteProbe="";nativePreWriteProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -202,6 +202,17 @@ final class AssistFeedback {
     synchronized void nativeRowSequenceProbe(int proven,int actionable,long now){
         expire(now);if(active)probe+="\n逐欄安全續接：結構證明 "+Integer.bitCount(proven)+"/3；目前可操作 "
             +Integer.bitCount(actionable)+"/3；畫面外只核對或顯示，不寫入";
+    }
+    synchronized void clearNativeShellProbe(long now){expire(now);if(active)nativeShellProbe="";}
+    synchronized void nativeInitialRootProbe(boolean exists,boolean chrome,boolean sameWindow,boolean cacheDisabled,long now){
+        expire(now);
+        if(active)nativeForegroundProbe+="\n首次即時根：存在 "+(exists?1:0)+"；Chrome "+(chrome?1:0)
+            +"；同窗 "+(sameWindow?1:0)+"；停用快取 "+(cacheDisabled?1:0);
+    }
+    synchronized void nativePreWriteProbe(int phase,long now){
+        expire(now);
+        if(active)nativePreWriteProbe="\n首次寫入前安全續接："+(phase==0?"完整快照後恢復正常根讀取":phase==1?"同文件限次補讀":"等待同文件新讀")
+            +"；只補讀，不重送；仍需雙次獨立核驗";
     }
     synchronized void nativeShellProbe(int count,boolean complete,int documents,int matching,boolean address,int security,
             boolean panel,boolean blocked,long now){
@@ -344,8 +355,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}
