@@ -905,6 +905,20 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.postWriteResumeAllowed(true,true,false,true,false,1,1500,3000));
         assertTrue(FormAssistPolicy.postWriteResumeAllowed(true,true,false,true,false,3,1499,3000));
     }
+    @Test public void completedIndependentCaptureRestoresNormalRootInEitherDispatchPhase(){
+        for(int flags=0;flags<8;flags++)
+            assertEquals(flags==7,FormAssistPolicy.nativeCaptureRestoreNeeded((flags&1)!=0,(flags&2)!=0,(flags&4)!=0));
+    }
+    @Test public void preWriteRootRetryIsScopedReadOnlyAndSingleUse(){
+        for(int flags=0;flags<64;flags++)
+            assertEquals(flags==41,FormAssistPolicy.preWriteRootRetryAllowed((flags&1)!=0,(flags&2)!=0,0,0,0,
+                (flags&8)!=0,(flags&4)!=0,(flags&16)!=0,(flags&32)!=0,100,3000));
+        assertTrue(FormAssistPolicy.preWriteRootRetryAllowed(true,false,2,2,0,true,false,false,true,100,3000));
+        assertFalse(FormAssistPolicy.preWriteRootRetryAllowed(true,false,0,2,1,true,false,false,true,100,3000));
+        assertFalse(FormAssistPolicy.preWriteRootRetryAllowed(true,false,0,1,0,true,false,false,true,100,3000));
+        assertFalse(FormAssistPolicy.preWriteRootRetryAllowed(true,false,-1,0,0,true,false,false,true,100,3000));
+        assertFalse(FormAssistPolicy.preWriteRootRetryAllowed(true,false,0,0,0,true,false,false,true,1500,3000));
+    }
     @Test public void changedNativeRootRequiresFreshExactShellAndExclusiveForeground(){
         for(int flags=0;flags<16;flags++)
             assertEquals(flags==15,FormAssistPolicy.nativeRootReplacementAllowed((flags&1)!=0,(flags&2)!=0,

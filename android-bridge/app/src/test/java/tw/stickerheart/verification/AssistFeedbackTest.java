@@ -370,6 +370,19 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("寫後安全讀回"));
     }
+    @Test public void initialRootFailureCannotShowOldShellAndPreWriteRetryDoesNotClaimWrite(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.nativeShellProbe(36,true,1,1,true,1,false,false,200);
+        f.clearNativeShellProbe(201);
+        f.nativeForegroundProbe(false,false,false,false,false,false,201);
+        f.nativeInitialRootProbe(true,false,false,false,201);
+        f.nativePreWriteProbe(1,202);
+        assertFalse(f.description(203).contains("即時原生外框"));
+        assertTrue(f.description(203).contains("首次即時根：存在 1；Chrome 0；同窗 0；停用快取 0"));
+        assertTrue(f.description(203).contains("同文件限次補讀；只補讀，不重送；仍需雙次獨立核驗"));
+        f.start(300,10000);
+        assertFalse(f.description(301).contains("首次寫入前安全續接"));
+    }
     @Test public void nativeShellDiagnosticsExposeOnlyEvidenceFlags(){
         AssistFeedback f=new AssistFeedback();
         f.start(100,1000);

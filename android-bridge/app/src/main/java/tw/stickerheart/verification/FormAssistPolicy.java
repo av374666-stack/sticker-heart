@@ -259,6 +259,16 @@ final class FormAssistPolicy {
             &&expectedAddress.equals(currentAddress)&&!panelOrMenu&&(security&2)==0
             &&official(currentAddress,(security&1)!=0||sameScanPanel)&&now>=0&&now<expires;
     }
+    // Used only after the fully traversed fresh form snapshot is verified.
+    // Cache mode is not itself foreground or write authority.
+    static boolean nativeCaptureRestoreNeeded(boolean api33,boolean disabled,boolean fresh){
+        return api33&&disabled&&fresh;
+    }
+    static boolean preWriteRootRetryAllowed(boolean smart,boolean verifyOnly,int pack,int stage,int requested,
+            boolean approved,boolean uncertain,boolean alreadyUsed,boolean scoped,long now,long expires){
+        return smart&&!verifyOnly&&validPack(pack)&&(stage==0||stage==2)&&requested==0
+            &&approved&&!uncertain&&!alreadyUsed&&scoped&&now>=0&&now<expires&&expires-now>1500;
+    }
     static boolean nativeLiveRetryAllowed(NativeLiveGate gate){
         return gate!=null&&gate!=NativeLiveGate.PASS&&gate!=NativeLiveGate.AUTHORIZATION;
     }

@@ -177,7 +177,41 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int cachePendingPhase,cachePendingWindow=-1,cachePendingMode,cachePendingReads;
     private long cacheReadNext,cacheReadDeadline,cacheCaptureDeadline;
     private boolean cacheDisabledThisScan,cacheFreshThisScan;
-    private void clearCacheSchedule(){cachePendingPhase=0;cachePendingWindow=-1;cachePendingMode=0;cachePendingReads=0;cachePendingForm=false;cachePendingAddress=null;cacheReadNext=0;cacheReadDeadline=0;}
+    // One extra normal-cache read-only pair per pack, before any dispatch.
+    // Its retained document is identity evidence only; never reuse its text.
+    private int preWriteRootRetryMask;
+    private AccessibilityNodeInfo preWriteRetryDocument;
+    private void clearCacheSchedule(){
+        cachePendingPhase=0;cachePendingWindow=-1;cachePendingMode=0;cachePendingReads=0;cachePendingForm=false;cachePendingAddress=null;cacheReadNext=0;cacheReadDeadline=0;
+        if(preWriteRetryDocument!=null){preWriteRetryDocument.recycle();preWriteRetryDocument=null;}
+    }
+    private boolean preWriteRetryDocumentMatches(List<AccessibilityNodeInfo> nodes,int window){
+        if(preWriteRetryDocument==null)return true;
+        AccessibilityNodeInfo web=uniqueWebView(nodes);
+        return web!=null&&web.getWindowId()==window&&preWriteRetryDocument.equals(web);
+    }
+    private boolean schedulePreWriteRootRetry(int pack){
+        if(Build.VERSION.SDK_INT<33||verifiedDocument==null||verifiedAddress==null)return false;
+        long now=SystemClock.elapsedRealtime();
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        int bit=FormAssistPolicy.formReadbackBit(pack,0);
+        if(!FormAssistPolicy.preWriteRootRetryAllowed(smart,verifyOnly,pack,stage,fillRequestedMask,
+                pending==pack&&approved(this,pack),checkpoint.uncertain(pack)||checkpoint.observed(pack),
+                (preWriteRootRetryMask&bit)!=0,verifiedDocument.getWindowId()>=0,now,expires))return false;
+        // Do not retry on the just-failed root or send any input. A later
+        // normal active-window scan must prove the same exact WebView before
+        // AND after the cache refresh. No deadline or requested bit changes.
+        preWriteRootRetryMask|=bit;
+        clearCacheSchedule();
+        preWriteRetryDocument=AccessibilityNodeInfo.obtain(verifiedDocument);
+        cachePendingForm=true;cachePendingPhase=bit;cachePendingWindow=verifiedDocument.getWindowId();
+        cachePendingMode=1;cachePendingReads=2;cachePendingAddress=verifiedAddress;
+        cacheReadNext=now+1500;
+        cacheReadDeadline=Math.min(expires,now+FormAssistPolicy.formCacheReadWindow(true));
+        feedback.nativePreWriteProbe(1,SystemClock.elapsedRealtime());
+        note(AssistFeedback.Step.FORM_CACHE_RECHECK);
+        return true;
+    }
     private void restoreCaptureCache(){
         if(cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33){
             try{setCacheEnabled(true);}catch(RuntimeException ignored){}
@@ -297,7 +331,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void resetTlsSession(){
         clearVisualScope();visualAttempted=false;visualAttempts=0;visualRetryAddress=null;visualRetryWindow=-1;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
-        clearPostWriteScope();
+        clearPostWriteScope();preWriteRootRetryMask=0;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;missingTreeFirstMask=0;missingTreeSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
         homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
@@ -461,7 +495,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             proofMatches=tlsProof.matches(address,window,pack,navigationStage,stage,
                 web!=null&&tlsWebView!=null&&tlsWebView.equals(web),now);
         }
-        return FormAssistPolicy.cacheReadPreflight(cachePendingAddress,address,tlsProof!=null,
+        return preWriteRetryDocumentMatches(nodes,window)&&FormAssistPolicy.cacheReadPreflight(cachePendingAddress,address,tlsProof!=null,
             proofMatches,(security&1)!=0,(security&2)!=0);
     }
     private AccessibilityNodeInfo freshScheduledRoot(int window,long now){
@@ -718,6 +752,10 @@ public final class LocalFormAssistService extends AccessibilityService {
                     if(addressBefore!=null&&scheduledReadInScope(pack,window,captureNow)){
                         if(cachePendingAddress==null||!cachePendingAddress.equals(addressBefore)&&FormAssistPolicy.official(addressBefore,true)){
                             clearCacheSchedule();
+                        }else if(!preWriteRetryDocumentMatches(nodes,window)){
+                            // A replacement document cannot use this extra
+                            // read-only schedule, even at the identical URL.
+                            clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return;
                         }else if(scheduledReadPreflight(nodes,addressBefore,window,pack,captureNow)){
                             if(captureNow<cacheReadNext){
                                 holdNativeScheduledObservation(nodes,addressBefore,window,pack,captureNow);
@@ -733,7 +771,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                                 root=retryMissingFormTree(window,pack,nodes);
                                 if(root==null)return;
                             }
-                            if(!addressBefore.equals(chromeAddress(nodes))){
+                            if(!addressBefore.equals(chromeAddress(nodes))||!preWriteRetryDocumentMatches(nodes,window)){
                                 clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return;
                             }
                         }
@@ -2981,9 +3019,14 @@ public final class LocalFormAssistService extends AccessibilityService {
         Rect snapshotBounds=new Rect();verifiedDocument.getBoundsInScreen(snapshotBounds);
         long deadline=Math.min(expires,SystemClock.elapsedRealtime()+4500);
         AccessibilityNodeInfo root=null,active=null;
-        boolean firstWindow=false,activePresent=false,activeWindow=false,sameRoot=false,secondShell=false,exclusiveWindow=false;
+        boolean firstPresent=false,firstChrome=false,firstWindow=false,activePresent=false,activeWindow=false,sameRoot=false,secondShell=false,exclusiveWindow=false;
+        // A root failure must not display the previous successful shell as if
+        // it belonged to this attempt.
+        feedback.clearNativeShellProbe(SystemClock.elapsedRealtime());
         try{
             root=currentNativeRoot();
+            firstPresent=root!=null;
+            firstChrome=firstPresent&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));
             firstWindow=sameNativeChromeWindow(root,window);
             if(!firstWindow)return FormAssistPolicy.NativeLiveGate.ROOT;
             FormAssistPolicy.NativeLiveGate gate=readNativeRowShell(root,window,snapshotBounds,deadline);
@@ -3012,6 +3055,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         finally{
             feedback.nativeForegroundProbe(firstWindow,activePresent,activeWindow,sameRoot,secondShell,exclusiveWindow,
                     SystemClock.elapsedRealtime());
+            feedback.nativeInitialRootProbe(firstPresent,firstChrome,firstWindow,cacheDisabledThisScan,SystemClock.elapsedRealtime());
             if(active!=null&&active!=root)active.recycle();
             if(root!=null)root.recycle();
         }
@@ -3019,13 +3063,16 @@ public final class LocalFormAssistService extends AccessibilityService {
     private FormAssistPolicy.NativeLiveGate nativeLiveGate(NativeRowField[] rows,List<AccessibilityNodeInfo> nodes,int pack){
         // Cache-independent full capture is already complete at this point.
         // Restore normal Android root retrieval before independent live reproof
-        // following a dispatch. Retain the fresh-capture flag, and still refresh
-        // every row, verify the exact shell twice and check the foreground.
-        if(Build.VERSION.SDK_INT>=33&&cacheDisabledThisScan&&cacheFreshThisScan&&postWriteScope(pack)){
+        // on BOTH sides of the first dispatch. The initial full capture has
+        // already completed with cache disabled. Restoration does not turn
+        // an incomplete tree, stale row or mismatched root into evidence.
+        if(Build.VERSION.SDK_INT>=33&&FormAssistPolicy.nativeCaptureRestoreNeeded(true,cacheDisabledThisScan,cacheFreshThisScan)){
             try{
                 if(!setCacheEnabled(true))return FormAssistPolicy.NativeLiveGate.ROOT;
                 cacheDisabledThisScan=false;
-                feedback.nativePostWriteProbe(2,postWriteMask,postWriteInterrupted,postWriteResumeUsed,SystemClock.elapsedRealtime());
+                if(postWriteScope(pack))
+                    feedback.nativePostWriteProbe(2,postWriteMask,postWriteInterrupted,postWriteResumeUsed,SystemClock.elapsedRealtime());
+                else if(fillRequestedMask==0)feedback.nativePreWriteProbe(0,SystemClock.elapsedRealtime());
             }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.ROOT;}
         }
         FormAssistPolicy.NativeLiveGate gate=freshNativeRowSurface();
@@ -3053,6 +3100,16 @@ public final class LocalFormAssistService extends AccessibilityService {
                     &&cachePendingWindow==verifiedDocument.getWindowId())clearCacheSchedule();
             feedback.nativePostWriteProbe(1,postWriteMask,true,postWriteResumeUsed,SystemClock.elapsedRealtime());
             note(AssistFeedback.Step.WINDOW_TRANSITION);return;
+        }
+        // Pre-dispatch root interruption is not a failed text write. Schedule
+        // at most one delayed normal-cache pair tied to this exact document.
+        // Subsequent failures must wait for a full new foreground scan.
+        if(gate==FormAssistPolicy.NativeLiveGate.ROOT&&fillRequestedMask==0){
+            if(schedulePreWriteRootRetry(pack))return;
+            if(preWriteRetryDocument!=null&&cachePendingReads>0&&SystemClock.elapsedRealtime()<cacheReadDeadline){
+                feedback.nativePreWriteProbe(2,SystemClock.elapsedRealtime());
+                note(AssistFeedback.Step.WINDOW_TRANSITION);return;
+            }
         }
         // A stale snapshot is never a write permit. Consume only the existing
         // bounded read-only recovery budget for this pack/requested mask.
