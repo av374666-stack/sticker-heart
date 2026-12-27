@@ -445,6 +445,8 @@ public final class LocalFormAssistService extends AccessibilityService {
      * The fresh root must pass the same origin, TLS, row and foreground gates.
      * No readback/command/deadline is inferred from the incomplete capture. */
     private AccessibilityNodeInfo retryMissingFormTree(int window,int pack,ArrayList<AccessibilityNodeInfo> nodes){
+        // Keep the API check at the call site as well as the policy gate.
+        if(Build.VERSION.SDK_INT<33)return null;
         int phase=FormAssistPolicy.formReadbackBit(pack,fillRequestedMask);
         int attempt=(missingTreeFirstMask&phase)==0?0:(missingTreeSecondMask&phase)==0?1:2;
         long now=SystemClock.elapsedRealtime();
