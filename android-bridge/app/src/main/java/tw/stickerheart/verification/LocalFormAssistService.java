@@ -3066,7 +3066,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         // on BOTH sides of the first dispatch. The initial full capture has
         // already completed with cache disabled. Restoration does not turn
         // an incomplete tree, stale row or mismatched root into evidence.
-        if(FormAssistPolicy.nativeCaptureRestoreNeeded(Build.VERSION.SDK_INT>=33,cacheDisabledThisScan,cacheFreshThisScan)){
+        if(Build.VERSION.SDK_INT>=33&&FormAssistPolicy.nativeCaptureRestoreNeeded(true,cacheDisabledThisScan,cacheFreshThisScan)){
             try{
                 if(!setCacheEnabled(true))return FormAssistPolicy.NativeLiveGate.ROOT;
                 cacheDisabledThisScan=false;
