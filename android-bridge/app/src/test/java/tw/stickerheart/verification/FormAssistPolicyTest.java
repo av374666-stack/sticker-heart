@@ -859,4 +859,25 @@ public class FormAssistPolicyTest {
         assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,1,0,0,2));
         assertEquals(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,FormAssistPolicy.fillPlan(7,3,0,0,2));
     }
+    @Test public void line400RecoveryRequiresExactNativeHostAndTerminalErrorBeforeAnyWrite(){
+        assertTrue(FormAssistPolicy.lineBadRequestMarker("400 錯誤請求"));
+        assertTrue(FormAssistPolicy.lineBadRequestMarker("400 Bad Request"));
+        assertFalse(FormAssistPolicy.lineBadRequestMarker("500 Bad Request"));
+        assertFalse(FormAssistPolicy.lineBadRequestMarker("400"));
+        assertTrue(FormAssistPolicy.lineBadRequestShape(1,0,0,false,0));
+        assertTrue(FormAssistPolicy.lineBadRequestShape(0,1,1,true,0));
+        assertFalse(FormAssistPolicy.lineBadRequestShape(0,1,1,false,0));
+        assertFalse(FormAssistPolicy.lineBadRequestShape(1,0,0,false,1));
+        assertFalse(FormAssistPolicy.lineBadRequestShape(3,0,0,false,0));
+        assertTrue(FormAssistPolicy.line400RetryAllowed(true,false,true,0,0,0,0,0,false,false,false,true,true,true,true,false,true,100,1600,300000));
+        assertFalse(FormAssistPolicy.line400RetryAllowed(true,false,true,0,0,0,0,0,false,true,false,true,true,true,true,false,true,100,1600,300000));
+        assertFalse(FormAssistPolicy.line400RetryAllowed(true,false,true,0,0,0,0,1,false,false,false,true,true,true,true,false,true,100,1600,300000));
+        assertFalse(FormAssistPolicy.line400RetryAllowed(true,false,true,0,0,0,0,0,false,false,false,true,false,true,true,false,true,100,1600,300000));
+        assertFalse(FormAssistPolicy.line400RetryAllowed(true,false,true,0,0,0,0,0,false,false,false,true,true,true,true,true,true,100,1600,300000));
+        assertFalse(FormAssistPolicy.line400RetryAllowed(true,false,true,0,0,0,0,0,false,false,false,true,true,true,true,false,true,100,1600,1600));
+        assertFalse(FormAssistPolicy.lineLoginRedirect("cess.line.me"));
+        assertTrue(FormAssistPolicy.line400RetrySettling(true,100,200,300000));
+        assertFalse(FormAssistPolicy.line400RetrySettling(true,100,5100,300000));
+        assertFalse(FormAssistPolicy.line400RetrySettling(false,100,200,300000));
+    }
 }

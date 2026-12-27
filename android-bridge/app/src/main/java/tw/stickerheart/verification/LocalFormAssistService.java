@@ -139,6 +139,12 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int homeWindow=-1,homePack=-1;
     private long homeSince;
     private void clearHomeObservation(){homeWindow=-1;homePack=-1;homeSince=0;homeAddress=null;}
+    // One additional *fixed manager* request per fresh smart arm after an
+    // independently observed 400. Never retain/restore OAuth URL parameters.
+    private boolean login400RetryUsed,login400SeenThisScan;
+    private int login400Window=-1,login400Pack=-1,login400Document;
+    private long login400Since,login400RequestedAt;
+    private void clearLogin400Observation(){login400Window=-1;login400Pack=-1;login400Document=0;login400Since=0;}
     private int directChooserWindow=-1,directChooserPhase=-1;
     private long directChooserSince,directChooserGuardUntil;
     private boolean directChooserSeenThisScan;
@@ -247,6 +253,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
         homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
+        login400RetryUsed=false;login400RequestedAt=0;clearLogin400Observation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
         formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();uploadReadback.reset();pickerEntryUncertain=false;
         restoreNormalTree();
@@ -553,7 +560,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1)){
             // A foreground change must break an incomplete two-read observation.
-            uploadReadback.reset();clearHomeObservation();clearFieldGeometry();return;
+            uploadReadback.reset();clearHomeObservation();clearFieldGeometry();clearLogin400Observation();return;
         }
         if(visualInFlight){
             if(visualScope!=null&&visualLive(visualScope)){
@@ -561,7 +568,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 visualInterrupted(visualScope);
             }else visualFailed();
         }
-        busy=true;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;uploadReadbackSeenThisScan=false;
+        busy=true;login400SeenThisScan=false;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;uploadReadbackSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -627,6 +634,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             String address=chromeAddress(nodes);
             long now=SystemClock.elapsedRealtime();
+            if(recoverLogin400(root,nodes,address,pack,now))return;
             // Never interact with LINE's login page. A single owner-completed
             // login may recover navigation-only steps (New/type chooser), but
             // never a dispatched write, saved draft edit or upload/picker step.
@@ -765,13 +773,110 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!login400SeenThisScan)clearLogin400Observation();restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A launcher can restore an unrelated Google Ads/search tab instead of
      * the official LINE tab (observed on device 200120). No foreign page is
      * ever clicked, filled or read for content; open the fixed official entry
      * once in a separate tab, before any official action, only after two
      * matching native foreground URL observations in this original consent. */
+    private static final class Login400Surface {
+        final AccessibilityNodeInfo document;
+        Login400Surface(AccessibilityNodeInfo doc){document=doc;}
+    }
+    private Login400Surface login400Surface(List<AccessibilityNodeInfo> nodes){
+        AccessibilityNodeInfo web=uniqueWebView(nodes);
+        if(web==null)return null;
+        int combined=0,codes=0,words=0,editable=0;
+        AccessibilityNodeInfo code=null,word=null;
+        for(AccessibilityNodeInfo n:nodes)if(snapshotWithin(n,web)){
+            // Never read login input values. An editable/password role is a
+            // login/form, not an unambiguous terminal error surface.
+            if(n.isPassword()||n.isEditable()||textInputRole(n)){editable++;continue;}
+            if(!readable(n)||!FormAssistPolicy.CHROME.equals(value(n.getPackageName())))continue;
+            String t=value(n.getText()),d=value(n.getContentDescription());
+            if(FormAssistPolicy.lineBadRequestMarker(t)||FormAssistPolicy.lineBadRequestMarker(d))combined++;
+            if("400".equals(FormAssistPolicy.markerText(t))||"400".equals(FormAssistPolicy.markerText(d))){codes++;code=n;}
+            if(FormAssistPolicy.lineBadRequestWords(t)||FormAssistPolicy.lineBadRequestWords(d)){words++;word=n;}
+        }
+        AccessibilityNodeInfo parent=code==null?null:scanParents.get(code);
+        boolean sameParent=parent!=null&&word!=null&&parent.equals(scanParents.get(word))&&snapshotWithin(parent,web)&&!code.equals(word);
+        return FormAssistPolicy.lineBadRequestShape(combined,codes,words,sameParent,editable)?new Login400Surface(web):null;
+    }
+    private boolean freshLogin400(AccessibilityNodeInfo prior,AccessibilityNodeInfo document,String address,int window){
+        AccessibilityNodeInfo foreground=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        if(foreground==null)return false;
+        if(!foreground.equals(prior)||foreground.getWindowId()!=window){foreground.recycle();return false;}
+        ArrayList<AccessibilityNodeInfo> fresh=new ArrayList<>();
+        try{
+            scanParents.clear();truncated=false;collect(foreground,fresh,0,null);
+            if(truncated||fresh.size()>=captureNodeLimit)return false;
+            String current=chromeAddress(fresh);
+            Login400Surface error=login400Surface(fresh);
+            return address!=null&&address.equals(current)&&FormAssistPolicy.lineLoginRedirect(current)
+                &&(nativeSecurityFlags(fresh)&2)==0&&error!=null&&document.equals(error.document)
+                &&error.document.getWindowId()==window;
+        }finally{for(AccessibilityNodeInfo n:fresh)n.recycle();scanParents.clear();}
+    }
+    private boolean recoverLogin400(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> nodes,String address,int pack,long now){
+        boolean exactHost=FormAssistPolicy.lineLoginRedirect(address);
+        // Only this explicitly armed pre-entry path or an exact login host
+        // merits inspecting terminal error markers. Never authorize an
+        // unknown/truncated host from text, logo or screenshot evidence.
+        if(!exactHost&&!directManagerRequested)return false;
+        Login400Surface error=login400Surface(nodes);
+        if(error==null)return false;
+        clearHomeObservation();homeEntryClosed=true;googleEntryClosed=true;
+        resetTlsProof();clearNavigationObservation();
+        if(!exactHost||(nativeSecurityFlags(nodes)&2)!=0){
+            finish(AssistFeedback.Step.LINE_LOGIN_400_UNVERIFIED);return true;
+        }
+        if(login400RetryUsed){
+            if(FormAssistPolicy.line400RetrySettling(true,login400RequestedAt,now,expires))
+                note(AssistFeedback.Step.LINE_LOGIN_400_RETRY);
+            else finish(AssistFeedback.Step.LINE_LOGIN_400_STOP);
+            return true;
+        }
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!smart||verifyOnly||!directManagerRequested||navigationStage!=0||stage!=0||fillRequestedMask!=0
+                ||batchNeedsManager||state.selected()!=pack||state.uncertain(pack)||state.observed(pack)||!approved(this,pack)){
+            finish(AssistFeedback.Step.LINE_LOGIN_400_STOP);return true;
+        }
+        int window=root.getWindowId(),doc=error.document.hashCode();
+        AccessibilityNodeInfo foreground=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        boolean active=foreground!=null&&foreground.equals(root)&&foreground.getWindowId()==window&&error.document.getWindowId()==window;
+        if(foreground!=null)foreground.recycle();
+        if(!active){clearLogin400Observation();note(AssistFeedback.Step.LINE_LOGIN_400_WAIT);return true;}
+        login400SeenThisScan=true;
+        boolean same=login400Window==window&&login400Pack==pack&&login400Document==doc&&now>=login400Since&&now-login400Since<=10000;
+        if(!same){login400Window=window;login400Pack=pack;login400Document=doc;login400Since=now;note(AssistFeedback.Step.LINE_LOGIN_400_WAIT);return true;}
+        if(!FormAssistPolicy.line400RetryAllowed(smart,verifyOnly,directManagerRequested,pack,state.selected(),navigationStage,stage,fillRequestedMask,
+                batchNeedsManager,false,state.uncertain(pack)||state.observed(pack),approved(this,pack),true,true,active,false,
+                true,login400Since,now,expires)){note(AssistFeedback.Step.LINE_LOGIN_400_WAIT);return true;}
+        long deadline=expires;
+        if(!freshLogin400(root,error.document,address,window)||pending!=pack||expires!=deadline){
+            clearLogin400Observation();note(AssistFeedback.Step.LINE_LOGIN_400_WAIT);return true;
+        }
+        state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.line400RetryAllowed(smart,verifyOnly,directManagerRequested,pack,state.selected(),navigationStage,stage,fillRequestedMask,
+                batchNeedsManager,login400RetryUsed,state.uncertain(pack)||state.observed(pack),approved(this,pack),true,true,true,false,
+                true,login400Since,SystemClock.elapsedRealtime(),expires)){
+            finish(AssistFeedback.Step.LINE_LOGIN_400_STOP);return true;
+        }
+        // Consume before dispatch; never repeat a failed or uncertain launch.
+        // Fixed public manager URL, no query/fragment, no copied OAuth state,
+        // no click on the error page, no credential handling; retain the
+        // manager gate and the original consent deadline.
+        login400RetryUsed=true;login400RequestedAt=SystemClock.elapsedRealtime();clearLogin400Observation();
+        lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;restoreNormalTree();
+        try{
+            android.content.Intent entry=MainActivity.directManagerIntent().addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(entry);
+            note(AssistFeedback.Step.LINE_LOGIN_400_RETRY);
+            scheduleScan();
+        }catch(RuntimeException ignored){finish(AssistFeedback.Step.LINE_LOGIN_400_STOP);}
+        return true;
+    }
     private boolean recoverGoogleLanding(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> nodes,
             String address,int pack,long now){
         if(!FormAssistPolicy.googleLandingAddress(address)){
@@ -809,11 +914,11 @@ public final class LocalFormAssistService extends AccessibilityService {
                 approved(this,pack),same,homeAddress,address,homeSince,SystemClock.elapsedRealtime(),expires))return false;
         // Consume BEFORE dispatch. Never replace, close, click or submit the
         // foreign tab. Chrome alone may choose how to honor the new-tab hint.
-        homeEntryClosed=true;googleEntryClosed=true;homeEntryDispatched=true;clearHomeObservation();
+        homeEntryClosed=true;googleEntryClosed=true;homeEntryDispatched=true;directManagerRequested=true;clearHomeObservation();
         restoreNormalTree();
         try{
             android.content.Intent entry=new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse(FormAssistPolicy.OFFICIAL_ENTRY))
+                    android.net.Uri.parse(FormAssistPolicy.MANAGER_ENTRY))
                 .setPackage(FormAssistPolicy.CHROME)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 .putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB,true);
@@ -886,11 +991,11 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         // Consume BEFORE attempting the Android intent; even a launch failure
         // cannot repeat or extend the user's original authorization.
-        homeEntryClosed=true;googleEntryClosed=true;homeEntryDispatched=true;clearHomeObservation();
+        homeEntryClosed=true;googleEntryClosed=true;homeEntryDispatched=true;directManagerRequested=true;clearHomeObservation();
         restoreNormalTree();
         try{
             android.content.Intent entry=new android.content.Intent(android.content.Intent.ACTION_VIEW,
-                    android.net.Uri.parse(FormAssistPolicy.OFFICIAL_ENTRY))
+                    android.net.Uri.parse(FormAssistPolicy.MANAGER_ENTRY))
                 .setPackage(FormAssistPolicy.CHROME)
                 .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(entry);

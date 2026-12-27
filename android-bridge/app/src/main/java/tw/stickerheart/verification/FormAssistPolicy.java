@@ -184,6 +184,35 @@ final class FormAssistPolicy {
                 &&u.getRawUserInfo()==null&&u.getPort()==-1;
         }catch(Exception e){return false;}
     }
+    // Exact, stop-only login error markers. A clipped host is NEVER repaired
+    // from the visible logo or error. No login URL parameters are replayed.
+    static boolean lineBadRequestMarker(String raw){
+        String label=markerText(raw);
+        return label.equals("400 錯誤請求")||label.equals("400 bad request")
+            ||label.equals("400 錯誤的請求")||label.equals("400 bad request.");
+    }
+    static boolean lineBadRequestWords(String raw){
+        String label=markerText(raw);
+        return label.equals("錯誤請求")||label.equals("錯誤的請求")||label.equals("bad request");
+    }
+    static boolean lineBadRequestShape(int combined,int codes,int words,boolean sameParent,int editable){
+        return editable==0&&((combined==1||combined==2)||(combined==0&&codes==1&&words==1&&sameParent));
+    }
+    /** Navigation-only recovery from an exact native LINE login host with a
+     * bounded explicit 400 screen, within the ORIGINAL confirmed smart arm.
+     * No login interaction or credential read; the only destination is the
+     * fixed HTTPS manager entry, whose own origin/surface must be re-proved. */
+    static boolean line400RetryAllowed(boolean smart,boolean verifyOnly,boolean direct,int pack,int selected,
+            int navigation,int stage,int written,boolean batchNeedsManager,boolean used,boolean uncertain,
+            boolean approved,boolean exactLoginHost,boolean error,boolean foreground,boolean negative,
+            boolean sameScope,long first,long now,long expires){
+        return smart&&!verifyOnly&&direct&&validPack(pack)&&pack==selected&&navigation==0&&stage==0&&written==0
+            &&!batchNeedsManager&&!used&&!uncertain&&approved&&exactLoginHost&&error&&foreground&&!negative
+            &&sameScope&&first>=0&&now>=first&&now-first>=1500&&now-first<=10000&&now<expires;
+    }
+    static boolean line400RetrySettling(boolean used,long dispatched,long now,long expires){
+        return used&&dispatched>=0&&now>=dispatched&&now-dispatched<5000&&now<expires;
+    }
     // A native URL-bar accessibility description can expose the full HTTPS value
     // when its displayed text elides only the scheme. Never repair a truncated host.
     static String originAddress(String text,String description){
