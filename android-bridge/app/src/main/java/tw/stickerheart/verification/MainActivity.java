@@ -297,7 +297,7 @@ public class MainActivity extends FragmentActivity {
         if(connection!=AssistConnectionState.READY){
             new android.app.AlertDialog.Builder(this)
                 .setTitle("一次啟用本機輔助")
-                .setMessage("開啟 StickerBridge 本機填表輔助後返回本頁。僅在您啟動指定任務後，五分鐘內辨識 Chrome 官方頁及系統選檔畫面；不讀取密碼、不傳送畫面、不自動送審。智慧模式於已核驗官方管理頁時可限次在手機內辨識畫面，畫面不儲存。")
+                .setMessage("開啟 StickerBridge 本機填表輔助後返回本頁。僅在您確認指定任務後，單套五分鐘、連續批次十五分鐘內辨識 Chrome 官方頁及系統選檔畫面；不讀取密碼、不傳送畫面、不自動送審。智慧模式於已核驗官方管理頁時可限次在手機內辨識畫面，畫面不儲存。")
                 .setNegativeButton("取消",null)
                 .setPositiveButton("開啟權限設定",(d,w)->{
                     // Resume only the selection dialog on return, never an armed action.
@@ -343,7 +343,7 @@ public class MainActivity extends FragmentActivity {
             detail.append("\n").append(FormAssistPolicy.SERIES[i]).append(" ").append(FormAssistPolicy.COUNTS[i]).append(" 張\n")
                 .append(FormAssistPolicy.TITLES[i]).append("\n").append(FormAssistPolicy.DESCRIPTIONS[i]);
         detail.append("\n\n").append(FormAssistPolicy.COPYRIGHT)
-            .append("；建議售價 NT$42 起。這是新的五分鐘明確授權，不延長先前授權。")
+            .append("；建議售價 NT$42 起。這是新的十五分鐘明確批次授權，不延長先前授權或 ZIP 有效期。")
             .append("待核對系列不會重選 ZIP、修改或送審。僅在官方管理頁核對後接續新增系列；")
             .append("新系列仍由您本人核對內容、儲存並確認送審。不代填登入資料或接受條款。")
             .append("僅在已核驗的官方管理頁節點不足時，限次以手機內影像辨識唯一新增，不保存或傳送影像。")
@@ -371,7 +371,7 @@ public class MainActivity extends FragmentActivity {
         }
         new android.app.AlertDialog.Builder(this)
             .setTitle("連續智慧販售｜"+Integer.bitCount(requested)+" 套 "+total+" 張")
-            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次五分鐘授權內依序輔助。本次啟動會限一次直接請求 Chrome 開啟 LINE 官方管理頁（新分頁提示），不點擊廣告、不關閉舊分頁。僅在獨立核驗官方頁後操作；如 LINE 要求登入，只有本人可確認。僅當官方管理頁節點不足時，限次以本機影像辨識唯一新增按鍵；不保存或傳送影像。不代填登入資料。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套；完整張數提示不等於送審。不代您接受條款或送審；中斷即保留進度。")
+            .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次十五分鐘明確批次授權內依序輔助，不延長既有 ZIP 有效期或自動續期。本次啟動會限一次直接請求 Chrome 開啟 LINE 官方管理頁（新分頁提示），不點擊廣告、不關閉舊分頁。僅在獨立核驗官方頁後操作；如 LINE 要求登入，只有本人可確認。僅當官方管理頁節點不足時，限次以本機影像辨識唯一新增按鍵；不保存或傳送影像。不代填登入資料。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套；完整張數提示不等於送審。不代您接受條款或送審；中斷即保留進度。")
             .setPositiveButton("啟動連續智慧販售",(d,w)->{
                 if(!assistEnabled()||!LocalFormAssistService.armBatch(this,requested,first)){
                     status.setText("連續輔助未啟動；核准或連線狀態已變更，原資料保留");

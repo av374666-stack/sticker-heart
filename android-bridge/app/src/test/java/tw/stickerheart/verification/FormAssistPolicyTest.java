@@ -919,6 +919,15 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.preWriteRootRetryAllowed(true,false,-1,0,0,true,false,false,true,100,3000));
         assertFalse(FormAssistPolicy.preWriteRootRetryAllowed(true,false,0,0,0,true,false,false,true,1500,3000));
     }
+    @Test public void scopedWindowRootRequiresFreshExclusiveForegroundMetadata(){
+        for(int flags=0;flags<32;flags++)
+            assertEquals(flags==31,FormAssistPolicy.scopedNativeWindowRootAllowed(1,(flags&1)!=0,(flags&2)!=0,
+                (flags&4)!=0,(flags&8)!=0,(flags&16)!=0,0,0,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeWindowRootAllowed(2,true,true,true,true,true,0,0,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeWindowRootAllowed(1,true,true,true,true,true,1,0,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeWindowRootAllowed(1,true,true,true,true,true,0,1,100,200));
+        assertFalse(FormAssistPolicy.scopedNativeWindowRootAllowed(1,true,true,true,true,true,0,0,200,200));
+    }
     @Test public void changedNativeRootRequiresFreshExactShellAndExclusiveForeground(){
         for(int flags=0;flags<16;flags++)
             assertEquals(flags==15,FormAssistPolicy.nativeRootReplacementAllowed((flags&1)!=0,(flags&2)!=0,

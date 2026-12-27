@@ -383,6 +383,12 @@ public class AssistFeedbackTest {
         f.start(300,10000);
         assertFalse(f.description(301).contains("首次寫入前安全續接"));
     }
+    @Test public void scopedRootRetryReportsProofNotWriteSuccess(){
+        AssistFeedback f=new AssistFeedback();f.start(100,10000);
+        f.nativeWindowRootProbe(true,true,true,true,false,true,200);
+        assertTrue(f.description(201).contains("視窗優先 1；視窗證明 1；原生視窗根 1；新根刷新 1；無預取活動根 0；第二次視窗證明 1；不以舊根授權"));
+        f.start(300,10000);assertFalse(f.description(301).contains("即時根雙路取證"));
+    }
     @Test public void nativeShellDiagnosticsExposeOnlyEvidenceFlags(){
         AssistFeedback f=new AssistFeedback();
         f.start(100,1000);

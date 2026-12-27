@@ -26,7 +26,6 @@ import java.util.List;
 
 /** Optional user-enabled, fixed-purpose assist. No networking, credentials, or submission clicks. */
 public final class LocalFormAssistService extends AccessibilityService {
-    private static final long WINDOW=5*60*1000L;
     private static volatile int pending=-1;
     private static volatile long expires;
     private static volatile boolean upload;
@@ -224,6 +223,25 @@ public final class LocalFormAssistService extends AccessibilityService {
     private String postWriteAddress;
     private int postWritePack=-1,postWriteMask;
     private boolean postWriteInterrupted,postWriteResumeUsed;
+    // A missing active root may select a fresh window-root retrieval route
+    // for subsequent scans of the very same verified document. This stores
+    // identity only, never authorization or editable field values.
+    private AccessibilityNodeInfo nativeWindowRouteDocument;
+    private String nativeWindowRouteAddress;
+    private void clearNativeWindowRoute(){
+        if(nativeWindowRouteDocument!=null)nativeWindowRouteDocument.recycle();
+        nativeWindowRouteDocument=null;nativeWindowRouteAddress=null;
+    }
+    private boolean prefersNativeWindowRoute(){
+        return verifiedDocument!=null&&verifiedAddress!=null&&nativeWindowRouteDocument!=null
+            &&nativeWindowRouteDocument.equals(verifiedDocument)&&verifiedAddress.equals(nativeWindowRouteAddress);
+    }
+    private void rememberNativeWindowRoute(){
+        if(prefersNativeWindowRoute())return;
+        clearNativeWindowRoute();
+        if(verifiedDocument==null||verifiedAddress==null)return;
+        nativeWindowRouteDocument=AccessibilityNodeInfo.obtain(verifiedDocument);nativeWindowRouteAddress=verifiedAddress;
+    }
     private void clearPostWriteScope(){
         if(postWriteDocument!=null)postWriteDocument.recycle();
         postWriteDocument=null;postWriteAddress=null;postWritePack=-1;postWriteMask=0;
@@ -331,7 +349,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void resetTlsSession(){
         clearVisualScope();visualAttempted=false;visualAttempts=0;visualRetryAddress=null;visualRetryWindow=-1;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
-        clearPostWriteScope();preWriteRootRetryMask=0;
+        clearPostWriteScope();clearNativeWindowRoute();preWriteRootRetryMask=0;
         restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;missingTreeFirstMask=0;missingTreeSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
         homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
@@ -583,10 +601,15 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int captureNodeLimit=FormAssistPolicy.MAX_NODES,treeLimitReason;
     private AccessibilityNodeInfo verifiedDocument;
     static synchronized void arm(int pack,boolean uploadMode) {
+        arm(pack,uploadMode,false);
+    }
+    /** The longer interval applies only to a newly owner-confirmed batch,
+     * never extends an existing authorization or changes ZIP validity. */
+    private static void arm(int pack,boolean uploadMode,boolean confirmedBatch) {
         if(!FormAssistPolicy.validPack(pack)) return;
-        long now=SystemClock.elapsedRealtime();
-        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;resumeReviewMask=0;resumeBatchMask=0;batchMask=0;batchNeedsManager=false;lastBatchReviewed=-1;stage=0;fillRequestedMask=0;formReadbackVerified=false;countChoiceRequested=false;navigationStage=0;loginNavigationPending=false;loginNavigationRecovered=false;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;expires=now+WINDOW;
-        feedback.start(now,WINDOW);
+        long now=SystemClock.elapsedRealtime(),duration=FormAssistPolicy.assistDuration(confirmedBatch);
+        pending=pack;upload=uploadMode;smart=false;verifyOnly=false;reviewQueue=0;resumeReviewMask=0;resumeBatchMask=0;batchMask=0;batchNeedsManager=false;lastBatchReviewed=-1;stage=0;fillRequestedMask=0;formReadbackVerified=false;countChoiceRequested=false;navigationStage=0;loginNavigationPending=false;loginNavigationRecovered=false;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;expires=now+duration;
+        feedback.start(now,duration);
         if(liveService!=null){liveService.resetTlsSession();liveService.scheduleScan();}
     }
     static synchronized void armSmart(int pack){
@@ -604,7 +627,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         int eligible=BatchSalePolicy.eligible(requested,approvedMask(ctx),state.uncertainMask(),state.observedMask());
         if(!connected||Integer.bitCount(eligible)<2||eligible!=requested||
             !FormAssistPolicy.validPack(first)||(eligible&(1<<first))==0||!state.select(first))return false;
-        armSmart(first);
+        arm(first,true,true);smart=true;
         batchMask=eligible;
         return true;
     }
@@ -647,7 +670,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 approvedMask(ctx),state.uncertainMask(),state.observedMask()))return false;
         // Only called from the owner's fresh confirmation. The original arm
         // remains read-only until every requested review is independently seen.
-        arm(first,false);
+        arm(first,false,true);
         verifyOnly=true;reviewQueue=requestedReviews;resumeReviewMask=requestedReviews;resumeBatchMask=requestedNew;
         note(AssistFeedback.Step.BATCH_RESUME_WAIT);
         return true;
@@ -677,7 +700,11 @@ public final class LocalFormAssistService extends AccessibilityService {
             for(AccessibilityWindowInfo w:windows)if(w!=null&&w.isActive()){active=w;activeCount++;}
             if(active==null||!FormAssistPolicy.recoverForegroundWindow(activeCount,
                 active.getType()==AccessibilityWindowInfo.TYPE_APPLICATION,active.isFocused()))return null;
-            AccessibilityNodeInfo candidate=active.getRoot();
+            // A window-scoped no-prefetch query can succeed even where the
+            // default active-root/prefetch query returns null. All old
+            // unique active/focused and package/id checks remain mandatory.
+            AccessibilityNodeInfo candidate=Build.VERSION.SDK_INT>=33?active.getRoot(0):active.getRoot();
+            if(candidate==null&&Build.VERSION.SDK_INT>=33&&!cacheDisabledThisScan)candidate=active.getRoot();
             if(candidate==null)return null;
             String name=value(candidate.getPackageName());
             if(!FormAssistPolicy.matchingWindow(eventPackage==null?name:eventPackage,name,awaitingPicker)
@@ -1256,6 +1283,15 @@ public final class LocalFormAssistService extends AccessibilityService {
         long now=SystemClock.elapsedRealtime();
         if(pending!=pack||now>=expires)return false;
         uploadReadbackSeenThisScan=true;
+        if(count==FormAssistPolicy.COUNTS[pack]){
+            // The final full-count readback must still belong to the current
+            // exact official editor, including after a native-root interruption.
+            if(freshNativeRowSurface()!=FormAssistPolicy.NativeLiveGate.PASS
+                    ||pending!=pack||SystemClock.elapsedRealtime()>=expires){
+                uploadReadback.reset();note(AssistFeedback.Step.FILE_UPLOAD_RECHECK);return true;
+            }
+            now=SystemClock.elapsedRealtime();
+        }
         boolean stable=uploadReadback.observe(pack,verifiedDocument.getWindowId(),verifiedAddress,count,now,expires);
         feedback.uploadProbe(count,FormAssistPolicy.COUNTS[pack],stable,now);
         if(count<FormAssistPolicy.COUNTS[pack]){
@@ -2005,6 +2041,9 @@ public final class LocalFormAssistService extends AccessibilityService {
      * point. Non-overlapping system windows cannot invalidate the Chrome proof.
      * No window title, bounds or private contents are retained in diagnostics. */
     private AssistFeedback.Step proveTapWindow(int id,int x,int y,int competing,int nav,int subtreeCount,int conflicting){
+        return proveTapWindow(id,x,y,competing,nav,subtreeCount,conflicting,false);
+    }
+    private AssistFeedback.Step proveTapWindow(int id,int x,int y,int competing,int nav,int subtreeCount,int conflicting,boolean nativeForm){
         List<AccessibilityWindowInfo> windows=getWindows();
         if(windows==null){feedback.windowProbe(0,0,false,false,false,false,false,false,0,0,competing,nav,subtreeCount,conflicting,false,SystemClock.elapsedRealtime());return AssistFeedback.Step.NAV_TAP_WINDOW;}
         int matches=0,otherApps=0,overlays=0;
@@ -2019,10 +2058,11 @@ public final class LocalFormAssistService extends AccessibilityService {
                 point=touchablePoint(own,x,y);
                 // A root with the matching window id and Chrome identity is required
                 // even if WindowInfo flags disagree during an Android transition.
-                AccessibilityNodeInfo root=getRootInActiveWindow();
-                // Only a missing root may use the established unique-active,
-                // focused window recovery. Never override an explicit foreign root.
-                if(root==null&&active&&focused)root=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+                AccessibilityNodeInfo root=nativeForm&&verifiedDocument!=null&&verifiedDocument.getWindowId()==id
+                    ?currentNativeRootAt(x,y,Math.min(expires,SystemClock.elapsedRealtime()+4500)):getRootInActiveWindow();
+                // Never override an explicit foreign root. The stronger scoped
+                // native form route owns its own fallback and negative proofs.
+                if(root==null&&!nativeForm&&active&&focused)root=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
                 try{
                     rootMatches=root!=null&&root.getWindowId()==id
                         &&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));
@@ -3006,12 +3046,84 @@ public final class LocalFormAssistService extends AccessibilityService {
     private boolean sameNativeChromeWindow(AccessibilityNodeInfo root,int window){
         return root!=null&&root.getWindowId()==window&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));
     }
-    private AccessibilityNodeInfo currentNativeRoot(){
-        // Preserve the cache-independent capture mode, including the root
-        // retrieval strategy used by the scheduled full form read.
-        AccessibilityNodeInfo root=cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33?getRootInActiveWindow(0):getRootInActiveWindow();
-        // An explicit non-Chrome root must never be replaced by a background root.
-        return root==null?recoverForegroundRoot(FormAssistPolicy.CHROME,false):root;
+    private static final class NativeWindowRead {
+        boolean proven,returned,refreshed;
+        AccessibilityNodeInfo root;
+    }
+    /** Fresh window metadata from Android, not the earlier diagnostic window
+     * counts. On API 30+ enumerate the actual default display, and reject
+     * competing active/focused applications even on other displays. Never
+     * traverse any other application's root. */
+    private NativeWindowRead readExactNativeWindow(int window,int x,int y,boolean requestRoot,long deadline){
+        NativeWindowRead result=new NativeWindowRead();
+        ArrayList<AccessibilityWindowInfo> windows=new ArrayList<>();
+        try{
+            if(SystemClock.elapsedRealtime()>=deadline)return result;
+            if(Build.VERSION.SDK_INT>=30){
+                android.util.SparseArray<List<AccessibilityWindowInfo>> all=getWindowsOnAllDisplays();
+                if(all==null)return result;
+                for(int i=0;i<all.size();i++){List<AccessibilityWindowInfo> list=all.valueAt(i);if(list!=null)windows.addAll(list);}
+            }else{List<AccessibilityWindowInfo> list=getWindows();if(list!=null)windows.addAll(list);}
+            AccessibilityWindowInfo own=null;int matches=0,otherApps=0,overlays=0;
+            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()==window){matches++;own=w;}
+            if(own==null||matches!=1)return result;
+            boolean display=Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY;
+            for(AccessibilityWindowInfo w:windows)if(w!=null&&w!=own){
+                if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&(w.isActive()||w.isFocused()))otherApps++;
+                if((Build.VERSION.SDK_INT<30||w.getDisplayId()==own.getDisplayId())&&w.getLayer()>=own.getLayer()&&touchablePoint(w,x,y))overlays++;
+            }
+            result.proven=FormAssistPolicy.scopedNativeWindowRootAllowed(matches,own.getType()==AccessibilityWindowInfo.TYPE_APPLICATION,
+                display,own.isActive(),own.isFocused(),touchablePoint(own,x,y),otherApps,overlays,SystemClock.elapsedRealtime(),deadline);
+            if(!result.proven||!requestRoot)return result;
+            // Explicit no-prefetch window root is a separate platform query
+            // from getRootInActiveWindow(). No stale document may substitute.
+            AccessibilityNodeInfo candidate=Build.VERSION.SDK_INT>=33?own.getRoot(0):own.getRoot();
+            result.returned=candidate!=null;
+            if(candidate==null)return result;
+            try{
+                result.refreshed=sameNativeChromeWindow(candidate,window)&&candidate.refresh()&&sameNativeChromeWindow(candidate,window);
+                if(result.refreshed&&SystemClock.elapsedRealtime()<deadline){result.root=candidate;candidate=null;}
+            }finally{if(candidate!=null)candidate.recycle();}
+            return result;
+        }catch(RuntimeException ignored){result.proven=false;return result;}
+        finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
+    }
+    private AccessibilityNodeInfo currentNativeRootAt(int x,int y,long deadline){
+        if(verifiedDocument==null||verifiedAddress==null||SystemClock.elapsedRealtime()>=deadline)return null;
+        int window=verifiedDocument.getWindowId();
+        boolean preferred=prefersNativeWindowRoute();
+        // Keep the ordinary active-root provider for initial reads. A positive
+        // but wrong root is a hard failure, not permission to probe a window.
+        if(!preferred){
+            AccessibilityNodeInfo active=cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33?getRootInActiveWindow(0):getRootInActiveWindow();
+            if(active!=null)return active;
+            rememberNativeWindowRoute();
+        }
+        // Even if the previous provider took the entire deadline, select the
+        // alternate provider first on the next independent same-document scan.
+        NativeWindowRead first=readExactNativeWindow(window,x,y,true,deadline);
+        if(preferred&&!first.proven)clearNativeWindowRoute();
+        AccessibilityNodeInfo candidate=first.root;
+        boolean alternateActive=false;
+        if(candidate==null&&first.proven&&!first.returned&&Build.VERSION.SDK_INT>=33&&SystemClock.elapsedRealtime()<deadline){
+            // Bounded no-prefetch active query ONLY after positive current
+            // window metadata and no returned contradictory window root.
+            AccessibilityNodeInfo fresh=getRootInActiveWindow(0);
+            if(fresh!=null){
+                if(sameNativeChromeWindow(fresh,window)&&fresh.refresh()&&sameNativeChromeWindow(fresh,window)){
+                    candidate=fresh;alternateActive=true;
+                }else fresh.recycle();
+            }
+        }
+        boolean second=candidate!=null&&readExactNativeWindow(window,x,y,false,deadline).proven;
+        feedback.nativeWindowRootProbe(preferred,first.proven,first.returned,first.refreshed,alternateActive,second,SystemClock.elapsedRealtime());
+        if(!second){if(candidate!=null)candidate.recycle();return null;}
+        return candidate;
+    }
+    private AccessibilityNodeInfo currentNativeRoot(long deadline){
+        if(verifiedDocument==null)return null;
+        Rect viewport=new Rect();verifiedDocument.getBoundsInScreen(viewport);
+        return viewport.isEmpty()?null:currentNativeRootAt(viewport.centerX(),viewport.centerY(),deadline);
     }
     private FormAssistPolicy.NativeLiveGate freshNativeRowSurface(){
         if(verifiedDocument==null||verifiedAddress==null)return FormAssistPolicy.NativeLiveGate.DOCUMENT;
@@ -3024,14 +3136,14 @@ public final class LocalFormAssistService extends AccessibilityService {
         // it belonged to this attempt.
         feedback.clearNativeShellProbe(SystemClock.elapsedRealtime());
         try{
-            root=currentNativeRoot();
+            root=currentNativeRoot(deadline);
             firstPresent=root!=null;
             firstChrome=firstPresent&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));
             firstWindow=sameNativeChromeWindow(root,window);
             if(!firstWindow)return FormAssistPolicy.NativeLiveGate.ROOT;
             FormAssistPolicy.NativeLiveGate gate=readNativeRowShell(root,window,snapshotBounds,deadline);
             if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
-            active=currentNativeRoot();
+            active=currentNativeRoot(deadline);
             activePresent=active!=null;
             activeWindow=sameNativeChromeWindow(active,window);
             if(!activeWindow||SystemClock.elapsedRealtime()>=deadline)return FormAssistPolicy.NativeLiveGate.ROOT;
@@ -3048,7 +3160,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             // competing application or overlay, and re-observe the current root
             // through the established unique target application-window gate.
             exclusiveWindow=!snapshotBounds.isEmpty()
-                &&proveTapWindow(window,snapshotBounds.centerX(),snapshotBounds.centerY(),0,2,1,0)==null;
+                &&proveTapWindow(window,snapshotBounds.centerX(),snapshotBounds.centerY(),0,2,1,0,true)==null;
             return FormAssistPolicy.nativeRootReplacementAllowed(firstWindow,activeWindow,secondShell,exclusiveWindow,
                     SystemClock.elapsedRealtime(),deadline)?FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.ROOT;
         }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.ROOT;}
@@ -3121,7 +3233,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         for(AccessibilityNodeInfo n:nodes)if(!n.equals(f.input)&&textInputRole(n)&&visible(n)){
             Rect b=new Rect();n.getBoundsInScreen(b);if(b.contains(x,y))competing++;
         }
-        return nativeRowVisible(f)&&proveTapWindow(f.input.getWindowId(),x,y,competing,2,1,0)==null;
+        return nativeRowVisible(f)&&proveTapWindow(f.input.getWindowId(),x,y,competing,2,1,0,true)==null;
     }
     private boolean revealNativeRow(NativeRowField[] rows,int i,int pack,List<AccessibilityNodeInfo> nodes){
         if(rows==null||rows[i]==null||nativeRowVisible(rows[i]))return false;
@@ -3707,7 +3819,13 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!recoverFormCache(pack)&&!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_COPYRIGHT_WAIT);return;
         }
         if(plan==FormAssistPolicy.FillAction.VERIFIED){
-            if(smart){stage=2;formReadbackVerified=true;note(AssistFeedback.Step.FILL_VERIFIED);}
+            if(smart){
+                boolean firstVerified=!formReadbackVerified;
+                stage=2;formReadbackVerified=true;note(AssistFeedback.Step.FILL_VERIFIED);
+                // Notify only once per pack, in Chrome, when the owner needs
+                // to take over for Save. No automatic Save or submission.
+                if(firstVerified)Toast.makeText(this,AssistFeedback.Step.FILL_VERIFIED.message,Toast.LENGTH_LONG).show();
+            }
             else finish(AssistFeedback.Step.FILL_VERIFIED);
             return;
         }
@@ -3819,8 +3937,14 @@ public final class LocalFormAssistService extends AccessibilityService {
             return;
         }
         if(!FormAssistPolicy.mayFill(refreshed,values[i])){finish(AssistFeedback.Step.OCCUPIED);return;}
-        AccessibilityNodeInfo live=getRootInActiveWindow();
-        if(live==null)live=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        AccessibilityNodeInfo live;
+        if(rowUsed){
+            Rect actual=new Rect();field.getBoundsInScreen(actual);
+            live=actual.isEmpty()?null:currentNativeRootAt(actual.centerX(),actual.centerY(),Math.min(expires,SystemClock.elapsedRealtime()+4500));
+        }else{
+            live=getRootInActiveWindow();
+            if(live==null)live=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        }
         boolean sameRoot=live!=null&&live.getWindowId()==verifiedDocument.getWindowId()
                 &&FormAssistPolicy.CHROME.equals(value(live.getPackageName()));
         if(live!=null)live.recycle();
@@ -3996,6 +4120,21 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         return null;
     }
+    /** Re-use the independently verified native root route in the upload
+     * editor as well. A root fallback is read-only; it must prove the exact
+     * shell, control identity, visibility and foreground point again. */
+    private boolean liveUploadControl(AccessibilityNodeInfo control,int pack){
+        if(control==null||verifiedDocument==null||verifiedAddress==null||!visible(control)||!webScope(control))return false;
+        Rect old=new Rect(),fresh=new Rect();control.getBoundsInScreen(old);
+        if(old.isEmpty()||freshNativeRowSurface()!=FormAssistPolicy.NativeLiveGate.PASS)return false;
+        if(!control.refresh()||!visible(control)||!control.isClickable()||
+                (control.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0||
+                !sameNativeChromeWindow(control,verifiedDocument.getWindowId()))return false;
+        control.getBoundsInScreen(fresh);
+        if(!old.equals(fresh)||proveTapWindow(control.getWindowId(),fresh.centerX(),fresh.centerY(),0,2,1,0,true)!=null)return false;
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        return pending==pack&&approved(this,pack)&&!state.uncertain(pack)&&!state.observed(pack)&&SystemClock.elapsedRealtime()<expires;
+    }
     private void launchPicker(List<AccessibilityNodeInfo> nodes,int pack){
         SaleCheckpoint state=new SaleCheckpoint(this);
         if(state.observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
@@ -4042,11 +4181,9 @@ public final class LocalFormAssistService extends AccessibilityService {
                 AccessibilityNodeInfo choice=group.desired;
                 if(!choice.refresh()||!visible(choice)||!choice.isCheckable()||choice.isChecked()||!choice.isClickable()
                         ||(choice.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0){note(AssistFeedback.Step.COUNT_VERIFY_WAIT);return;}
-                AccessibilityNodeInfo live=getRootInActiveWindow();
-                boolean same=live!=null&&verifiedDocument!=null&&live.getWindowId()==verifiedDocument.getWindowId()
-                    &&FormAssistPolicy.CHROME.equals(value(live.getPackageName()))&&choice.getWindowId()==live.getWindowId();
-                if(live!=null)live.recycle();
-                if(!same||pending!=pack||SystemClock.elapsedRealtime()>=expires){note(AssistFeedback.Step.COUNT_VERIFY_WAIT);return;}
+                if(!liveUploadControl(choice,pack)||!choice.isCheckable()||choice.isChecked()){
+                    note(AssistFeedback.Step.COUNT_VERIFY_WAIT);return;
+                }
                 countChoiceRequested=true;note(AssistFeedback.Step.COUNT_REQUESTED);
                 choice.performAction(AccessibilityNodeInfo.ACTION_CLICK); // false also requires readback; never repeat
             }else note(countChoiceRequested?AssistFeedback.Step.COUNT_VERIFY_WAIT:AssistFeedback.Step.COUNT_OWNER_CHECK);
@@ -4060,10 +4197,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 ||verifiedDocument==null||button.getWindowId()!=verifiedDocument.getWindowId()){
             note(AssistFeedback.Step.UPLOAD_BUTTON);return;
         }
-        AccessibilityNodeInfo live=getRootInActiveWindow();
-        boolean same=live!=null&&live.getWindowId()==verifiedDocument.getWindowId()
-                &&FormAssistPolicy.CHROME.equals(value(live.getPackageName()));
-        if(live!=null)live.recycle();
+        boolean same=liveUploadControl(button,pack);
         long deadline=FormAssistPolicy.pickerEntryDeadline(SystemClock.elapsedRealtime(),expires);
         if(!same||pending!=pack||deadline<0||!approved(this,pack)||state.uncertain(pack)||state.observed(pack)){
             note(AssistFeedback.Step.UPLOAD_BUTTON);return;

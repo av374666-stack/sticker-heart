@@ -245,6 +245,11 @@ final class FormAssistPolicy {
     // A changed Android root identity is never enough. Only the newly
     // active same-window root's independent shell proof plus the exclusive
     // current application-window proof can replace the root-object identity.
+    static long assistDuration(boolean confirmedBatch){return (confirmedBatch?15L:5L)*60L*1000L;}
+    static boolean scopedNativeWindowRootAllowed(int matches,boolean application,boolean display,boolean active,
+            boolean focused,boolean touchable,int otherApps,int overlays,long now,long deadline){
+        return matches==1&&application&&display&&active&&focused&&touchable&&otherApps==0&&overlays==0&&now>=0&&now<deadline;
+    }
     static boolean nativeRootReplacementAllowed(boolean firstWindow,boolean currentWindow,boolean freshSameDocumentShell,
             boolean exclusiveForeground,long now,long deadline){
         return firstWindow&&currentWindow&&freshSameDocumentShell&&exclusiveForeground&&now>=0&&now<deadline;

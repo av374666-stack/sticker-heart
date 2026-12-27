@@ -154,12 +154,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="",uploadProbe="",treeProbe="",missingTreeProbe="";
-    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="",nativeForegroundProbe="",nativePostWriteProbe="",nativePreWriteProbe="";
+    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="",nativeForegroundProbe="",nativePostWriteProbe="",nativePreWriteProbe="",nativeWindowRootProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";nativeForegroundProbe="";nativePostWriteProbe="";nativePreWriteProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";nativeForegroundProbe="";nativePostWriteProbe="";nativePreWriteProbe="";nativeWindowRootProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -208,6 +208,12 @@ final class AssistFeedback {
         expire(now);
         if(active)nativeForegroundProbe+="\n首次即時根：存在 "+(exists?1:0)+"；Chrome "+(chrome?1:0)
             +"；同窗 "+(sameWindow?1:0)+"；停用快取 "+(cacheDisabled?1:0);
+    }
+    synchronized void nativeWindowRootProbe(boolean preferred,boolean first,boolean returned,boolean refreshed,
+            boolean activeAlternate,boolean second,long now){
+        expire(now);if(active)nativeWindowRootProbe="\n即時根雙路取證：視窗優先 "+(preferred?1:0)+"；視窗證明 "+(first?1:0)
+            +"；原生視窗根 "+(returned?1:0)+"；新根刷新 "+(refreshed?1:0)
+            +"；無預取活動根 "+(activeAlternate?1:0)+"；第二次視窗證明 "+(second?1:0)+"；不以舊根授權";
     }
     synchronized void nativePreWriteProbe(int phase,long now){
         expire(now);
@@ -355,8 +361,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+nativeWindowRootProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+nativeWindowRootProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

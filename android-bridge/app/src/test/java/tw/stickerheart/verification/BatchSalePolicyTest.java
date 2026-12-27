@@ -51,6 +51,43 @@ public class BatchSalePolicyTest {
   assertEquals(3,BatchSalePolicy.next(8,15,7,7));
   assertEquals(0,BatchSalePolicy.remainingAfterReview(8,3,15,15,140,200));
  }
+ @Test public void completeFourPackEightyEightStickerSafetySequence(){
+  int remaining=15,observed=0,uncertain=0,total=0;
+  long expires=FormAssistPolicy.assistDuration(true);
+  assertEquals(900000L,expires);assertEquals(300000L,FormAssistPolicy.assistDuration(false));
+  FormAssistPolicy.FillAction[] writes={FormAssistPolicy.FillAction.WRITE_TITLE,
+    FormAssistPolicy.FillAction.WRITE_DESCRIPTION,FormAssistPolicy.FillAction.WRITE_COPYRIGHT};
+  for(int pack=0;pack<4;pack++){
+   long now=10000L+pack*120000L;
+   assertEquals(pack,BatchSalePolicy.next(remaining,15,uncertain,observed));
+   int requested=0,matching=0;
+   for(int field=0;field<3;field++){
+    assertEquals(writes[field],FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+    requested|=1<<field;
+    assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+    assertFalse(FormAssistPolicy.preWriteRootRetryAllowed(true,false,pack,2,requested,true,false,false,true,now,expires));
+    matching|=1<<field;
+   }
+   assertEquals(FormAssistPolicy.FillAction.VERIFIED,FormAssistPolicy.fillPlan(7,7,0,0,requested));
+   assertFalse(FormAssistPolicy.newCountChoiceAllowed(true,false,2,2,false,true,true,false,true,now,expires));
+   assertTrue(FormAssistPolicy.newCountChoiceAllowed(true,true,2,2,false,true,true,false,true,now,expires));
+   assertFalse(FormAssistPolicy.newCountChoiceAllowed(true,true,2,2,true,true,true,false,true,now,expires));
+   int count=FormAssistPolicy.COUNTS[pack];total+=count;uncertain|=1<<pack;
+   assertTrue(UploadReadbackPolicy.editorEvidence(pack,true,false,1,1,false,1,count,false));
+   assertFalse(UploadReadbackPolicy.editorEvidence(pack,true,false,1,1,true,1,count,false));
+   UploadReadbackPolicy.Tracker tracker=new UploadReadbackPolicy.Tracker();
+   String url="https://creator.line.me/my/sticker/editor";
+   assertFalse(tracker.observe(pack,12,url,count,now,expires));
+   assertTrue(tracker.observe(pack,12,url,count,now+1500,expires));
+   // Neither a complete count nor a prior dispatch authorizes the next pack.
+   assertEquals(-1,BatchSalePolicy.remainingAfterReview(remaining,pack,uncertain,observed,now+1500,expires));
+   observed|=1<<pack;
+   remaining=BatchSalePolicy.remainingAfterReview(remaining,pack,uncertain,observed,now+2000,expires);
+  }
+  assertEquals(88,total);assertEquals(0,remaining);assertEquals(15,observed);
+  assertEquals(-1,BatchSalePolicy.next(remaining,15,uncertain,observed));
+  assertEquals(-1,BatchSalePolicy.remainingAfterReview(8,3,15,15,expires,expires));
+ }
  @Test public void fourPacksAdvanceOnlyAfterEachIndependentReview(){
   int remaining=15, observed=0, uncertain=0;
   for(int pack=0;pack<4;pack++){
