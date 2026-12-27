@@ -365,7 +365,13 @@ public class AssistFeedbackTest {
         AssistFeedback f=new AssistFeedback();
         f.start(100,1000);
         f.nativeShellProbe(65,true,1,1,true,2,false,false,200);
+        f.nativeDocumentProbe(1,0,0,200);
         assertTrue(f.description(201).contains("完整 1；文件 1／同一 1；網址相符 1；安全正證 0／負證 1"));
+        assertTrue(f.description(201).contains("同一節點 1；新節點刷新 0；非空範圍相符 0；不以舊文件授權"));
+        f.nativeShellProbe(36,true,1,1,true,1,false,false,202);
+        f.nativeDocumentProbe(1,1,1,202);
+        assertTrue(f.description(203).contains("同一節點 1；新節點刷新 1；非空範圍相符 1"));
+        assertFalse(f.description(203).contains("新節點刷新 0"));
         f.start(300,1000);
         assertFalse(f.description(301).contains("即時原生外框"));
     }

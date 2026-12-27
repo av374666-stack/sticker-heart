@@ -242,6 +242,9 @@ final class FormAssistPolicy {
     // Chrome root, never from the old accessibility nodes. The exact document
     // and URL must survive, with current HTTPS evidence or a consumed native
     // panel proof from this same scan only. A negative indication always wins.
+    static boolean liveNativeDocumentMatch(boolean sameIdentity,boolean freshDocument,boolean sameNonemptyBounds){
+        return sameIdentity&&freshDocument&&sameNonemptyBounds;
+    }
     static boolean liveNativeShellAllowed(boolean complete,int documents,int matchingDocuments,
             String expectedAddress,String currentAddress,int security,boolean sameScanPanel,boolean panelOrMenu,
             long now,long expires){
