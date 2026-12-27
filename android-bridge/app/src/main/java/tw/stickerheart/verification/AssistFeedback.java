@@ -149,12 +149,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="",uploadProbe="",treeProbe="";
-    private String visualProbe="",visualGate="",copyrightProbe="";
+    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";visualProbe="";visualGate="";copyrightProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -193,6 +193,12 @@ final class AssistFeedback {
     synchronized void nativeRowSequenceProbe(int proven,int actionable,long now){
         expire(now);if(active)probe+="\n逐欄安全續接：結構證明 "+Integer.bitCount(proven)+"/3；目前可操作 "
             +Integer.bitCount(actionable)+"/3；畫面外只核對或顯示，不寫入";
+    }
+    synchronized void nativeLiveProbe(int phase,int target,FormAssistPolicy.NativeLiveGate gate,long now){
+        expire(now);
+        if(active)nativeLiveProbe="\n逐欄即時核驗："+(phase==0?"讀回":phase==1?"顯示":phase==2?"寫入前":"最後核驗")
+            +"；目標 "+(target==0?"標題":target==1?"說明":target==2?"版權":"三欄")
+            +"；"+gate.label+"；"+(gate==FormAssistPolicy.NativeLiveGate.PASS?"未代表寫入成功":"只等待重新讀取，不重送寫入");
     }
     synchronized void auxiliaryFormProbe(int excluded,long now){
         expire(now);if(active)probe+="\n已獨立辨識並排除非目標欄位 "+excluded+"；不會寫入";
@@ -295,8 +301,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

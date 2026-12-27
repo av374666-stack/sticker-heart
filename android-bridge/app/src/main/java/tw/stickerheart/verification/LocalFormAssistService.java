@@ -2580,20 +2580,31 @@ public final class LocalFormAssistService extends AccessibilityService {
         return FormAssistPolicy.fieldGeometryStable(smart,verifyOnly,true,same,pack,stage,state.uncertain(pack)||state.observed(pack),
             approved(this,pack),fieldGeometrySince,now,expires);
     }
-    private boolean refreshNativeRows(NativeRowField[] prior,List<AccessibilityNodeInfo> nodes){
-        if(!verifiedDocument.refresh())return false;
+    private FormAssistPolicy.NativeLiveGate refreshNativeRows(NativeRowField[] prior,List<AccessibilityNodeInfo> nodes){
+        if(verifiedDocument==null||!verifiedDocument.refresh())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
         ArrayList<Integer> roleLengths=new ArrayList<>();
-        for(AccessibilityNodeInfo n:nodes)if(textInputRole(n))roleLengths.add(current(n).length());
+        java.util.HashSet<AccessibilityNodeInfo> exclusiveScopes=new java.util.HashSet<>();
+        for(AccessibilityNodeInfo input:nodes)if(textInputRole(input)){
+            roleLengths.add(current(input).length());
+            AccessibilityNodeInfo scope=scanParents.get(input);
+            for(int depth=0;scope!=null&&depth<7;scope=scanParents.get(scope),depth++){
+                List<AccessibilityNodeInfo> local=fieldScope(input,scope);
+                if(local==null)break;
+                int roles=0;for(AccessibilityNodeInfo n:local)if(textInputRole(n))roles++;
+                if(roles!=1)break;
+                exclusiveScopes.addAll(local);
+            }
+        }
         for(AccessibilityNodeInfo n:nodes){
             boolean evidence=textInputRole(n)||exactFormLabel(n,0)||exactFormLabel(n,1)||exactFormLabel(n,2)
                 ||FormAssistPolicy.detailMarker(value(n.getText()))!=0||FormAssistPolicy.detailMarker(value(n.getContentDescription()))!=0
                 ||FormAssistPolicy.auxiliaryFormKind(value(n.getText()))!=0||FormAssistPolicy.auxiliaryFormKind(value(n.getContentDescription()))!=0;
-            // Refresh the exact auxiliary markers and counters as well; the
-            // other-field exclusion cannot survive on stale cached evidence.
             if(exactCounter(n,0,255)||exactCounter(n,0,2000))evidence=true;
             if(roleLengths.size()>=3&&!evidence){
-                for(int max:new int[]{40,160,50,255,2000})if(counterPart(n,max,true))evidence=true;
-                for(int length:roleLengths)if(counterPart(n,length,false))evidence=true;
+                boolean part=false;
+                for(int max:new int[]{40,160,50,255,2000})if(counterPart(n,max,true))part=true;
+                for(int length:roleLengths)if(counterPart(n,length,false))part=true;
+                evidence=FormAssistPolicy.nativeSplitRefreshCandidate(exclusiveScopes.contains(n),part);
             }
             if(!evidence&&roleLengths.size()>3&&(value(n.getText()).contains("/")||value(n.getContentDescription()).contains("/")))
                 for(int length:roleLengths)for(int max:new int[]{40,160,50,255,2000})
@@ -2602,28 +2613,53 @@ public final class LocalFormAssistService extends AccessibilityService {
                 int max=i==0?40:i==1?160:50;
                 if(exactCounter(n,current(prior[i].input).length(),max)||n.equals(prior[i].scope))evidence=true;
             }
-            if(evidence&&!n.refresh())return false;
+            if(evidence&&!n.refresh())return FormAssistPolicy.NativeLiveGate.EVIDENCE;
         }
+        // Reconstruct all target and auxiliary proofs, not just the next
+        // field. A changed current value/counter is a NEW observation only.
         NativeRowField[] fresh=nativeRowFields(nodes,false);
-        if(fresh==null)return false;
+        if(fresh==null)return FormAssistPolicy.NativeLiveGate.ROW_SET;
         for(int i=0;i<3;i++)if((prior[i]==null)!=(fresh[i]==null)||prior[i]!=null&&
-            (!prior[i].input.equals(fresh[i].input)||!prior[i].scope.equals(fresh[i].scope)||prior[i].key()!=fresh[i].key()))return false;
-        return true;
+            (!prior[i].input.equals(fresh[i].input)||!prior[i].scope.equals(fresh[i].scope)||prior[i].key()!=fresh[i].key()))
+                return FormAssistPolicy.NativeLiveGate.ROW_CHANGED;
+        return FormAssistPolicy.NativeLiveGate.PASS;
     }
-    private boolean freshNativeRowSurface(){
-        if(verifiedDocument==null||verifiedAddress==null||!verifiedDocument.refresh())return false;
+    private FormAssistPolicy.NativeLiveGate freshNativeRowSurface(){
+        if(verifiedDocument==null||verifiedAddress==null||!verifiedDocument.refresh())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
         ArrayList<AccessibilityNodeInfo> browser=new ArrayList<>(scanParents.keySet());
         int bars=0;
         for(AccessibilityNodeInfo n:browser){
             String id=n.getViewIdResourceName();
-            if(nativeChrome(n)&&"com.android.chrome:id/url_bar".equals(id)){if(!n.refresh())return false;bars++;}
-            else if((statusId(id)||"com.android.chrome:id/location_bar_verbose_status".equals(id))&&!n.refresh())return false;
+            if(nativeChrome(n)&&"com.android.chrome:id/url_bar".equals(id)){if(!n.refresh())return FormAssistPolicy.NativeLiveGate.ADDRESS;bars++;}
+            else if((statusId(id)||"com.android.chrome:id/location_bar_verbose_status".equals(id))&&!n.refresh())return FormAssistPolicy.NativeLiveGate.ADDRESS;
         }
-        if(bars!=1||!verifiedAddress.equals(chromeAddress(browser))||(nativeSecurityFlags(browser)&2)!=0)return false;
+        if(bars!=1||!verifiedAddress.equals(chromeAddress(browser))||(nativeSecurityFlags(browser)&2)!=0)return FormAssistPolicy.NativeLiveGate.ADDRESS;
         AccessibilityNodeInfo root=getRootInActiveWindow();
-        if(root==null)return false;
-        try{return root.getWindowId()==verifiedDocument.getWindowId()&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));}
+        // The ordinary scanner and final dispatch already accept this
+        // strictly unique active/focused application root recovery. Match
+        // that behavior only for a null root, never an explicit foreign root.
+        if(root==null)root=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+        if(root==null)return FormAssistPolicy.NativeLiveGate.ROOT;
+        try{return root.getWindowId()==verifiedDocument.getWindowId()&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()))
+                ?FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.ROOT;}
         finally{root.recycle();}
+    }
+    private FormAssistPolicy.NativeLiveGate nativeLiveGate(NativeRowField[] rows,List<AccessibilityNodeInfo> nodes,int pack){
+        FormAssistPolicy.NativeLiveGate gate=refreshNativeRows(rows,nodes);
+        if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
+        gate=freshNativeRowSurface();
+        if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        return pending==pack&&approved(this,pack)&&SystemClock.elapsedRealtime()<expires
+            &&!state.uncertain(pack)&&!state.observed(pack)?FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.AUTHORIZATION;
+    }
+    private void nativeLiveBlocked(int pack,int phase,int field,FormAssistPolicy.NativeLiveGate gate){
+        clearFieldGeometry();
+        feedback.nativeLiveProbe(phase,field,gate,SystemClock.elapsedRealtime());
+        // A stale snapshot is never a write permit. Consume only the existing
+        // bounded read-only recovery budget for this pack/requested mask.
+        if(FormAssistPolicy.nativeLiveRetryAllowed(gate)&&(recoverFormCache(pack)||recoverFormReadback(pack,true)))return;
+        note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);
     }
     private boolean nativeRowWindow(NativeRowField f,List<AccessibilityNodeInfo> nodes){
         Rect box=new Rect();f.input.getBoundsInScreen(box);int x=box.centerX(),y=box.centerY(),competing=0;
@@ -2641,8 +2677,11 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!FormAssistPolicy.scopedNativeRevealAllowed(smart,verifyOnly,navigationStage,stage,approved(this,pack),
             state.uncertain(pack)||state.observed(pack),true,false,action,used,SystemClock.elapsedRealtime(),expires))return false;
         if(!stableNativeRows(rows,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return true;}
-        if(!refreshNativeRows(rows,nodes)||!freshNativeRowSurface()||nativeRowVisible(f)||!f.input.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN)
-                ||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires){clearFieldGeometry();return false;}
+        FormAssistPolicy.NativeLiveGate liveGate=nativeLiveGate(rows,nodes,pack);
+        if(liveGate==FormAssistPolicy.NativeLiveGate.PASS&&(nativeRowVisible(f)
+                ||!f.input.getActionList().contains(AccessibilityNodeInfo.AccessibilityAction.ACTION_SHOW_ON_SCREEN)))
+            liveGate=FormAssistPolicy.NativeLiveGate.TARGET;
+        if(liveGate!=FormAssistPolicy.NativeLiveGate.PASS){nativeLiveBlocked(pack,1,i,liveGate);return true;}
         // Native semantic reveal only, never a coordinate tap or hidden write.
         if(i==2)copyrightRevealMask|=bit;else fieldRevealMask|=bit;
         clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_REVEAL);
@@ -3138,11 +3177,9 @@ public final class LocalFormAssistService extends AccessibilityService {
                     // the whole exact pair before reporting any readback or
                     // advancing the staged fill request.
                     if(!stableNativeRows(rows,pack)){note(AssistFeedback.Step.FIELD_GEOMETRY_WAIT);return;}
-                    SaleCheckpoint state=new SaleCheckpoint(this);
-                    if(!refreshNativeRows(rows,nodes)||!freshNativeRowSurface()||pending!=pack||!approved(this,pack)
-                        ||SystemClock.elapsedRealtime()>=expires||state.uncertain(pack)||state.observed(pack)){
-                        clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
-                    }
+                    FormAssistPolicy.NativeLiveGate gate=nativeLiveGate(rows,nodes,pack);
+                    if(gate!=FormAssistPolicy.NativeLiveGate.PASS){nativeLiveBlocked(pack,0,-1,gate);return;}
+                    feedback.nativeLiveProbe(0,-1,gate,SystemClock.elapsedRealtime());
                     for(int i=0;i<3;i++)if(rows[i]!=null){
                         rowMask|=1<<i;if(nativeRowVisible(rows[i]))rowActionable|=1<<i;
                     }
@@ -3228,25 +3265,24 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(!revealNativeRow(rows,i,pack,nodes)&&!recoverFormCache(pack))note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);
                 return;
             }
-            if(rowAction!=FormAssistPolicy.NativeRowAction.WRITE||!refreshNativeRows(rows,nodes)||!nativeRowVisible(rows[i])
-                    ||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires
-                    ||new SaleCheckpoint(this).uncertain(pack)||new SaleCheckpoint(this).observed(pack)){
-                clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
-            }
+            FormAssistPolicy.NativeLiveGate gate=nativeLiveGate(rows,nodes,pack);
+            if(gate==FormAssistPolicy.NativeLiveGate.PASS
+                    &&(rowAction!=FormAssistPolicy.NativeRowAction.WRITE||!nativeRowVisible(rows[i])))
+                gate=FormAssistPolicy.NativeLiveGate.TARGET;
+            if(gate!=FormAssistPolicy.NativeLiveGate.PASS){nativeLiveBlocked(pack,2,i,gate);return;}
             for(int j=0;j<3;j++)if((matching&(1<<j))!=0&&rows[j]!=null&&!values[j].equals(current(rows[j].input))){
-                clearFieldGeometry();note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;
+                nativeLiveBlocked(pack,2,i,FormAssistPolicy.NativeLiveGate.READBACK);return;
             }
-            // Independently refresh the native address, same Chrome root and
-            // exclusive real window at the exact field center, without taps.
-            if(!freshNativeRowSurface()||!nativeRowWindow(rows[i],nodes)){clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;}
+            // The exact same live Chrome document and exclusive window at
+            // the field center are required, without taps or hidden writes.
+            if(!nativeRowWindow(rows[i],nodes)){nativeLiveBlocked(pack,2,i,FormAssistPolicy.NativeLiveGate.WINDOW);return;}
         }else if(rowMask!=0){
             // Even a legacy native third field must not advance on stale
             // structural title/description readback.
-            if(!refreshNativeRows(rows,nodes)||!freshNativeRowSurface()){
-                clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
-            }
+            FormAssistPolicy.NativeLiveGate gate=nativeLiveGate(rows,nodes,pack);
+            if(gate!=FormAssistPolicy.NativeLiveGate.PASS){nativeLiveBlocked(pack,2,i,gate);return;}
             for(int j=0;j<3;j++)if((matching&(1<<j))!=0&&rows[j]!=null&&!values[j].equals(current(rows[j].input))){
-                clearFieldGeometry();note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;
+                nativeLiveBlocked(pack,2,i,FormAssistPolicy.NativeLiveGate.READBACK);return;
             }
         }
         if(i==2&&!rowUsed&&nativeFieldMatches(nodes,2).isEmpty()){
@@ -3302,13 +3338,24 @@ public final class LocalFormAssistService extends AccessibilityService {
                 ||(field.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)==0
                 ||!FormAssistPolicy.CHROME.equals(value(field.getPackageName()))
                 ||verifiedDocument==null||field.getWindowId()!=verifiedDocument.getWindowId()){
-            if(!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_TREE_RECHECK);return;
+            if(rowUsed)nativeLiveBlocked(pack,3,i,FormAssistPolicy.NativeLiveGate.TARGET);
+            else if(!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_TREE_RECHECK);
+            return;
         }
-        if(rowUsed&&(!nativeRowVisible(rows[i])||!nativeRowWindow(rows[i],nodes))){
-            clearFieldGeometry();note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);return;
+        if(rowUsed){
+            FormAssistPolicy.NativeLiveGate gate=!nativeRowVisible(rows[i])?FormAssistPolicy.NativeLiveGate.TARGET
+                :!nativeRowWindow(rows[i],nodes)?FormAssistPolicy.NativeLiveGate.WINDOW:FormAssistPolicy.NativeLiveGate.PASS;
+            if(gate!=FormAssistPolicy.NativeLiveGate.PASS){nativeLiveBlocked(pack,3,i,gate);return;}
+            feedback.nativeLiveProbe(3,i,gate,SystemClock.elapsedRealtime());
         }
         String refreshed=current(field);
-        if(values[i].equals(refreshed)){note(AssistFeedback.Step.FILL_VERIFY_WAIT);return;}
+        if(values[i].equals(refreshed)){
+            // A changed target may already match after a prior or manual
+            // action; read it again rather than sending a redundant write.
+            if(rowUsed)nativeLiveBlocked(pack,3,i,FormAssistPolicy.NativeLiveGate.READBACK);
+            else note(AssistFeedback.Step.FILL_VERIFY_WAIT);
+            return;
+        }
         if(!FormAssistPolicy.mayFill(refreshed,values[i])){finish(AssistFeedback.Step.OCCUPIED);return;}
         AccessibilityNodeInfo live=getRootInActiveWindow();
         if(live==null)live=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
@@ -3316,7 +3363,9 @@ public final class LocalFormAssistService extends AccessibilityService {
                 &&FormAssistPolicy.CHROME.equals(value(live.getPackageName()));
         if(live!=null)live.recycle();
         if(!sameRoot||pending!=pack||!approved(this,pack)||SystemClock.elapsedRealtime()>=expires){
-            if(!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_TREE_RECHECK);return;
+            if(rowUsed)nativeLiveBlocked(pack,3,i,!sameRoot?FormAssistPolicy.NativeLiveGate.ROOT:FormAssistPolicy.NativeLiveGate.AUTHORIZATION);
+            else if(!recoverFormReadback(pack,true))note(AssistFeedback.Step.FILL_TREE_RECHECK);
+            return;
         }
         // One exact empty field per fresh verified snapshot. Mark before dispatch;
         // the next write is blocked until the requested text is actually read back.
@@ -3329,6 +3378,9 @@ public final class LocalFormAssistService extends AccessibilityService {
             // Preserve the requested bit; wait read-only, never replay the write.
             note(AssistFeedback.Step.FILL_ACTION_READBACK);
         }
+        // Act only once. A prompt fresh scan is read-only until the exact
+        // requested value is independently read back.
+        scheduleScan();
     }
     private static boolean inWebTree(AccessibilityNodeInfo node){
         AccessibilityNodeInfo parent=AccessibilityNodeInfo.obtain(node);

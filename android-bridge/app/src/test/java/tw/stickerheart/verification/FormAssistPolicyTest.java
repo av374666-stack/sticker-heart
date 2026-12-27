@@ -826,4 +826,18 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.missingRowAssociationAllowed(1,true,false,-1,1,1,0,0,false,1,0,0));
         assertFalse(FormAssistPolicy.missingRowAssociationAllowed(2,true,false,255,1,1,0,0,true,1,0,0));
     }
+    @org.junit.Test public void nativeLiveRecoveryIsReadOnlyAndBoundedToRequestedPhase(){
+        for(FormAssistPolicy.NativeLiveGate gate:FormAssistPolicy.NativeLiveGate.values())
+            assertEquals(gate!=FormAssistPolicy.NativeLiveGate.PASS&&gate!=FormAssistPolicy.NativeLiveGate.AUTHORIZATION,
+                FormAssistPolicy.nativeLiveRetryAllowed(gate));
+        assertTrue(FormAssistPolicy.nativeSplitRefreshCandidate(true,true));
+        assertFalse(FormAssistPolicy.nativeSplitRefreshCandidate(false,true));
+        assertFalse(FormAssistPolicy.nativeSplitRefreshCandidate(true,false));
+        assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,1,0,0,3));
+        assertEquals(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,FormAssistPolicy.fillPlan(7,3,0,0,1));
+        assertEquals(FormAssistPolicy.FillAction.VERIFIED,FormAssistPolicy.fillPlan(7,7,0,0,7));
+        assertTrue(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,1,100,1000));
+        assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,2,100,1000));
+        assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,0,1000,1000));
+    }
 }

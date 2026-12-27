@@ -194,6 +194,24 @@ final class FormAssistPolicy {
     static boolean isolatedAction(boolean web,boolean clickable,boolean editable,int nodes,int labels,int otherText,int otherActions){
         return web&&clickable&&!editable&&nodes>=2&&nodes<=8&&labels==1&&otherText==0&&otherActions==0;
     }
+    // The only split-counter digits that can affect native row proof are
+    // descendants of an exclusive bounded text role. Unrelated page numbers
+    // are not dependencies; they must not veto an otherwise fresh row.
+    static boolean nativeSplitRefreshCandidate(boolean exclusiveRoleScope,boolean counterPart){
+        return exclusiveRoleScope&&counterPart;
+    }
+    enum NativeLiveGate {
+        PASS("通過"), DOCUMENT("文件節點刷新失敗"), EVIDENCE("欄位或標記刷新失敗"),
+        ROW_SET("重新證明不足"), ROW_CHANGED("欄位結構或計數已變動"),
+        ADDRESS("網址或安全標記重新核驗失敗"), ROOT("即時前景根不相符"),
+        TARGET("目標欄位目前不可寫"), WINDOW("目標位置視窗證明未通過"),
+        AUTHORIZATION("授權或商品狀態未通過"), READBACK("先前內容已變動");
+        final String label;
+        NativeLiveGate(String label){this.label=label;}
+    }
+    static boolean nativeLiveRetryAllowed(NativeLiveGate gate){
+        return gate!=null&&gate!=NativeLiveGate.PASS&&gate!=NativeLiveGate.AUTHORIZATION;
+    }
     enum FillAction { WAIT_FIELDS, WAIT_READBACK, WAIT_COPYRIGHT, WRITE_TITLE, WRITE_DESCRIPTION, WRITE_COPYRIGHT, VERIFIED, OCCUPIED, AMBIGUOUS }
     /** Only a complete known pair of title/description may begin a staged fill.
      * Copyright may appear later. The next write requires readback of every
