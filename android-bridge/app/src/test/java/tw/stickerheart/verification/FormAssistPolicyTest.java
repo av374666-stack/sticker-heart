@@ -894,6 +894,17 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,max,max,true,true,0,100,250,300));
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,FormAssistPolicy.MAX_NODES,true,true,0,100,250,300));
     }
+    @Test public void dispatchedReadbackResumesOnlyOnceAfterSameDocumentForegroundReturn(){
+        assertEquals(1500L,FormAssistPolicy.postWriteReadDelay(true));
+        assertEquals(0L,FormAssistPolicy.postWriteReadDelay(false));
+        for(int flags=0;flags<32;flags++)
+            assertEquals(flags==11,FormAssistPolicy.postWriteResumeAllowed((flags&1)!=0,(flags&2)!=0,
+                (flags&4)!=0,(flags&8)!=0,(flags&16)!=0,1,100,3000));
+        assertFalse(FormAssistPolicy.postWriteResumeAllowed(true,true,false,true,false,0,100,3000));
+        assertFalse(FormAssistPolicy.postWriteResumeAllowed(true,true,false,true,false,8,100,3000));
+        assertFalse(FormAssistPolicy.postWriteResumeAllowed(true,true,false,true,false,1,1500,3000));
+        assertTrue(FormAssistPolicy.postWriteResumeAllowed(true,true,false,true,false,3,1499,3000));
+    }
     @Test public void changedNativeRootRequiresFreshExactShellAndExclusiveForeground(){
         for(int flags=0;flags<16;flags++)
             assertEquals(flags==15,FormAssistPolicy.nativeRootReplacementAllowed((flags&1)!=0,(flags&2)!=0,
