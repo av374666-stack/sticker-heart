@@ -477,8 +477,10 @@ public class MainActivity extends FragmentActivity {
                 startActivity(existing);
                 return;
             }
-            // Explicit manual LINE entry may start the official login flow.
-            Intent line=new Intent(Intent.ACTION_VIEW,Uri.parse(FormAssistPolicy.OFFICIAL_ENTRY));
+            // An explicit manual manager action starts at the fixed official
+            // manager, never at a previously failed OAuth-start address.
+            // LINE itself may ask the owner to authenticate if needed.
+            Intent line=new Intent(Intent.ACTION_VIEW,Uri.parse(FormAssistPolicy.MANAGER_ENTRY));
             if(route==FormAssistPolicy.BrowserRoute.CHROME_OFFICIAL){
                 line.setPackage(FormAssistPolicy.CHROME);
                 // Android's browser intent requests reuse of the calling app's own tab.

@@ -341,4 +341,14 @@ public class AssistFeedbackTest {
         f.start(400,1000);
         assertFalse(f.description(401).contains("最近寫入請求"));
     }
+    @Test public void login400FeedbackDoesNotClaimLoginOrFormSuccess(){
+        AssistFeedback f=new AssistFeedback();f.start(100,1000);
+        f.note(AssistFeedback.Step.LINE_LOGIN_400_WAIT,200);
+        assertTrue(f.description(201).contains("400 錯誤"));
+        f.note(AssistFeedback.Step.LINE_LOGIN_400_RETRY,300);
+        assertTrue(f.description(301).contains("不重送失效登入網址"));
+        f.finish(AssistFeedback.Step.LINE_LOGIN_400_STOP,400);
+        assertTrue(f.description(401).contains("已停止"));
+        assertTrue(f.description(401).contains("原授權保留"));
+    }
 }
