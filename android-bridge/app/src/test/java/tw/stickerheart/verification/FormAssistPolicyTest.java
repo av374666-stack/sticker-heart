@@ -840,4 +840,23 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,2,100,1000));
         assertFalse(FormAssistPolicy.formCacheScheduleAllowed(true,false,0,2,1,false,true,true,0,1000,1000));
     }
+    @org.junit.Test public void nativeSecondReadRetainsOnlyExactAuthorizedScheduledWait(){
+        assertTrue(FormAssistPolicy.nativeRowScheduledHold(true,true,true,true,100,500,1600,26000,300000));
+        assertFalse(FormAssistPolicy.nativeRowScheduledHold(false,true,true,true,100,500,1600,26000,300000));
+        assertFalse(FormAssistPolicy.nativeRowScheduledHold(true,false,true,true,100,500,1600,26000,300000));
+        assertFalse(FormAssistPolicy.nativeRowScheduledHold(true,true,false,true,100,500,1600,26000,300000));
+        assertFalse(FormAssistPolicy.nativeRowScheduledHold(true,true,true,false,100,500,1600,26000,300000));
+        assertFalse(FormAssistPolicy.nativeRowScheduledHold(true,true,true,true,100,1600,1600,26000,300000));
+        assertFalse(FormAssistPolicy.nativeRowScheduledHold(true,true,true,true,100,12000,14000,26000,300000));
+        assertFalse(FormAssistPolicy.nativeRowScheduledHold(true,true,true,true,100,500,1600,26000,500));
+        assertTrue(FormAssistPolicy.nativeRowFreshPair(true,100,1600));
+        assertFalse(FormAssistPolicy.nativeRowFreshPair(false,100,1600));
+        assertFalse(FormAssistPolicy.nativeRowFreshPair(true,100,10200));
+        assertFalse(FormAssistPolicy.nativeRowAdvanceAllowed(true,false));
+        assertTrue(FormAssistPolicy.nativeRowAdvanceAllowed(true,true));
+        assertTrue(FormAssistPolicy.nativeRowAdvanceAllowed(false,false));
+        // 200138: description requested, title matched; no replay.
+        assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,1,0,0,2));
+        assertEquals(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,FormAssistPolicy.fillPlan(7,3,0,0,2));
+    }
 }

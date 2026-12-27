@@ -103,6 +103,7 @@ final class AssistFeedback {
         FILL_AMBIGUOUS("官方欄位對應不唯一；不填入任何其他欄位"),
         FORM_CACHE_RECHECK("官方表單欄位尚未完整呈現；限次重新擷取 Android 快照，不重複填寫"),
         FIELD_FOCUS_REQUESTED("已限次聚焦唯一已核對的欄位；等待新的可寫入證明，尚未填寫"),
+        NATIVE_ROW_SECOND_WAIT("已重新讀回原生欄位；等待第二次安全核驗，不重複填寫"),
         FIELD_GEOMETRY_WAIT("已辨識兩個欄位的精確標籤及字數計數；等待第二次安全核對，尚未填寫"),
         FIELD_GEOMETRY_BLOCKED("已辨識欄位結構但未取得即時可見／前景證明；未填寫"),
         FIELD_GEOMETRY_REVEAL("已限次請求呈現唯一欄位；等待全新安全快照，尚未填寫"),
@@ -149,12 +150,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="",uploadProbe="",treeProbe="";
-    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="";
+    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -199,6 +200,16 @@ final class AssistFeedback {
         if(active)nativeLiveProbe="\n逐欄即時核驗："+(phase==0?"讀回":phase==1?"顯示":phase==2?"寫入前":"最後核驗")
             +"；目標 "+(target==0?"標題":target==1?"說明":target==2?"版權":"三欄")
             +"；"+gate.label+"；"+(gate==FormAssistPolicy.NativeLiveGate.PASS?"未代表寫入成功":"只等待重新讀取，不重送寫入");
+    }
+    synchronized void nativeRowPairProbe(boolean stable,boolean fresh,boolean held,long now){
+        expire(now);
+        if(active)nativePairProbe="\n原生讀回續接：第二次核驗 "+(stable?"通過":"等待")+"；快取新讀 "+(fresh?1:0)
+            +"；同文件間隔保留 "+(held?1:0)+"；單次讀回不授權寫入";
+    }
+    synchronized void nativeDispatchProbe(int target,boolean accepted,long now){
+        expire(now);
+        if(active)nativeDispatchProbe="\n最近寫入請求："+(target==0?"標題":target==1?"說明":"版權")
+            +"；Android 回傳 "+(accepted?"接受":"未確認")+"；等待獨立讀回，不重送";
     }
     synchronized void auxiliaryFormProbe(int excluded,long now){
         expire(now);if(active)probe+="\n已獨立辨識並排除非目標欄位 "+excluded+"；不會寫入";
@@ -301,8 +312,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}
