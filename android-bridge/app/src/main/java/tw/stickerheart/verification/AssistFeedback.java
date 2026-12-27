@@ -153,13 +153,13 @@ final class AssistFeedback {
     private Step lastSpecific=Step.IDLE;
     private String probe="";
     private String windowProbe="";
-    private String formProbe="",uploadProbe="",treeProbe="";
+    private String formProbe="",uploadProbe="",treeProbe="",missingTreeProbe="";
     private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -175,6 +175,10 @@ final class AssistFeedback {
         if(active)treeProbe="\n完整樹補讀：節點 "+count+"/"+limit+"；節點上限 "+((reasons&1)!=0?1:0)
             +"／深度 "+((reasons&2)!=0?1:0)+"／缺子節點 "+((reasons&4)!=0?1:0)
             +"／讀取逾時 "+((reasons&8)!=0?1:0)+"；新讀 "+(fresh?1:0)+"；不操作不完整畫面";
+    }
+    synchronized void missingTreeRetryProbe(int attempt,boolean complete,long now){
+        expire(now);
+        if(active)missingTreeProbe="\n缺節點獨立重讀："+attempt+"/2；完整快照 "+(complete?1:0)+"；仍需正常安全核驗";
     }
     synchronized void clearTreeProbe(long now){expire(now);if(active)treeProbe="";}
     synchronized void nativeRowProbe(int roles,int proven,int visible,int ambiguous,long now){
@@ -316,8 +320,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

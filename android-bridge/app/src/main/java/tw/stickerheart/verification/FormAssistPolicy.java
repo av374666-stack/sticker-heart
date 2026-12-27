@@ -273,6 +273,14 @@ final class FormAssistPolicy {
         return chrome&&smart&&!verifyOnly&&(navigation==2||navigation==3)&&(stage==0||stage==2)
             &&approved&&!uncertain&&now>=0&&now<expires?MAX_FORM_NODES:MAX_NODES;
     }
+    // A missing Android child is a transient capture failure, not a partial
+    // form proof. The recovery budget is independent of the two normal cache
+    // modes, and never applies to node/depth/time-limit failures.
+    static boolean missingFormTreeRetryAllowed(int reasons,int count,int limit,boolean scoped,
+            boolean authorized,int attempt,long now,long deadline,long expires){
+        return reasons==4&&count>0&&count<limit&&limit==MAX_FORM_NODES&&scoped&&authorized
+            &&attempt>=0&&attempt<2&&now>=0&&now<deadline&&now<expires;
+    }
     static long formCacheReadWindow(boolean form){return form?25000L:12000L;}
     static long formCacheCaptureWindow(boolean form){return form?6000L:4000L;}
     // These lower rights-declaration fields are NEVER writable by this app.
