@@ -154,12 +154,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="",uploadProbe="",treeProbe="",missingTreeProbe="";
-    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="";
+    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="",nativeForegroundProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";nativeForegroundProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -214,6 +214,13 @@ final class AssistFeedback {
         expire(now);
         if(active)nativeShellProbe+="\n即時文件重證：同一節點 "+identity+"；新節點刷新 "+fresh
             +"；非空範圍相符 "+bounds+"；不以舊文件授權";
+    }
+    synchronized void nativeForegroundProbe(boolean firstWindow,boolean currentRoot,boolean currentWindow,
+            boolean sameRoot,boolean secondShell,boolean exclusiveWindow,long now){
+        expire(now);
+        if(active)nativeForegroundProbe="\n即時前景重證：起始同窗 "+(firstWindow?1:0)+"；新根存在 "+(currentRoot?1:0)
+            +"；新根同窗 "+(currentWindow?1:0)+"；根身分相符 "+(sameRoot?1:0)
+            +"；替代根完整重證 "+(secondShell?1:0)+"；獨立前景 "+(exclusiveWindow?1:0);
     }
     synchronized void nativeLiveProbe(int phase,int target,FormAssistPolicy.NativeLiveGate gate,long now){
         expire(now);
@@ -332,8 +339,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

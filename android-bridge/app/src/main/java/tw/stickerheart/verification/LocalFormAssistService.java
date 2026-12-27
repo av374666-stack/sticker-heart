@@ -2859,13 +2859,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         return node.getChildCount()==count;
     }
-    private FormAssistPolicy.NativeLiveGate freshNativeRowSurface(){
-        if(verifiedDocument==null||verifiedAddress==null)return FormAssistPolicy.NativeLiveGate.DOCUMENT;
-        int window=verifiedDocument.getWindowId();
-        Rect snapshotBounds=new Rect();verifiedDocument.getBoundsInScreen(snapshotBounds);
-        AccessibilityNodeInfo root=getRootInActiveWindow();
-        if(root==null)root=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
-        if(root==null)return FormAssistPolicy.NativeLiveGate.ROOT;
+    private FormAssistPolicy.NativeLiveGate readNativeRowShell(AccessibilityNodeInfo root,int window,
+            Rect snapshotBounds,long outerDeadline){
         ArrayList<AccessibilityNodeInfo> shell=new ArrayList<>();
         int documents=0,matchingDocuments=0,security=0;
         int sameIdentity=0,freshDocument=0,matchingBounds=0;
@@ -2874,8 +2869,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(root.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(root.getPackageName()))){
                 return FormAssistPolicy.NativeLiveGate.ROOT;
             }
-            long now=SystemClock.elapsedRealtime();
-            long deadline=Math.min(expires,now+3000);
+            long deadline=Math.min(outerDeadline,SystemClock.elapsedRealtime()+3000);
             if(!root.refresh()||!collectNativeShell(root,shell,window,0,deadline))
                 return FormAssistPolicy.NativeLiveGate.ADDRESS;
             // Refresh only current visible native controls, not hidden or
@@ -2914,20 +2908,65 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!FormAssistPolicy.liveNativeShellAllowed(complete,documents,matchingDocuments,verifiedAddress,current,
                     security,verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime(),expires))
                 return FormAssistPolicy.NativeLiveGate.ADDRESS;
-            // The shell read is not a foreground permit. Confirm the active
-            // root again, and keep the existing target-window/live row gates.
-            AccessibilityNodeInfo active=getRootInActiveWindow();
-            if(active==null)active=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
-            if(active==null)return FormAssistPolicy.NativeLiveGate.ROOT;
-            try{return active.getWindowId()==window&&FormAssistPolicy.CHROME.equals(value(active.getPackageName()))
-                    &&active.equals(root)?FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.ROOT;}
-            finally{active.recycle();}
+            return FormAssistPolicy.NativeLiveGate.PASS;
         }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.ADDRESS;}
         finally{
             feedback.nativeShellProbe(shell.size(),complete,documents,matchingDocuments,addressMatch,security,
                     verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime());
             feedback.nativeDocumentProbe(sameIdentity,freshDocument,matchingBounds,SystemClock.elapsedRealtime());
-            if(shell.isEmpty())root.recycle();else for(AccessibilityNodeInfo n:shell)n.recycle();
+            // Root ownership stays with the caller; only recycle its shell children.
+            for(int i=1;i<shell.size();i++)shell.get(i).recycle();
+        }
+    }
+    private boolean sameNativeChromeWindow(AccessibilityNodeInfo root,int window){
+        return root!=null&&root.getWindowId()==window&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));
+    }
+    private AccessibilityNodeInfo currentNativeRoot(){
+        // Preserve the cache-independent capture mode, including the root
+        // retrieval strategy used by the scheduled full form read.
+        AccessibilityNodeInfo root=cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33?getRootInActiveWindow(0):getRootInActiveWindow();
+        // An explicit non-Chrome root must never be replaced by a background root.
+        return root==null?recoverForegroundRoot(FormAssistPolicy.CHROME,false):root;
+    }
+    private FormAssistPolicy.NativeLiveGate freshNativeRowSurface(){
+        if(verifiedDocument==null||verifiedAddress==null)return FormAssistPolicy.NativeLiveGate.DOCUMENT;
+        int window=verifiedDocument.getWindowId();
+        Rect snapshotBounds=new Rect();verifiedDocument.getBoundsInScreen(snapshotBounds);
+        long deadline=Math.min(expires,SystemClock.elapsedRealtime()+4500);
+        AccessibilityNodeInfo root=null,active=null;
+        boolean firstWindow=false,activePresent=false,activeWindow=false,sameRoot=false,secondShell=false,exclusiveWindow=false;
+        try{
+            root=currentNativeRoot();
+            firstWindow=sameNativeChromeWindow(root,window);
+            if(!firstWindow)return FormAssistPolicy.NativeLiveGate.ROOT;
+            FormAssistPolicy.NativeLiveGate gate=readNativeRowShell(root,window,snapshotBounds,deadline);
+            if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
+            active=currentNativeRoot();
+            activePresent=active!=null;
+            activeWindow=sameNativeChromeWindow(active,window);
+            if(!activeWindow||SystemClock.elapsedRealtime()>=deadline)return FormAssistPolicy.NativeLiveGate.ROOT;
+            sameRoot=active.equals(root);
+            if(sameRoot)return FormAssistPolicy.NativeLiveGate.PASS;
+            // A different root identity does not itself authorize continuation.
+            // At most one independent full native shell read from the new active
+            // root, with the exact same document, viewport, address and security.
+            // A positive panel proof is only the already consumed same-scan proof.
+            gate=readNativeRowShell(active,window,snapshotBounds,deadline);
+            secondShell=gate==FormAssistPolicy.NativeLiveGate.PASS;
+            if(!secondShell)return gate;
+            // This is a read-only foreground proof, never a tap. Reject any
+            // competing application or overlay, and re-observe the current root
+            // through the established unique target application-window gate.
+            exclusiveWindow=!snapshotBounds.isEmpty()
+                &&proveTapWindow(window,snapshotBounds.centerX(),snapshotBounds.centerY(),0,2,1,0)==null;
+            return FormAssistPolicy.nativeRootReplacementAllowed(firstWindow,activeWindow,secondShell,exclusiveWindow,
+                    SystemClock.elapsedRealtime(),deadline)?FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.ROOT;
+        }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.ROOT;}
+        finally{
+            feedback.nativeForegroundProbe(firstWindow,activePresent,activeWindow,sameRoot,secondShell,exclusiveWindow,
+                    SystemClock.elapsedRealtime());
+            if(active!=null&&active!=root)active.recycle();
+            if(root!=null)root.recycle();
         }
     }
     private FormAssistPolicy.NativeLiveGate nativeLiveGate(NativeRowField[] rows,List<AccessibilityNodeInfo> nodes,int pack){

@@ -370,9 +370,15 @@ public class AssistFeedbackTest {
         assertTrue(f.description(201).contains("同一節點 1；新節點刷新 0；非空範圍相符 0；不以舊文件授權"));
         f.nativeShellProbe(36,true,1,1,true,1,false,false,202);
         f.nativeDocumentProbe(1,1,1,202);
+        f.nativeForegroundProbe(true,true,true,false,true,true,202);
+        assertTrue(f.description(203).contains("起始同窗 1；新根存在 1；新根同窗 1；根身分相符 0；替代根完整重證 1；獨立前景 1"));
         assertTrue(f.description(203).contains("同一節點 1；新節點刷新 1；非空範圍相符 1"));
         assertFalse(f.description(203).contains("新節點刷新 0"));
+        f.nativeForegroundProbe(true,false,false,false,false,false,204);
+        assertTrue(f.description(205).contains("新根存在 0；新根同窗 0；根身分相符 0；替代根完整重證 0；獨立前景 0"));
+        assertFalse(f.description(205).contains("新根存在 1；新根同窗 1"));
         f.start(300,1000);
         assertFalse(f.description(301).contains("即時原生外框"));
+        assertFalse(f.description(301).contains("即時前景重證"));
     }
 }
