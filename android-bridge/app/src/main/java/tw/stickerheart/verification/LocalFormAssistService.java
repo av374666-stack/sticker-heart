@@ -169,6 +169,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     // native address during the bounded recovery. No DOM content or credentials
     // are stored in the cache recovery state.
     private int cacheRecoveryFirstMask,cacheRecoverySecondMask,formCacheFirstMask,formCacheSecondMask;
+    private int missingTreeFirstMask,missingTreeSecondMask;
     private boolean cachePendingForm;
     private String cachePendingAddress,verifiedAddress;
     private int fieldFocusMask;
@@ -250,7 +251,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void resetTlsSession(){
         clearVisualScope();visualAttempted=false;visualAttempts=0;visualRetryAddress=null;visualRetryWindow=-1;
         resetTlsProof();lastTlsKey=null;tlsAttempts=0;expandedTreeAttempted=false;
-        restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
+        restoreCaptureCache();cacheRecoveryFirstMask=0;cacheRecoverySecondMask=0;formCacheFirstMask=0;formCacheSecondMask=0;missingTreeFirstMask=0;missingTreeSecondMask=0;fieldFocusMask=0;clearCacheSchedule();
         treeRecoveryMask=0;clearUnknownSurfaceObservation();clearManagerObservation();clearGeometryObservation();clearFieldGeometry();fieldRevealMask=0;copyrightRevealMask=0;copyrightBlurMask=0;copyrightFocusMask=0;copyrightScrollMask=0;clearCopyrightObservation();
         homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
         login400RetryUsed=false;login400RequestedAt=0;clearLogin400Observation();
@@ -438,6 +439,59 @@ public final class LocalFormAssistService extends AccessibilityService {
             clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return null;
         }
     }
+    /** A null child invalidates the entire capture. On the already scoped
+     * form read schedule, permit at most two independent root recaptures per
+     * requested-field mask using normal cache/prefetch, not a stitched tree.
+     * The fresh root must pass the same origin, TLS, row and foreground gates.
+     * No readback/command/deadline is inferred from the incomplete capture. */
+    private AccessibilityNodeInfo retryMissingFormTree(int window,int pack,ArrayList<AccessibilityNodeInfo> nodes){
+        int phase=FormAssistPolicy.formReadbackBit(pack,fillRequestedMask);
+        int attempt=(missingTreeFirstMask&phase)==0?0:(missingTreeSecondMask&phase)==0?1:2;
+        long now=SystemClock.elapsedRealtime();
+        SaleCheckpoint checkpoint=new SaleCheckpoint(this);
+        boolean scoped=Build.VERSION.SDK_INT>=33&&cachePendingForm&&phase!=0&&cachePendingPhase==phase
+            &&cachePendingWindow==window&&window>=0&&cachePendingAddress!=null
+            &&FormAssistPolicy.official(cachePendingAddress,true);
+        boolean authorized=pending==pack&&smart&&!verifyOnly&&(stage==0||stage==2)
+            &&(navigationStage==2||navigationStage==3)&&approved(this,pack)
+            &&!checkpoint.uncertain(pack)&&!checkpoint.observed(pack);
+        if(!FormAssistPolicy.missingFormTreeRetryAllowed(treeLimitReason,nodes.size(),captureNodeLimit,
+                scoped,authorized,attempt,now,cacheReadDeadline,expires))return null;
+        if(attempt==0)missingTreeFirstMask|=phase;else missingTreeSecondMask|=phase;
+        // Never retain a single node from the failed traversal.
+        for(AccessibilityNodeInfo node:nodes)node.recycle();
+        nodes.clear();scanParents.clear();
+        feedback.missingTreeRetryProbe(attempt+1,false,now);
+        try{
+            if(cacheDisabledThisScan){
+                if(!setCacheEnabled(true))return null;
+                cacheDisabledThisScan=false;
+            }
+            if(!clearCache())return null;
+            cacheFreshThisScan=true;
+            cacheCaptureDeadline=Math.min(Math.min(expires,cacheReadDeadline),
+                now+FormAssistPolicy.formCacheCaptureWindow(true));
+            AccessibilityNodeInfo fresh=getRootInActiveWindow();
+            if(fresh==null)return null;
+            if(fresh.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(fresh.getPackageName()))){
+                fresh.recycle();return null;
+            }
+            truncated=false;treeLimitReason=0;
+            collect(fresh,nodes,0,null);
+            long readNow=SystemClock.elapsedRealtime();
+            if(truncated||nodes.size()>=captureNodeLimit){
+                reportTreeLimit(nodes.size());return null;
+            }
+            String address=chromeAddress(nodes);
+            if(readNow>=cacheReadDeadline||readNow>=expires||pending!=pack||!approved(this,pack)
+                    ||!cachePendingAddress.equals(address)||!scheduledReadPreflight(nodes,address,window,pack,readNow)){
+                clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return null;
+            }
+            feedback.clearTreeProbe(readNow);
+            feedback.missingTreeRetryProbe(attempt+1,true,readNow);
+            return fresh;
+        }catch(RuntimeException ignored){return null;}
+    }
     private void explainWebRoot(){
         if(!requestExpandedTree())note(webRootIssue);
     }
@@ -590,13 +644,19 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             scanParents.clear();
             collect(root,nodes,0,null);
-            if(truncated||nodes.size()>=captureNodeLimit){reportTreeLimit(nodes.size());return;}
+            boolean recoveredMissingTree=false;
+            if(truncated||nodes.size()>=captureNodeLimit){
+                reportTreeLimit(nodes.size());
+                root=retryMissingFormTree(root.getWindowId(),pack,nodes);
+                if(root==null)return;
+                recoveredMissingTree=true;
+            }
             feedback.clearTreeProbe(SystemClock.elapsedRealtime());
             // Preflight the existing native address/security before spending a
             // bounded fresh read. A panel opening/closing, absent proof, or
             // different URL must use the existing origin verification path.
             // Every recaptured tree still goes through that path independently.
-            if(FormAssistPolicy.CHROME.equals(name)&&cachePendingReads>0){
+            if(!recoveredMissingTree&&FormAssistPolicy.CHROME.equals(name)&&cachePendingReads>0){
                 long captureNow=SystemClock.elapsedRealtime();
                 int window=root.getWindowId();
                 // A native panel may have its own window; do not invalidate the
@@ -618,7 +678,11 @@ public final class LocalFormAssistService extends AccessibilityService {
                             root=freshScheduledRoot(window,captureNow);
                             if(root==null)return;
                             truncated=false;treeLimitReason=0;collect(root,nodes,0,null);
-                            if(truncated||nodes.size()>=captureNodeLimit){reportTreeLimit(nodes.size());return;}
+                            if(truncated||nodes.size()>=captureNodeLimit){
+                                reportTreeLimit(nodes.size());
+                                root=retryMissingFormTree(window,pack,nodes);
+                                if(root==null)return;
+                            }
                             if(!addressBefore.equals(chromeAddress(nodes))){
                                 clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return;
                             }
@@ -3369,7 +3433,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!FormAssistPolicy.nativeRowAdvanceAllowed(rowMask!=0,nativePairStable)){
             // Fresh content is reported above without granting permission to
             // reveal, write or enter the verified/complete state.
-            if((fillRequestedMask&~matching)!=0)recoverFormCache(pack);
+            recoverFormCache(pack);
             note(AssistFeedback.Step.NATIVE_ROW_SECOND_WAIT);return;
         }
         FormAssistPolicy.FillAction plan=FormAssistPolicy.fillPlan(present,matching,occupied,ambiguous,fillRequestedMask);

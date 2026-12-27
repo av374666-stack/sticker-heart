@@ -351,4 +351,14 @@ public class AssistFeedbackTest {
         assertTrue(f.description(401).contains("已停止"));
         assertTrue(f.description(401).contains("原授權保留"));
     }
+    @Test public void missingChildRetryDoesNotClaimWriting(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.missingTreeRetryProbe(1,false,200);
+        assertTrue(f.description(201).contains("缺節點獨立重讀：1/2；完整快照 0"));
+        f.missingTreeRetryProbe(2,true,300);
+        assertTrue(f.description(301).contains("缺節點獨立重讀：2/2；完整快照 1；仍需正常安全核驗"));
+        f.start(400,1000);
+        assertFalse(f.description(401).contains("缺節點獨立重讀"));
+    }
 }

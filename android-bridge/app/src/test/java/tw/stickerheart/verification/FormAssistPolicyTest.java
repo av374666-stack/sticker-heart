@@ -880,4 +880,18 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.line400RetrySettling(true,100,5100,300000));
         assertFalse(FormAssistPolicy.line400RetrySettling(false,100,200,300000));
     }
+    @Test public void missingChildRecoveryIsBoundedAndScoped(){
+        int max=FormAssistPolicy.MAX_FORM_NODES;
+        assertTrue(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,max,true,true,0,100,250,300));
+        assertTrue(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,max,true,true,1,100,250,300));
+        assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,max,true,true,2,100,250,300));
+        for(int reason:new int[]{0,1,2,5,6,8,12})
+            assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(reason,147,max,true,true,0,100,250,300));
+        assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,max,false,true,0,100,250,300));
+        assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,max,true,false,0,100,250,300));
+        assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,max,true,true,0,250,250,300));
+        assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,max,true,true,0,250,300,250));
+        assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,max,max,true,true,0,100,250,300));
+        assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,FormAssistPolicy.MAX_NODES,true,true,0,100,250,300));
+    }
 }
