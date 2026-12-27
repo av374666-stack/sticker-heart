@@ -894,6 +894,13 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,max,max,true,true,0,100,250,300));
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,FormAssistPolicy.MAX_NODES,true,true,0,100,250,300));
     }
+    @Test public void changedNativeRootRequiresFreshExactShellAndExclusiveForeground(){
+        for(int flags=0;flags<16;flags++)
+            assertEquals(flags==15,FormAssistPolicy.nativeRootReplacementAllowed((flags&1)!=0,(flags&2)!=0,
+                (flags&4)!=0,(flags&8)!=0,100,200));
+        assertFalse(FormAssistPolicy.nativeRootReplacementAllowed(true,true,true,true,200,200));
+        assertFalse(FormAssistPolicy.nativeRootReplacementAllowed(true,true,true,true,-1,200));
+    }
     @Test public void liveNativeDocumentMustBeFreshAndKeepExactViewport(){
         for(int flags=0;flags<8;flags++)
             assertEquals(flags==7,FormAssistPolicy.liveNativeDocumentMatch((flags&1)!=0,(flags&2)!=0,(flags&4)!=0));

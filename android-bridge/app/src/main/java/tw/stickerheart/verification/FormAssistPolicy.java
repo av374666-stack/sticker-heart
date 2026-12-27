@@ -242,6 +242,13 @@ final class FormAssistPolicy {
     // Chrome root, never from the old accessibility nodes. The exact document
     // and URL must survive, with current HTTPS evidence or a consumed native
     // panel proof from this same scan only. A negative indication always wins.
+    // A changed Android root identity is never enough. Only the newly
+    // active same-window root's independent shell proof plus the exclusive
+    // current application-window proof can replace the root-object identity.
+    static boolean nativeRootReplacementAllowed(boolean firstWindow,boolean currentWindow,boolean freshSameDocumentShell,
+            boolean exclusiveForeground,long now,long deadline){
+        return firstWindow&&currentWindow&&freshSameDocumentShell&&exclusiveForeground&&now>=0&&now<deadline;
+    }
     static boolean liveNativeDocumentMatch(boolean sameIdentity,boolean freshDocument,boolean sameNonemptyBounds){
         return sameIdentity&&freshDocument&&sameNonemptyBounds;
     }
