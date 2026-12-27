@@ -154,12 +154,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="",uploadProbe="",treeProbe="",missingTreeProbe="";
-    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="";
+    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -202,6 +202,13 @@ final class AssistFeedback {
     synchronized void nativeRowSequenceProbe(int proven,int actionable,long now){
         expire(now);if(active)probe+="\n逐欄安全續接：結構證明 "+Integer.bitCount(proven)+"/3；目前可操作 "
             +Integer.bitCount(actionable)+"/3；畫面外只核對或顯示，不寫入";
+    }
+    synchronized void nativeShellProbe(int count,boolean complete,int documents,int matching,boolean address,int security,
+            boolean panel,boolean blocked,long now){
+        expire(now);
+        if(active)nativeShellProbe="\n即時原生外框：節點 "+count+"；完整 "+(complete?1:0)+"；文件 "+documents+"／同一 "+matching
+            +"；網址相符 "+(address?1:0)+"；安全正證 "+((security&1)!=0?1:0)+"／負證 "+((security&2)!=0?1:0)
+            +"；本輪面板證明 "+(panel?1:0)+"；面板或選單遮擋 "+(blocked?1:0);
     }
     synchronized void nativeLiveProbe(int phase,int target,FormAssistPolicy.NativeLiveGate gate,long now){
         expire(now);
@@ -320,8 +327,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativePairProbe+nativeDispatchProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+treeProbe+missingTreeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}

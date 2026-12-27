@@ -172,6 +172,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int missingTreeFirstMask,missingTreeSecondMask;
     private boolean cachePendingForm;
     private String cachePendingAddress,verifiedAddress;
+    private boolean verifiedPanelThisScan;
     private int fieldFocusMask;
     private int cachePendingPhase,cachePendingWindow=-1,cachePendingMode,cachePendingReads;
     private long cacheReadNext,cacheReadDeadline,cacheCaptureDeadline;
@@ -742,6 +743,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 boolean proved=tlsProof.consume(address,root.getWindowId(),pack,navigationStage,stage,matching,now);
                 resetTlsProof();
                 if(!proved){finish(AssistFeedback.Step.TLS_REJECTED);return;}
+                verifiedPanelThisScan=true;
                 secure=true;
             }
             if(!FormAssistPolicy.official(address,secure)){
@@ -839,7 +841,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!login400SeenThisScan)clearLogin400Observation();restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!login400SeenThisScan)clearLogin400Observation();restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;verifiedPanelThisScan=false;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A launcher can restore an unrelated Google Ads/search tab instead of
      * the official LINE tab (observed on device 200120). No foreign page is
@@ -2828,25 +2830,84 @@ public final class LocalFormAssistService extends AccessibilityService {
                 return FormAssistPolicy.NativeLiveGate.ROW_CHANGED;
         return FormAssistPolicy.NativeLiveGate.PASS;
     }
+    /** Capture only the current native browser shell. Never stitch stale
+     * nodes from the prior form capture or traverse a second web document.
+     * The already verified document is re-proved by exact node identity;
+     * all its rows were refreshed by nativeLiveGate before this check.
+     * No action is issued from this shell, and all its nodes are recycled. */
+    private boolean collectNativeShell(AccessibilityNodeInfo node,List<AccessibilityNodeInfo> shell,
+            int window,int depth,long deadline){
+        if(node==null)return false;
+        shell.add(node);
+        if(shell.size()>400||depth>32||SystemClock.elapsedRealtime()>=deadline
+                ||node.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(node.getPackageName())))return false;
+        // Treat every top-level WebView as opaque, including hidden ones.
+        // The caller requires one and only one exact verified document.
+        if(chromeDocument(node))return true;
+        int count=node.getChildCount();
+        for(int i=0;i<count;i++){
+            if(shell.size()>=400||SystemClock.elapsedRealtime()>=deadline)return false;
+            AccessibilityNodeInfo child=cacheDisabledThisScan&&Build.VERSION.SDK_INT>=33?node.getChild(i,0):node.getChild(i);
+            if(!collectNativeShell(child,shell,window,depth+1,deadline))return false;
+        }
+        return node.getChildCount()==count;
+    }
     private FormAssistPolicy.NativeLiveGate freshNativeRowSurface(){
         if(verifiedDocument==null||verifiedAddress==null||!verifiedDocument.refresh())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
-        ArrayList<AccessibilityNodeInfo> browser=new ArrayList<>(scanParents.keySet());
-        int bars=0;
-        for(AccessibilityNodeInfo n:browser){
-            String id=n.getViewIdResourceName();
-            if(nativeChrome(n)&&"com.android.chrome:id/url_bar".equals(id)){if(!n.refresh())return FormAssistPolicy.NativeLiveGate.ADDRESS;bars++;}
-            else if((statusId(id)||"com.android.chrome:id/location_bar_verbose_status".equals(id))&&!n.refresh())return FormAssistPolicy.NativeLiveGate.ADDRESS;
-        }
-        if(bars!=1||!verifiedAddress.equals(chromeAddress(browser))||(nativeSecurityFlags(browser)&2)!=0)return FormAssistPolicy.NativeLiveGate.ADDRESS;
+        int window=verifiedDocument.getWindowId();
         AccessibilityNodeInfo root=getRootInActiveWindow();
-        // The ordinary scanner and final dispatch already accept this
-        // strictly unique active/focused application root recovery. Match
-        // that behavior only for a null root, never an explicit foreign root.
         if(root==null)root=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
         if(root==null)return FormAssistPolicy.NativeLiveGate.ROOT;
-        try{return root.getWindowId()==verifiedDocument.getWindowId()&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()))
-                ?FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.ROOT;}
-        finally{root.recycle();}
+        ArrayList<AccessibilityNodeInfo> shell=new ArrayList<>();
+        int documents=0,matchingDocuments=0,security=0;
+        boolean complete=false,blocked=false,addressMatch=false;
+        try{
+            if(root.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(root.getPackageName()))){
+                return FormAssistPolicy.NativeLiveGate.ROOT;
+            }
+            long now=SystemClock.elapsedRealtime();
+            long deadline=Math.min(expires,now+3000);
+            if(!root.refresh()||!collectNativeShell(root,shell,window,0,deadline))
+                return FormAssistPolicy.NativeLiveGate.ADDRESS;
+            // Refresh only current visible native controls, not hidden or
+            // replaced status nodes retained in the previous full snapshot.
+            for(AccessibilityNodeInfo n:shell){
+                if(chromeDocument(n)){
+                    documents++;
+                    if(n.equals(verifiedDocument)&&n.refresh()&&chromeDocument(n)&&n.getWindowId()==window)matchingDocuments++;
+                    continue;
+                }
+                String id=n.getViewIdResourceName();
+                if(nativeChrome(n)&&("com.android.chrome:id/url_bar".equals(id)||statusId(id)
+                        ||"com.android.chrome:id/location_bar_verbose_status".equals(id))){
+                    if(!n.refresh()||!nativeChrome(n)||n.getWindowId()!=window)
+                        return FormAssistPolicy.NativeLiveGate.ADDRESS;
+                }
+                if(nativeChrome(n)&&id!=null&&(id.startsWith("com.android.chrome:id/page_info_")
+                        ||"com.android.chrome:id/app_menu_list".equals(id)))blocked=true;
+            }
+            if(SystemClock.elapsedRealtime()>=deadline)return FormAssistPolicy.NativeLiveGate.ADDRESS;
+            complete=true;
+            String current=chromeAddress(shell);
+            addressMatch=verifiedAddress.equals(current);
+            security=nativeSecurityFlags(shell);
+            if(!FormAssistPolicy.liveNativeShellAllowed(complete,documents,matchingDocuments,verifiedAddress,current,
+                    security,verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime(),expires))
+                return FormAssistPolicy.NativeLiveGate.ADDRESS;
+            // The shell read is not a foreground permit. Confirm the active
+            // root again, and keep the existing target-window/live row gates.
+            AccessibilityNodeInfo active=getRootInActiveWindow();
+            if(active==null)active=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+            if(active==null)return FormAssistPolicy.NativeLiveGate.ROOT;
+            try{return active.getWindowId()==window&&FormAssistPolicy.CHROME.equals(value(active.getPackageName()))
+                    &&active.equals(root)?FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.ROOT;}
+            finally{active.recycle();}
+        }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.ADDRESS;}
+        finally{
+            feedback.nativeShellProbe(shell.size(),complete,documents,matchingDocuments,addressMatch,security,
+                    verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime());
+            if(shell.isEmpty())root.recycle();else for(AccessibilityNodeInfo n:shell)n.recycle();
+        }
     }
     private FormAssistPolicy.NativeLiveGate nativeLiveGate(NativeRowField[] rows,List<AccessibilityNodeInfo> nodes,int pack){
         FormAssistPolicy.NativeLiveGate gate=refreshNativeRows(rows,nodes);

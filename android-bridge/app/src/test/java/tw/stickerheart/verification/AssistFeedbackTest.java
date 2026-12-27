@@ -361,4 +361,12 @@ public class AssistFeedbackTest {
         f.start(400,1000);
         assertFalse(f.description(401).contains("缺節點獨立重讀"));
     }
+    @Test public void nativeShellDiagnosticsExposeOnlyEvidenceFlags(){
+        AssistFeedback f=new AssistFeedback();
+        f.start(100,1000);
+        f.nativeShellProbe(65,true,1,1,true,2,false,false,200);
+        assertTrue(f.description(201).contains("完整 1；文件 1／同一 1；網址相符 1；安全正證 0／負證 1"));
+        f.start(300,1000);
+        assertFalse(f.description(301).contains("即時原生外框"));
+    }
 }

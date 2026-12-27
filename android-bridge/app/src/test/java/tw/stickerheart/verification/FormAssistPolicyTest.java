@@ -894,4 +894,22 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,max,max,true,true,0,100,250,300));
         assertFalse(FormAssistPolicy.missingFormTreeRetryAllowed(4,147,FormAssistPolicy.MAX_NODES,true,true,0,100,250,300));
     }
+    @Test public void liveBrowserShellOnlyTrustsSameFreshOriginAndDocument(){
+        String https="https://creator.line.me/my/sticker/create",bare="creator.line.me/my/sticker/create";
+        assertTrue(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https,0,false,false,100,200));
+        assertTrue(FormAssistPolicy.liveNativeShellAllowed(true,1,1,bare,bare,1,false,false,100,200));
+        assertTrue(FormAssistPolicy.liveNativeShellAllowed(true,1,1,bare,bare,0,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,bare,bare,0,false,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https,2,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,bare,bare,3,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,bare,1,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https+"/other",1,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,"https://evil.example/","https://evil.example/",1,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,"http://creator.line.me/","http://creator.line.me/",1,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(false,1,1,https,https,1,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,2,1,https,https,1,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,0,https,https,1,true,false,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https,1,true,true,100,200));
+        assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https,1,true,false,200,200));
+    }
 }
