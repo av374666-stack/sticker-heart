@@ -133,6 +133,8 @@ final class AssistFeedback {
         PICKER_ENTRY_UNCERTAIN("Android 未明確接受開啟選檔請求；在原時限內等待實際系統選檔畫面，不重複點擊"),
         PICKER_ROOT("等待 Android 唯一私密 ZIP 根目錄；未選檔"),
         PICKER_ROOT_REQUESTED("已請求 Android 私密 ZIP 根目錄導航；尚未選檔"),
+        PICKER_NAV_RECHECK("Android 選檔器轉場：等待同一原生控制穩定及全新視窗核驗；未點擊"),
+        PICKER_NAV_UNCERTAIN("Android 未明確接受根目錄導航；等待實際切換，不重送、不選取其他檔案"),
         PICKER_FILE("未辨識唯一的指定核准 ZIP；未選取"),
         ZIP_EXPIRED("核准 ZIP 不再有效；未操作"),
         EXPIRED("本機輔助已逾時；未繼續操作"),

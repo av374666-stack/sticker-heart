@@ -153,7 +153,8 @@ public final class LocalFormAssistService extends AccessibilityService {
     private boolean formRecoverySeenThisScan;
     private int pickerFileWindow=-1,pickerFilePack=-1;
     private long pickerFileSince;
-    private boolean pickerFileSeenThisScan;
+    private boolean pickerFileSeenThisScan,pickerNavSeenThisScan;
+    private final NativePickerProof.StableNavigation pickerNavigation=new NativePickerProof.StableNavigation();
     private final ScopedReadback<AccessibilityNodeInfo> uploadReadback=newNodeReadback();
     private boolean uploadReadbackSeenThisScan;
     private final java.util.List<ScopedReadback<AccessibilityNodeInfo>> reviewReadback=java.util.Arrays.asList(
@@ -367,7 +368,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
         login400RetryUsed=false;login400RequestedAt=0;clearLogin400Observation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
-        formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();uploadReadback.reset();resetReviewReadback();pickerEntryUncertain=false;
+        formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();pickerNavigation.clear();uploadReadback.reset();resetReviewReadback();pickerEntryUncertain=false;
         restoreNormalTree();
     }
     private void restoreNormalTree(){
@@ -744,7 +745,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1)){
             // A foreground change must break an incomplete two-read observation.
-            uploadReadback.reset();resetReviewReadback();clearHomeObservation();clearFieldGeometry();clearLogin400Observation();return;
+            uploadReadback.reset();resetReviewReadback();clearHomeObservation();clearFieldGeometry();clearLogin400Observation();pickerNavigation.clear();return;
         }
         if(visualInFlight){
             if(visualScope!=null&&visualLive(visualScope)){
@@ -752,7 +753,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 visualInterrupted(visualScope);
             }else visualFailed();
         }
-        busy=true;reviewSeenThisScan=0;nativeRootContradictionThisScan=false;login400SeenThisScan=false;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;uploadReadbackSeenThisScan=false;
+        busy=true;reviewSeenThisScan=0;nativeRootContradictionThisScan=false;login400SeenThisScan=false;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;pickerNavSeenThisScan=false;uploadReadbackSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -972,7 +973,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!login400SeenThisScan)clearLogin400Observation();restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();clearUnseenReviewReadback();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;verifiedPanelThisScan=false;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!login400SeenThisScan)clearLogin400Observation();restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();clearUnseenReviewReadback();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!pickerNavSeenThisScan)pickerNavigation.clear();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;verifiedPanelThisScan=false;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A launcher can restore an unrelated Google Ads/search tab instead of
      * the official LINE tab (observed on device 200120). No foreign page is
@@ -4440,7 +4441,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!same||pending!=pack||deadline<0||!approved(this,pack)||state.uncertain(pack)||state.observed(pack)){
             note(AssistFeedback.Step.UPLOAD_EDITOR_RECHECK);return;
         }
-        stage=1;pickerNavigationStage=0;clearPickerFileObservation();pickerDeadline=deadline;pickerEntryUncertain=false;
+        stage=1;pickerNavigationStage=0;clearPickerFileObservation();pickerNavigation.clear();pickerDeadline=deadline;pickerEntryUncertain=false;
         note(AssistFeedback.Step.PICKER);
         if(!button.performAction(AccessibilityNodeInfo.ACTION_CLICK)){
             pickerEntryUncertain=true;note(AssistFeedback.Step.PICKER_ENTRY_UNCERTAIN);
@@ -4458,23 +4459,42 @@ public final class LocalFormAssistService extends AccessibilityService {
         int drawers=proof.drawerCount();
         boolean rootVerified=proof.rootVerified(root);
         if(!rootVerified){
-            if(drawers==1&&pickerNavigationStage<2){
-                AccessibilityNodeInfo target=proof.uniqueNativeRoot(root);
-                if(target!=null){
-                    pickerNavigationStage=2;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
-                    if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
-                    return;
-                }
-            }else if(drawers==0&&pickerNavigationStage==0){
-                AccessibilityNodeInfo target=proof.uniqueDrawer();
-                if(target!=null){
-                    pickerNavigationStage=1;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
-                    if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
-                    return;
-                }
+            int step=drawers==1&&pickerNavigationStage<2?2:drawers==0&&pickerNavigationStage==0?1:0;
+            AccessibilityNodeInfo target=proof.navigationTarget(root,step);
+            if(target==null){pickerNavigation.clear();note(AssistFeedback.Step.PICKER_ROOT);return;}
+            pickerNavSeenThisScan=true;
+            if(!pickerNavigation.ready(target,step,pack,SystemClock.elapsedRealtime(),pickerDeadline,expires)){
+                note(AssistFeedback.Step.PICKER_NAV_RECHECK);return;
             }
-            note(AssistFeedback.Step.PICKER_ROOT);return;
+            // Drawer animation and provider rows can change between reads.
+            // Get a third fresh, exclusive foreground snapshot before asking
+            // Android to navigate. Never click the retained identity node.
+            AccessibilityNodeInfo live=safeActiveRoot(false);
+            if(live==null)live=recoverForegroundRoot(value(target.getPackageName()),true);
+            if(live==null||live.getWindowId()!=target.getWindowId()||!NativePickerProof.nativePicker(live)
+                    ||!value(target.getPackageName()).equals(value(live.getPackageName()))){
+                if(live!=null)live.recycle();pickerNavigation.clear();note(AssistFeedback.Step.PICKER_NAV_RECHECK);return;
+            }
+            ArrayList<AccessibilityNodeInfo> fresh=new ArrayList<>();
+            try{
+                truncated=false;scanParents.clear();collect(live,fresh,0,null);
+                if(truncated||fresh.size()>=FormAssistPolicy.MAX_NODES){pickerNavigation.clear();note(AssistFeedback.Step.TREE_LIMIT);return;}
+                NativePickerProof current=new NativePickerProof(fresh,scanParents);
+                AccessibilityNodeInfo actual=current.refreshedNavigationTarget(root,step,target);
+                if(actual==null||pending!=pack||stage!=1||pickerNavigationStage>=step||!approved(this,pack)
+                        ||SystemClock.elapsedRealtime()>=pickerDeadline||SystemClock.elapsedRealtime()>=expires){
+                    pickerNavigation.clear();note(AssistFeedback.Step.PICKER_NAV_RECHECK);return;
+                }
+                // Consume the navigation step before dispatch. Even a false
+                // Android result can be ambiguous: observe the destination
+                // until the original deadline, never replay this click.
+                pickerNavigationStage=step;pickerNavigation.clear();
+                note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
+                if(!actual.performAction(AccessibilityNodeInfo.ACTION_CLICK))note(AssistFeedback.Step.PICKER_NAV_UNCERTAIN);
+                return;
+            }finally{for(AccessibilityNodeInfo n:fresh)n.recycle();}
         }
+        pickerNavigation.clear();
         String file=FormAssistPolicy.FILES[pack];
         if(!FormAssistPolicy.pickerAllowed(pack,getPackageName(),FormAssistPolicy.root(getPackageName()),file))return;
         NativePickerProof.NativeFile found=proof.uniqueNativeFile(file,rootVerified);

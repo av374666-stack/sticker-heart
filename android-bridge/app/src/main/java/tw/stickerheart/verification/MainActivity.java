@@ -63,7 +63,7 @@ public class MainActivity extends FragmentActivity {
         smart.setTextSize(28);
         smart.setText("一鍵智慧販售");
         smart.setOnClickListener(v -> {
-            if(checking)return;
+            if(checking||resumeActiveAssist())return;
             int remaining=15&~(checkpoint.uncertainMask()|checkpoint.observedMask());
             // A partial/expired handoff must not split a remaining batch into
             // repeated authorizations. Reuse the four private originals once.
@@ -94,7 +94,7 @@ public class MainActivity extends FragmentActivity {
         pick.setText("授權後選擇私密 ZIP");
         layout.addView(pick);
         pick.setOnClickListener(v -> {
-            if (checking) return;
+            if (checking||resumeActiveAssist()) return;
             if (authorizedUntil==0 || android.os.SystemClock.elapsedRealtime()>=authorizedUntil) { status.setText("請先完成本機授權"); return; }
             launchPicker(false);
         });
@@ -113,7 +113,7 @@ public class MainActivity extends FragmentActivity {
             status.setText("已撤除交接副本及記住來源；原始 ZIP 不變");
             refreshAssistReadiness();
         });
-        line.setOnClickListener(v -> {resumeChoiceUntil=0;openLine();});
+        line.setOnClickListener(v -> {if(!resumeActiveAssist()){resumeChoiceUntil=0;openLine();}});
         ScrollView scroll=new ScrollView(this);
         scroll.addView(layout);
         setContentView(scroll);
@@ -121,6 +121,7 @@ public class MainActivity extends FragmentActivity {
     }
     private void startAuthorization(boolean automatic) {startAuthorization(automatic,false);}
     private void startAuthorization(boolean automatic,boolean replaceSources) {
+            if(resumeActiveAssist())return;
             resumeChoiceUntil=0;
             LocalFormAssistService.disarm();
             authorizedUntil=0;
@@ -231,6 +232,7 @@ public class MainActivity extends FragmentActivity {
         return "\n四套：畫面審查中 "+observed+"/4｜待核對 "+uncertain+"（曾見完整張數 "+fullScreen+"）｜待處理 "+(4-observed-uncertain);
     }
     private void verifyReview(int pack){
+        if(resumeActiveAssist())return;
         if(!assistEnabled()){status.setText("本機輔助未連線；無法唯讀核對");return;}
         LocalFormAssistService.armReview(pack);
         refreshAssistReadiness();
@@ -246,6 +248,7 @@ public class MainActivity extends FragmentActivity {
             .setMessage("僅讀取官方管理頁下列商品的明確審查狀態，不選檔、不修改、不送審，不需要重新核准 ZIP。"+names+queueSummary())
             .setPositiveButton("開始唯讀核對",(d,w)->{
                 if(!assistEnabled()){status.setText("本機輔助未連線；未操作官方頁");return;}
+                if(resumeActiveAssist())return;
                 if(!LocalFormAssistService.armReviewQueue(this,requested)){refreshAssistReadiness();return;}
                 refreshAssistReadiness();openLine(true);
             })
@@ -265,6 +268,7 @@ public class MainActivity extends FragmentActivity {
     }
     private void startAssist(int pack,boolean uploadMode){startAssist(pack,uploadMode,false);}
     private void startAssist(int pack,boolean uploadMode,boolean smartMode){
+        if(resumeActiveAssist())return;
         if(!assistEnabled()){
             status.setText("本機輔助："+assistState().message+"；未操作官方頁");
             refreshAssistReadiness();return;
@@ -286,6 +290,7 @@ public class MainActivity extends FragmentActivity {
     }
     private void showAssist(){showAssist(false);}
     private void showAssist(boolean smartMode) {
+        if(resumeActiveAssist())return;
         resumeChoiceUntil=0;
         LocalFormAssistService.disarm();
         refreshAssistReadiness();
@@ -356,6 +361,7 @@ public class MainActivity extends FragmentActivity {
             .setTitle("接續連續智慧販售")
             .setMessage(detail)
             .setPositiveButton("核對後接續",(d,w)->{
+                if(resumeActiveAssist())return;
                 if(!assistEnabled()||!LocalFormAssistService.armResumeBatch(this,reviews,nextPacks)){
                     status.setText("續接未啟動；核准或進度已變更，未操作官方頁");
                     refreshAssistReadiness();return;
@@ -377,6 +383,7 @@ public class MainActivity extends FragmentActivity {
             .setTitle("連續智慧販售｜"+Integer.bitCount(requested)+" 套 "+total+" 張")
             .setMessage(details+"\n"+FormAssistPolicy.COPYRIGHT+"；建議售價 NT$42 起。\n僅在本次十五分鐘明確批次授權內依序輔助，不延長既有 ZIP 有效期或自動續期。本次啟動會限一次直接請求 Chrome 開啟 LINE 官方管理頁（新分頁提示），不點擊廣告、不關閉舊分頁。僅在獨立核驗官方頁後操作；如 LINE 要求登入，只有本人可確認。僅當官方管理頁節點不足時，限次以本機影像辨識唯一新增按鍵；不保存或傳送影像。不代填登入資料。每套需您在 LINE 核對、儲存與正式確認；辨識上一套明確審查中才接續下一套；完整張數提示不等於送審。不代您接受條款或送審；中斷即保留進度。")
             .setPositiveButton("啟動連續智慧販售",(d,w)->{
+                if(resumeActiveAssist())return;
                 if(!assistEnabled()||!LocalFormAssistService.armBatch(this,requested,first)){
                     status.setText("連續輔助未啟動；核准或連線狀態已變更，原資料保留");
                     refreshAssistReadiness();return;
@@ -457,6 +464,43 @@ public class MainActivity extends FragmentActivity {
             .setPackage(FormAssistPolicy.CHROME)
             .addCategory(Intent.CATEGORY_BROWSABLE)
             .putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB,true);
+    }
+    /**
+     * A second tap during an already armed run is a continuation, NOT new
+     * consent. Do not disarm, clear a requested-field mask, republish ZIPs,
+     * reserve another manager entry, or extend the original deadline.
+     * Only the explicit user tap brings the existing Chrome task forward.
+     */
+    private boolean resumeActiveAssist(){
+        if(!LocalFormAssistService.consentActive())return false;
+        resumeChoiceUntil=0;
+        if(assistState()!=AssistConnectionState.READY){
+            status.setText("本次輔助仍有原授權；等待 Android 連線，不重新啟動或重選 ZIP");
+            refreshAssistReadiness();return true;
+        }
+        try{
+            Intent existing=activeSaleResumeIntent(getPackageManager().getLaunchIntentForPackage(FormAssistPolicy.CHROME));
+            if(existing==null||!LocalFormAssistService.consentActive()){
+                status.setText("未能接續既有 Chrome；未重新啟動或送出請求，原資料保留");
+            }else{
+                status.setText("接續原本的一鍵智慧販售；不另開管理頁、不重送、不延長授權");
+                startActivity(existing);
+            }
+        }catch(android.content.ActivityNotFoundException|SecurityException ignored){
+            // A failed task switch is not a reason to erase an armed run.
+            status.setText("既有 Chrome 暫時無法切回；未重送，保留原授權期限及進度");
+        }
+        refreshAssistReadiness();
+        return true;
+    }
+    /** Use only the resolved Chrome launcher component, with no URL or
+     * extras and no CLEAR_TASK, CLEAR_TOP, NEW_DOCUMENT or reset flags. */
+    static Intent activeSaleResumeIntent(Intent resolved){
+        if(resolved==null||resolved.getComponent()==null
+                ||!FormAssistPolicy.CHROME.equals(resolved.getComponent().getPackageName()))return null;
+        return new Intent(Intent.ACTION_MAIN)
+            .setComponent(resolved.getComponent()).setPackage(FormAssistPolicy.CHROME)
+            .addCategory(Intent.CATEGORY_LAUNCHER).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
     }
     private void resumeChrome(){launchOfficial(true,true);}
     private void openLine(){openLine(false);}

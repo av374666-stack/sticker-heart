@@ -91,4 +91,60 @@ public class StableUpgradeTest {
         vault.clear();assertTrue(vault.ready().isEmpty());
         assertTrue(new PendingSourceStore(c).ready().isEmpty());
     }
+    private android.widget.Button button(android.view.View node,String text){
+        if(node instanceof android.widget.Button&&text.contentEquals(((android.widget.Button)node).getText()))
+            return (android.widget.Button)node;
+        if(node instanceof android.view.ViewGroup){
+            android.view.ViewGroup group=(android.view.ViewGroup)node;
+            for(int i=0;i<group.getChildCount();i++){
+                android.widget.Button b=button(group.getChildAt(i),text);if(b!=null)return b;
+            }
+        }
+        return null;
+    }
+    @Test public void activeSaleTapPreservesConsentAndNeverBuildsNewTab(){
+        Context c=target();
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        android.content.Intent input=new android.content.Intent(android.content.Intent.ACTION_VIEW,
+                Uri.parse("https://example.invalid/not-a-resume"))
+                .setComponent(new android.content.ComponentName(FormAssistPolicy.CHROME,"com.android.chrome.Main"))
+                .putExtra(android.provider.Browser.EXTRA_CREATE_NEW_TAB,true)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK|android.content.Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+        android.content.Intent resume=MainActivity.activeSaleResumeIntent(input);
+        assertNotNull(resume);
+        assertEquals(android.content.Intent.ACTION_MAIN,resume.getAction());
+        assertEquals(FormAssistPolicy.CHROME,resume.getPackage());
+        assertEquals(input.getComponent(),resume.getComponent());
+        assertTrue(resume.hasCategory(android.content.Intent.CATEGORY_LAUNCHER));
+        assertNull(resume.getData());assertNull(resume.getExtras());
+        assertEquals(android.content.Intent.FLAG_ACTIVITY_NEW_TASK,resume.getFlags());
+        assertNull(MainActivity.activeSaleResumeIntent(null));
+        assertNull(MainActivity.activeSaleResumeIntent(new android.content.Intent()));
+        assertNull(MainActivity.activeSaleResumeIntent(new android.content.Intent().setComponent(
+                new android.content.ComponentName("example.invalid","example.invalid.Main"))));
+        // The isolated CI emulator has no owner-enabled service or owner ZIP.
+        // Exercise the actual large-button click and the original consent guard.
+        assertFalse(LocalFormAssistService.consentActive());
+        assertNotEquals(AssistConnectionState.READY,LocalFormAssistService.connectionState(c));
+        MainActivity activity=(MainActivity)inst.startActivitySync(new android.content.Intent(c,MainActivity.class)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK|android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        try{
+            inst.runOnMainSync(()->{
+                LocalFormAssistService.armSmart(0);
+                assertTrue(LocalFormAssistService.consentActive());
+                AssistFeedback.Step original=LocalFormAssistService.result();
+                android.widget.Button b=button(activity.getWindow().getDecorView(),"一鍵智慧販售");
+                assertNotNull(b);
+                assertTrue(b.performClick());assertTrue(LocalFormAssistService.consentActive());
+                assertEquals(original,LocalFormAssistService.result());
+                assertTrue(b.performClick());assertTrue(LocalFormAssistService.consentActive());
+                assertEquals(original,LocalFormAssistService.result());
+                for(String label:new String[]{"本機填表／上傳輔助（測試）","LINE 官方管理頁","本機安全授權","授權後選擇私密 ZIP"}){
+                    android.widget.Button other=button(activity.getWindow().getDecorView(),label);
+                    assertNotNull(other);assertTrue(other.performClick());
+                    assertTrue(LocalFormAssistService.consentActive());assertEquals(original,LocalFormAssistService.result());
+                }
+            });
+        }finally{inst.runOnMainSync(()->{LocalFormAssistService.disarm();activity.finish();});}
+    }
 }

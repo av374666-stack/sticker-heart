@@ -95,9 +95,10 @@ public final class HandoffIntegrationDeviceTest {
         }
         @Override public void close(){for(AccessibilityNodeInfo n:nodes)n.recycle();}
     }
-    private static void selectApprovedFile(UiAutomation automation,String root,String file)throws Exception{
+    private static void selectApprovedFile(UiAutomation automation,String root,String file,int pack)throws Exception{
         long deadline=SystemClock.elapsedRealtime()+30000;
         boolean drawerRequested=false,rootRequested=false;
+        NativePickerProof.StableNavigation navigation=new NativePickerProof.StableNavigation();
         AccessibilityNodeInfo previous=null;
         long since=0;
         String diagnostic="no picker snapshot";
@@ -112,14 +113,27 @@ public final class HandoffIntegrationDeviceTest {
                         diagnostic+=" root="+verified+" drawers="+drawers+" drawerRequested="+drawerRequested+" rootRequested="+rootRequested;
                         if(!verified){
                             if(previous!=null){previous.recycle();previous=null;}
-                            if(drawers==1&&!rootRequested){
-                                AccessibilityNodeInfo target=proof.uniqueNativeRoot(root);
-                                if(target!=null){rootRequested=true;assertTrue("native root action",target.performAction(AccessibilityNodeInfo.ACTION_CLICK));}
-                            }else if(drawers==0&&!drawerRequested&&!rootRequested){
-                                AccessibilityNodeInfo target=proof.uniqueDrawer();
-                                if(target!=null){drawerRequested=true;assertTrue("native drawer action",target.performAction(AccessibilityNodeInfo.ACTION_CLICK));}
+                            int step=drawers==1&&!rootRequested?2:drawers==0&&!drawerRequested&&!rootRequested?1:0;
+                            AccessibilityNodeInfo target=proof.navigationTarget(root,step);
+                            if(navigation.ready(target,step,pack,SystemClock.elapsedRealtime(),deadline,deadline)){
+                                try(PickerSnapshot latest=new PickerSnapshot(automation)){
+                                    if(latest.complete&&!latest.nodes.isEmpty()){
+                                        NativePickerProof current=new NativePickerProof(latest.nodes,latest.parents);
+                                        AccessibilityNodeInfo actual=current.refreshedNavigationTarget(root,step,target);
+                                        if(actual!=null&&SystemClock.elapsedRealtime()<deadline){
+                                            if(step==1)drawerRequested=true;else rootRequested=true;
+                                            navigation.clear();
+                                            // Accept neither an action return value nor a retry as
+                                            // proof of navigation. Only the actual destination
+                                            // and later returned approved document can pass.
+                                            boolean accepted=actual.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                                            android.util.Log.i("StickerBridgeCI","Native picker navigation step "+step+" requested; Android="+accepted);
+                                        }else navigation.clear();
+                                    }else navigation.clear();
+                                }
                             }
                         }else{
+                            navigation.clear();
                             NativePickerProof.NativeFile found=proof.uniqueNativeFile(file,true);
                             diagnostic+=" fileProof="+(found!=null);
                             if(found==null){
@@ -131,18 +145,21 @@ public final class HandoffIntegrationDeviceTest {
                                     if(previous!=null)previous.recycle();
                                     previous=AccessibilityNodeInfo.obtain(found.row);since=now;
                                 }else if(FormAssistPolicy.pickerFileStable(true,since,now,deadline,deadline)){
-                                    // The second snapshot is independent. Exactly one file click.
+                                    // Exactly one file click; the returned result, authority,
+                                    // document identity, grant and bytes remain mandatory.
                                     assertTrue("verified native file action",found.row.performAction(AccessibilityNodeInfo.ACTION_CLICK));
                                     return;
                                 }
                             }
                         }
-                    }else if(previous!=null){previous.recycle();previous=null;}
+                    }else{
+                        navigation.clear();if(previous!=null){previous.recycle();previous=null;}
+                    }
                 }
                 SystemClock.sleep(250);
             }
             fail("native DocumentsUI proof timed out: "+diagnostic);
-        }finally{if(previous!=null)previous.recycle();}
+        }finally{navigation.clear();if(previous!=null)previous.recycle();}
     }
     private static void actualPickerReturnsFourApprovedDocuments(Context c,Map<String,String> expected,List<String> hashes)throws Exception{
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();
@@ -167,7 +184,7 @@ public final class HandoffIntegrationDeviceTest {
                     String file=FormAssistPolicy.FILES[p];
                     assertTrue(LocalFormAssistService.approved(c,p));
                     assertTrue(FormAssistPolicy.pickerAllowed(p,c.getPackageName(),FormAssistPolicy.root(c.getPackageName()),file));
-                    selectApprovedFile(automation,FormAssistPolicy.root(c.getPackageName()),file);
+                    selectApprovedFile(automation,FormAssistPolicy.root(c.getPackageName()),file,p);
                     long until=SystemClock.elapsedRealtime()+20000;
                     while(result.get()==null&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(100);
                     ActivityResult returned=result.get();
