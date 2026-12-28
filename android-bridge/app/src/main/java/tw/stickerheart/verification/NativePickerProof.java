@@ -17,6 +17,48 @@ final class NativePickerProof {
     private static boolean exact(AccessibilityNodeInfo n,String s){
         return visible(n)&&(s.equals(value(n.getText()))||s.equals(value(n.getContentDescription())));
     }
+    /** Identity only, never an action permit. A second independently acquired
+     * native snapshot must observe the same control after the UI transition. */
+    static final class StableNavigation {
+        private AccessibilityNodeInfo identity;
+        private int step,pack;
+        private long since;
+        void clear(){
+            if(identity!=null)identity.recycle();
+            identity=null;step=0;pack=-1;since=0;
+        }
+        boolean ready(AccessibilityNodeInfo target,int nextStep,int nextPack,long now,long deadline,long expires){
+            if(target==null||nextStep<1||nextStep>2||!FormAssistPolicy.validPack(nextPack)
+                    ||now>=deadline||now>=expires){clear();return false;}
+            boolean same=identity!=null&&step==nextStep&&pack==nextPack
+                &&identity.getWindowId()==target.getWindowId()&&identity.equals(target);
+            if(!same){
+                clear();identity=AccessibilityNodeInfo.obtain(target);
+                step=nextStep;pack=nextPack;since=now;return false;
+            }
+            return FormAssistPolicy.pickerFileStable(true,since,now,deadline,expires);
+        }
+    }
+    AccessibilityNodeInfo navigationTarget(String root,int step){
+        if(rootVerified(root))return null;
+        int drawers=drawerCount();
+        if(step==1&&drawers==0)return uniqueDrawer();
+        if(step==2&&drawers==1)return uniqueNativeRoot(root);
+        return null;
+    }
+    /** Match a freshly collected native target to the prior identity, then
+     * refresh that exact control (not an old node or coordinate guess). */
+    AccessibilityNodeInfo refreshedNavigationTarget(String root,int step,AccessibilityNodeInfo prior){
+        AccessibilityNodeInfo actual=navigationTarget(root,step);
+        if(prior==null||actual==null||!actual.equals(prior)||actual.getWindowId()!=prior.getWindowId())return null;
+        try{
+            if(!actual.refresh()||!nativePicker(actual)||!visible(actual)||actual.isEditable()
+                    ||!actual.isClickable()||(actual.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0
+                    ||!actual.equals(prior)||actual.getWindowId()!=prior.getWindowId())return null;
+            AccessibilityNodeInfo still=navigationTarget(root,step);
+            return still!=null&&still.equals(actual)?actual:null;
+        }catch(RuntimeException ignored){return null;}
+    }
     int drawerCount(){
         int drawers=0;
         for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)

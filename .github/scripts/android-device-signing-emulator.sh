@@ -36,6 +36,10 @@ grep -q "versionCode=$V" "$D/package0.txt"
 adb install -r "$D/signed1.apk"
 adb shell am instrument -w -e class 'tw.stickerheart.verification.StableUpgradeTest#readAfterUpdate' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/after.txt"
 grep -q 'OK (1 test)' "$D/after.txt"
+# Repeated production-button clicks must preserve the active consent instead
+# of disarming/reopening a manager tab. The test uses no real LINE account.
+adb shell am instrument -w -e class 'tw.stickerheart.verification.StableUpgradeTest#activeSaleTapPreservesConsentAndNeverBuildsNewTab' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/active-sale-resume.txt"
+grep -q 'OK (1 test)' "$D/active-sale-resume.txt"
 # Synthetic Android accessibility write/interruption/readback; no real LINE page.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#acceptedWriteSurvivesForegroundInterruptionAndIndependentReadback' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/form-continuation.txt"
 grep -q 'OK (1 test)' "$D/form-continuation.txt"
