@@ -1,19 +1,20 @@
 package tw.stickerheart.verification;
 
 import java.util.Objects;
-import java.util.function.Function;
-import java.util.function.Consumer;
 
 /** Bounded independent observations scoped to actual node identity, not just URL/window.
  * Copies are identity evidence only; their content never authorizes any action. */
 final class ScopedReadback<T> {
-    private final Function<T,T> copy;
-    private final Consumer<T> release;
+    // Own single-method interfaces keep Android API 23 support without library desugaring.
+    interface Copy<T>{T apply(T value);}
+    interface Release<T>{void accept(T value);}
+    private final Copy<T> copy;
+    private final Release<T> release;
     private int pack=-1,window=-1;
     private String address;
     private T document,evidence;
     private long since;
-    ScopedReadback(Function<T,T> copy,Consumer<T> release){this.copy=copy;this.release=release;}
+    ScopedReadback(Copy<T> copy,Release<T> release){this.copy=copy;this.release=release;}
     void reset(){
         if(document!=null)release.accept(document);
         if(evidence!=null)release.accept(evidence);
