@@ -4128,39 +4128,31 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         return null;
     }
-    /** Re-use the independently verified native root route in the upload
-     * editor as well. A root fallback is read-only; it must prove the exact
-     * shell, control identity, visibility and foreground point again. */
-    private boolean liveUploadControl(AccessibilityNodeInfo control,int pack){
-        if(control==null||verifiedDocument==null||verifiedAddress==null||!visible(control)||!webScope(control))return false;
-        Rect old=new Rect(),fresh=new Rect();control.getBoundsInScreen(old);
-        if(old.isEmpty()||freshNativeRowSurface()!=FormAssistPolicy.NativeLiveGate.PASS)return false;
-        if(!control.refresh()||!visible(control)||!control.isClickable()||
-                (control.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0||
-                !sameNativeChromeWindow(control,verifiedDocument.getWindowId()))return false;
-        control.getBoundsInScreen(fresh);
-        if(!old.equals(fresh)||proveTapWindow(control.getWindowId(),fresh.centerX(),fresh.centerY(),0,2,1,0,true)!=null)return false;
-        SaleCheckpoint state=new SaleCheckpoint(this);
-        return pending==pack&&approved(this,pack)&&!state.uncertain(pack)&&!state.observed(pack)&&SystemClock.elapsedRealtime()<expires;
+    private static final class UploadEditor {
+        AccessibilityNodeInfo button;
+        CountGroup group;
+        boolean selected,emptyUploads;
+        AssistFeedback.Step failure;
     }
-    private void launchPicker(List<AccessibilityNodeInfo> nodes,int pack){
-        SaleCheckpoint state=new SaleCheckpoint(this);
-        if(state.observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
-        if(state.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
-        String title=FormAssistPolicy.TITLES[pack], count=Integer.toString(FormAssistPolicy.COUNTS[pack]);
-        String status=has(nodes,"編輯中")?"編輯中":has(nodes,"Editing")?"Editing":"";
+    /** Shared read-only proof, on both the original and independently recaptured
+     * official editor. A preexisting upload or another product is never selected. */
+    private UploadEditor inspectUploadEditor(List<AccessibilityNodeInfo> nodes,int pack){
+        UploadEditor result=new UploadEditor();
+        String title=FormAssistPolicy.TITLES[pack];
         int markers=detailMarkers(nodes);
-        if((markers&FormAssistPolicy.EDIT_MARKER)==0||detailsPage(nodes,markers)){note(AssistFeedback.Step.PAGE);return;}
-        int titles=0,counts=0,otherCounts=0,interactiveCounts=0,selectedCounts=0,selectedDesired=0;
-        boolean emptyUploads=false,existingUploads=false;
+        boolean details=detailsPage(nodes,markers)||FormAssistPolicy.partialDetailsSurface(markers);
+        if((markers&FormAssistPolicy.EDIT_MARKER)==0||details){result.failure=AssistFeedback.Step.PAGE;return result;}
+        int titles=0,editing=0,counts=0,otherCounts=0,interactiveCounts=0,selectedCounts=0,selectedDesired=0;
+        boolean other=false,existingUploads=false;
         for(AccessibilityNodeInfo n:nodes){
             if(readable(n)&&!n.isEditable()){
                 int shown=UploadReadbackPolicy.nodeCount(value(n.getText()),value(n.getContentDescription()));
-                if(shown==0)emptyUploads=true;
+                if(shown==0)result.emptyUploads=true;
                 if(shown>0||shown==UploadReadbackPolicy.CONFLICT)existingUploads=true;
             }
             if(!visible(n))continue;
             if(exact(n,title))titles++;
+            if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
             int displayCount=FormAssistPolicy.displayCount(value(n.getText()),value(n.getContentDescription()));
             if(displayCount!=0){
                 if(displayCount==FormAssistPolicy.COUNTS[pack])counts++;else otherCounts++;
@@ -4169,27 +4161,120 @@ public final class LocalFormAssistService extends AccessibilityService {
                     if(n.isChecked()||n.isSelected()){selectedCounts++;if(displayCount==FormAssistPolicy.COUNTS[pack])selectedDesired++;}
                 }
             }
-            for(int i=0;i<4;i++)if(i!=pack&&exact(n,FormAssistPolicy.TITLES[i])){note(AssistFeedback.Step.DRAFT);return;}
-            if(exact(n,"Sticker Heart - Traffic Life")||exact(n,"軍人日常篇")||exact(n,"貼圖傳心 - 軍人日常篇")){note(AssistFeedback.Step.DRAFT);return;}
+            if(otherCardSeries(n,pack))other=true;
         }
-        if(titles!=1||!FormAssistPolicy.uploadAllowed(pack,title,status,count+"張")){note(AssistFeedback.Step.DRAFT);return;}
-        if(existingUploads){note(AssistFeedback.Step.EXISTING_UPLOAD_SCREEN);return;}
+        if(!UploadReadbackPolicy.dispatchEditorEvidence(pack,true,details,titles,editing,other,existingUploads)){
+            result.failure=existingUploads?AssistFeedback.Step.EXISTING_UPLOAD_SCREEN:AssistFeedback.Step.DRAFT;return result;
+        }
+        result.button=uniqueChromeAction(nodes,"上傳壓縮檔","Upload ZIP File");
+        if(result.button==null){result.failure=AssistFeedback.Step.UPLOAD_BUTTON;return result;}
+        result.group=countGroup(nodes,FormAssistPolicy.COUNTS[pack]);
+        result.selected=result.group!=null?result.group.checked:FormAssistPolicy.countEvidenceAllowed(counts,otherCounts,interactiveCounts,selectedCounts,selectedDesired);
+        return result;
+    }
+    /** Independent bounded full-tree capture for upload dispatch only. Never
+     * stitch original nodes with a fresh editor or accept an incomplete tree. */
+    private boolean collectUploadRecheck(AccessibilityNodeInfo node,List<AccessibilityNodeInfo> out,
+            AccessibilityNodeInfo parent,int window,int depth,long deadline){
+        if(node==null)return false;
+        out.add(node);
+        if(out.size()>=captureNodeLimit||depth>FormAssistPolicy.MAX_DEPTH||SystemClock.elapsedRealtime()>=deadline
+                ||!sameNativeChromeWindow(node,window))return false;
+        scanParents.put(node,parent);
+        int count=node.getChildCount();
+        for(int i=0;i<count;i++){
+            if(SystemClock.elapsedRealtime()>=deadline)return false;
+            AccessibilityNodeInfo child=Build.VERSION.SDK_INT>=33?node.getChild(i,0):node.getChild(i);
+            if(!collectUploadRecheck(child,out,node,window,depth+1,deadline))return false;
+        }
+        return node.getChildCount()==count;
+    }
+    /** Re-use the native shell route and then independently re-read the WHOLE
+     * editor. Refreshing a button alone cannot prove current title, count choice,
+     * empty/upload state or absence of another product. No old snapshot can
+     * authorize an upload once the fresh page differs. */
+    private boolean liveUploadControl(AccessibilityNodeInfo control,int pack,UploadEditor original,boolean chooseCount){
+        if(control==null||verifiedDocument==null||verifiedAddress==null||!visible(control)||!webScope(control))return false;
+        Rect old=new Rect(),fresh=new Rect(),viewport=new Rect();
+        control.getBoundsInScreen(old);verifiedDocument.getBoundsInScreen(viewport);
+        if(old.isEmpty()||viewport.isEmpty()||freshNativeRowSurface()!=FormAssistPolicy.NativeLiveGate.PASS)return false;
+        if(!control.refresh()||!visible(control)||!control.isClickable()||
+                (control.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0||
+                !sameNativeChromeWindow(control,verifiedDocument.getWindowId()))return false;
+        control.getBoundsInScreen(fresh);
+        if(!old.equals(fresh)||proveTapWindow(control.getWindowId(),fresh.centerX(),fresh.centerY(),0,2,1,0,true)!=null)return false;
+        int window=verifiedDocument.getWindowId();
+        long deadline=Math.min(expires,SystemClock.elapsedRealtime()+8000);
+        AccessibilityNodeInfo root=currentNativeRootAt(old.centerX(),old.centerY(),deadline);
+        if(root==null)return false;
+        ArrayList<AccessibilityNodeInfo> all=new ArrayList<>();
+        java.util.IdentityHashMap<AccessibilityNodeInfo,AccessibilityNodeInfo> prior=new java.util.IdentityHashMap<>(scanParents);
+        try{
+            scanParents.clear();
+            if(!sameNativeChromeWindow(root,window)||!root.refresh())return false;
+            if(!collectUploadRecheck(root,all,null,window,0,deadline))return false;
+            AccessibilityNodeInfo web=uniqueWebView(all);
+            int documents=0;boolean blocked=false;
+            for(AccessibilityNodeInfo n:all){
+                if(chromeDocument(n))documents++;
+                String id=n.getViewIdResourceName();
+                if(id!=null&&nativeChrome(n)&&(id.startsWith("com.android.chrome:id/page_info_")
+                        ||"com.android.chrome:id/app_menu_list".equals(id)))blocked=true;
+            }
+            Rect bounds=new Rect();
+            boolean sameDocument=web!=null&&web.equals(verifiedDocument)&&web.refresh()&&sameNativeChromeWindow(web,window)&&chromeDocument(web);
+            if(sameDocument)web.getBoundsInScreen(bounds);
+            sameDocument=sameDocument&&viewport.equals(bounds)&&!bounds.isEmpty();
+            String address=chromeAddress(all);
+            if(!FormAssistPolicy.liveNativeShellAllowed(true,documents,sameDocument?1:0,verifiedAddress,address,
+                    nativeSecurityFlags(all),verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime(),deadline))return false;
+            ArrayList<AccessibilityNodeInfo> page=new ArrayList<>();
+            for(AccessibilityNodeInfo n:all)if(snapshotWithin(n,web))page.add(n);
+            UploadEditor current=inspectUploadEditor(page,pack);
+            if(current.failure!=null)return false;
+            AccessibilityNodeInfo target=chooseCount&&current.group!=null?current.group.desired:chooseCount?null:current.button;
+            if(target==null||!target.equals(control)||!target.refresh()||!visible(target)||!target.isClickable()
+                    ||(target.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0||!webScope(target))return false;
+            // An isolated count group must still have the same current choice.
+            if(current.group!=null&&(!current.group.desired.refresh()||!current.group.desired.isCheckable()
+                    ||current.group.desired.isChecked()!=current.group.checked))return false;
+            Rect targetBox=new Rect();target.getBoundsInScreen(targetBox);
+            boolean currentWindow=readExactNativeWindow(window,old.centerX(),old.centerY(),false,deadline).proven;
+            SaleCheckpoint state=new SaleCheckpoint(this);
+            boolean authorized=pending==pack&&approved(this,pack)&&!state.uncertain(pack)&&!state.observed(pack)&&!verifyOnly;
+            return UploadReadbackPolicy.dispatchControlRecheck(sameDocument,target.equals(control),old.equals(targetBox),
+                    original.selected==current.selected&&(original.group==null)==(current.group==null),
+                    original.emptyUploads==current.emptyUploads,current.selected,
+                    chooseCount,current.emptyUploads,current.group!=null,currentWindow,authorized,SystemClock.elapsedRealtime(),deadline);
+        }finally{
+            if(all.isEmpty())root.recycle();
+            for(AccessibilityNodeInfo n:all)n.recycle();
+            scanParents.clear();scanParents.putAll(prior);
+        }
+    }
+    private void launchPicker(List<AccessibilityNodeInfo> nodes,int pack){
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(state.observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
+        if(state.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
+        UploadEditor editor=inspectUploadEditor(nodes,pack);
+        if(editor.failure!=null){note(editor.failure);return;}
         if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
-        AccessibilityNodeInfo button=uniqueChromeAction(nodes,"上傳壓縮檔","Upload ZIP File");
-        if(button==null){note(AssistFeedback.Step.UPLOAD_BUTTON);return;}
-        CountGroup group=countGroup(nodes,FormAssistPolicy.COUNTS[pack]);
-        boolean selected=group!=null?group.checked:FormAssistPolicy.countEvidenceAllowed(counts,otherCounts,interactiveCounts,selectedCounts,selectedDesired);
-        if(!selected){
+        AccessibilityNodeInfo button=editor.button;
+        CountGroup group=editor.group;
+        if(!editor.selected){
             // Only a newly opened, fully read-back form in this same arm, and
             // positive empty-upload evidence may change the count. Existing
             // drafts or unknown upload state are never resized automatically.
             long now=SystemClock.elapsedRealtime();
             if(FormAssistPolicy.newCountChoiceAllowed(smart,formReadbackVerified,navigationStage,stage,countChoiceRequested,
-                    emptyUploads,group!=null,state.uncertain(pack)||state.observed(pack),approved(this,pack),now,expires)){
+                    editor.emptyUploads,group!=null,state.uncertain(pack)||state.observed(pack),approved(this,pack),now,expires)){
                 AccessibilityNodeInfo choice=group.desired;
                 if(!choice.refresh()||!visible(choice)||!choice.isCheckable()||choice.isChecked()||!choice.isClickable()
                         ||(choice.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0){note(AssistFeedback.Step.COUNT_VERIFY_WAIT);return;}
-                if(!liveUploadControl(choice,pack)||!choice.isCheckable()||choice.isChecked()){
+                if(!liveUploadControl(choice,pack,editor,true)){note(AssistFeedback.Step.UPLOAD_EDITOR_RECHECK);return;}
+                if(!choice.refresh()||!choice.isCheckable()||choice.isChecked()
+                        ||!visible(choice)||!FormAssistPolicy.newCountChoiceAllowed(smart,formReadbackVerified,navigationStage,stage,countChoiceRequested,
+                            editor.emptyUploads,true,state.uncertain(pack)||state.observed(pack),approved(this,pack),SystemClock.elapsedRealtime(),expires)){
                     note(AssistFeedback.Step.COUNT_VERIFY_WAIT);return;
                 }
                 countChoiceRequested=true;note(AssistFeedback.Step.COUNT_REQUESTED);
@@ -4197,7 +4282,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             }else note(countChoiceRequested?AssistFeedback.Step.COUNT_VERIFY_WAIT:AssistFeedback.Step.COUNT_OWNER_CHECK);
             return;
         }
-        // Revalidate the unique upload control in the current foreground before
+        // Revalidate the unique upload control and current editor before
         // dispatch. Enter the picker-only phase first; false still requires
         // actual native picker readback and is never retried in this consent.
         if(!button.refresh()||!visible(button)||!webScope(button)||!button.isClickable()
@@ -4205,10 +4290,10 @@ public final class LocalFormAssistService extends AccessibilityService {
                 ||verifiedDocument==null||button.getWindowId()!=verifiedDocument.getWindowId()){
             note(AssistFeedback.Step.UPLOAD_BUTTON);return;
         }
-        boolean same=liveUploadControl(button,pack);
+        boolean same=liveUploadControl(button,pack,editor,false);
         long deadline=FormAssistPolicy.pickerEntryDeadline(SystemClock.elapsedRealtime(),expires);
         if(!same||pending!=pack||deadline<0||!approved(this,pack)||state.uncertain(pack)||state.observed(pack)){
-            note(AssistFeedback.Step.UPLOAD_BUTTON);return;
+            note(AssistFeedback.Step.UPLOAD_EDITOR_RECHECK);return;
         }
         stage=1;pickerNavigationStage=0;clearPickerFileObservation();pickerDeadline=deadline;pickerEntryUncertain=false;
         note(AssistFeedback.Step.PICKER);

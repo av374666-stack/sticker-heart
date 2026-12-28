@@ -57,4 +57,42 @@ public class UploadReadbackPolicyTest {
         assertEquals(-1,BatchSalePolicy.next(15,15,1,0));
         assertEquals(14,BatchSalePolicy.remainingAfterReview(15,0,1,1,100,200));
     }
+    @Test public void dispatchEditorRejectsChangedOrAmbiguousProductAndPriorUploads(){
+        for(int p=0;p<4;p++){
+            assertTrue(UploadReadbackPolicy.dispatchEditorEvidence(p,true,false,1,1,false,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,false,false,1,1,false,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,true,true,1,1,false,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,true,false,0,1,false,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,true,false,2,1,false,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,true,false,1,0,false,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,true,false,1,2,false,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,true,false,1,1,true,false));
+            assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(p,true,false,1,1,false,true));
+        }
+        assertFalse(UploadReadbackPolicy.dispatchEditorEvidence(4,true,false,1,1,false,false));
+    }
+    @Test public void freshPickerProofRejectsDocumentControlCountOrAuthorizationChanges(){
+        assertTrue(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,true,false,true,true,true,true,100,200));
+        // Preserve the legacy first-upload route with no explicit count label;
+        // this is not positive empty evidence and cannot resize a draft.
+        assertTrue(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,true,false,false,false,true,true,100,200));
+        for(int i=0;i<5;i++){
+            boolean[] v={true,true,true,true,true};
+            v[i]=false;
+            assertFalse(UploadReadbackPolicy.dispatchControlRecheck(v[0],v[1],v[2],v[3],v[4],true,false,true,true,true,true,100,200));
+        }
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,false,false,true,true,true,true,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,true,false,true,true,false,true,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,true,false,true,true,true,false,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,true,false,true,true,true,true,200,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,true,false,true,true,true,true,-1,200));
+    }
+    @Test public void freshCountChoiceNeedsUnselectedIsolatedGroupAndPositiveEmptyEvidence(){
+        assertTrue(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,false,true,true,true,true,true,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,true,true,true,true,true,true,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,false,true,false,true,true,true,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,true,false,true,true,false,true,true,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,false,true,false,true,true,true,true,true,100,200));
+        assertFalse(UploadReadbackPolicy.dispatchControlRecheck(true,true,true,true,false,false,true,true,true,true,true,100,200));
+    }
 }
