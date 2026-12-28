@@ -892,7 +892,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 return;
             }
             if(verifyOnly){
-                if(reviewQueue!=0){observeQueue(pageNodes);return;}
+                if(reviewQueue!=0){observeQueue(pageNodes,pack);return;}
                 if(reviewObserved(pageNodes,pack)){
                     if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
                     SaleCheckpoint state=new SaleCheckpoint(this);
@@ -1223,7 +1223,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     /** Never navigates, clicks or extends consent. Each card must pass the same
      * exact independent check; unresolved packs remain guarded across restarts. */
-    private void observeQueue(List<AccessibilityNodeInfo> nodes){
+    private void observeQueue(List<AccessibilityNodeInfo> nodes,int scanPack){
         SaleCheckpoint state=new SaleCheckpoint(this);
         int mask=SaleCheckpoint.reviewTargets(reviewQueue,state.uncertainMask(),state.observedMask());
         int lastMatched=-1;
@@ -1240,6 +1240,14 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(resumeBatchMask!=0)advanceResumedBatch(state,lastMatched);
             else finish(AssistFeedback.Step.QUEUE_REVIEW_DONE);
         }else{
+            // A timed-out batch may resume on the official sticker editor,
+            // not the manager list. Preserve read-only progress/owner notice
+            // for the already dispatched pack with the existing strict
+            // editor proof and two-read tracker. Do not change pending or
+            // consume a new pack based on an upload count.
+            if(BatchSalePolicy.queueUploadReadbackAllowed(reviewQueue,scanPack,pending,lastMatched,
+                    state.uncertainMask(),state.observedMask(),SystemClock.elapsedRealtime(),expires)
+                    &&observeUploadEditor(nodes,scanPack,state))return;
             pending=SaleCheckpoint.firstTarget(reviewQueue);
             note(resumeBatchMask!=0?AssistFeedback.Step.BATCH_RESUME_WAIT:AssistFeedback.Step.QUEUE_REVIEW_WAIT);
         }

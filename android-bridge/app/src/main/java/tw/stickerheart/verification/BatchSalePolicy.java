@@ -13,6 +13,16 @@ final class BatchSalePolicy {
             &&(reviews&newPacks)==0&&reviews==(uncertain&~observed&15)
             &&newPacks==eligible(15,approved,uncertain,observed);
     }
+    /** A resumed read-only queue may show upload progress for the exact
+     * pending pack verified by THIS scan. Never retarget a verified document
+     * after matching another card, or let count evidence advance the queue. */
+    static boolean queueUploadReadbackAllowed(int queue,int scanPack,int pending,int lastMatched,
+            int uncertain,int observed,long now,long deadline){
+        if(queue<=0||(queue&~15)!=0||!FormAssistPolicy.validPack(scanPack)
+                ||scanPack!=pending||lastMatched!=-1||now<0||now>=deadline)return false;
+        int bit=1<<scanPack;
+        return (queue&bit)!=0&&(uncertain&bit)!=0&&(observed&bit)==0;
+    }
     /** All originally unresolved packs must now have review evidence; the
      * final matching card must have been observed in THIS scan, not a stale
      * checkpoint alone. Do not extend consent or silently skip expired ZIPs. */
