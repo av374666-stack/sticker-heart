@@ -3063,7 +3063,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!sameNativeChromeWindow(root,window)||!root.refresh()||
                     !collectUploadRecheck(root,all,null,window,0,deadline))
                 return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
-            if(disabledHere){
+            if(Build.VERSION.SDK_INT>=33&&disabledHere){
                 if(!setCacheEnabled(true))return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
                 cacheDisabledThisScan=false;disabledHere=false;
             }
@@ -3119,7 +3119,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
         }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;}
         finally{
-            if(disabledHere){
+            if(Build.VERSION.SDK_INT>=33&&disabledHere){
                 try{if(setCacheEnabled(true))cacheDisabledThisScan=false;}catch(RuntimeException ignored){}
             }
             verifiedDocument=document;webRootIssue=previousRootIssue;captureNodeLimit=previousLimit;
