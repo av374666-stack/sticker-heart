@@ -246,6 +246,12 @@ final class FormAssistPolicy {
     // active same-window root's independent shell proof plus the exclusive
     // current application-window proof can replace the root-object identity.
     static long assistDuration(boolean confirmedBatch){return (confirmedBatch?15L:5L)*60L*1000L;}
+    /** Default-only window metadata is safe solely when the all-display API
+     * yielded no windows and independent topology reads prove one default display. */
+    static boolean nativeDefaultWindowFallbackAllowed(boolean allUnavailable,boolean beforeSingleDefault,
+            boolean afterSingleDefault,boolean defaultWindowsPresent,long now,long deadline){
+        return allUnavailable&&beforeSingleDefault&&afterSingleDefault&&defaultWindowsPresent&&now>=0&&now<deadline;
+    }
     static boolean scopedNativeWindowRootAllowed(int matches,boolean application,boolean display,boolean active,
             boolean focused,boolean touchable,int otherApps,int overlays,long now,long deadline){
         return matches==1&&application&&display&&active&&focused&&touchable&&otherApps==0&&overlays==0&&now>=0&&now<deadline;

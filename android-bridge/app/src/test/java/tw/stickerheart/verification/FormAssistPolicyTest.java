@@ -1009,4 +1009,18 @@ public class FormAssistPolicyTest {
         }
         assertEquals(88,total);assertEquals(0,remaining);assertEquals(15,observed);
     }
+    @org.junit.Test public void defaultWindowFallbackRequiresIndependentSingleDisplayProof(){
+        assertTrue(FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,true,true,true,100,200));
+        assertFalse(FormAssistPolicy.nativeDefaultWindowFallbackAllowed(false,true,true,true,100,200));
+        assertFalse(FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,false,true,true,100,200));
+        assertFalse(FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,true,false,true,100,200));
+        assertFalse(FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,true,true,false,100,200));
+        assertFalse(FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,true,true,true,200,200));
+        assertFalse(FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,true,true,true,-1,200));
+        // A foreign or expired root never permits the ordinary active API fallback.
+        assertFalse(FormAssistPolicy.nativeRootAlternateAllowed(true,true,false,100,200));
+        assertFalse(FormAssistPolicy.nativeRootAlternateAllowed(false,false,false,100,200));
+        assertFalse(FormAssistPolicy.nativeRootAlternateAllowed(true,false,true,100,200));
+        assertTrue(FormAssistPolicy.nativeRootAlternateAllowed(true,false,false,100,200));
+    }
 }

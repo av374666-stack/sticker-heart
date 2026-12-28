@@ -3117,7 +3117,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         AccessibilityNodeInfo root;
     }
     private static final class NativeWindowRead {
-        boolean proven,returned,refreshed,contradiction,normalWindow;
+        boolean proven,returned,refreshed,contradiction,normalWindow,defaultDisplayFallback;
         AccessibilityNodeInfo root;
     }
     /** Treat provider failure as unavailable, not as a write permit. */
@@ -3145,6 +3145,18 @@ public final class LocalFormAssistService extends AccessibilityService {
             return checkNativeRoot(candidate,window,deadline,true);
         }catch(RuntimeException ignored){return new NativeRootRead();}
     }
+    /** The all-display API may temporarily be unavailable even in an ordinary
+     * single-display session. Never infer this from a stale form/root. Query
+     * DisplayManager independently on both sides of the default-window list. */
+    private boolean singleCurrentDefaultDisplay(){
+        try{
+            android.hardware.display.DisplayManager manager=(android.hardware.display.DisplayManager)getSystemService(DISPLAY_SERVICE);
+            if(manager==null)return false;
+            android.view.Display[] displays=manager.getDisplays();
+            return displays!=null&&displays.length==1&&displays[0]!=null
+                &&displays[0].isValid()&&displays[0].getDisplayId()==android.view.Display.DEFAULT_DISPLAY;
+        }catch(RuntimeException ignored){return false;}
+    }
     /** Independent current window metadata, including competing displays. */
     private NativeWindowRead readExactNativeWindow(int window,int x,int y,boolean requestRoot,long deadline){
         NativeWindowRead result=new NativeWindowRead();
@@ -3152,9 +3164,23 @@ public final class LocalFormAssistService extends AccessibilityService {
         try{
             if(SystemClock.elapsedRealtime()>=deadline)return result;
             if(Build.VERSION.SDK_INT>=30){
-                android.util.SparseArray<List<AccessibilityWindowInfo>> all=getWindowsOnAllDisplays();
-                if(all==null)return result;
-                for(int i=0;i<all.size();i++){List<AccessibilityWindowInfo> list=all.valueAt(i);if(list!=null)windows.addAll(list);}
+                android.util.SparseArray<List<AccessibilityWindowInfo>> all=null;
+                try{all=getWindowsOnAllDisplays();}catch(RuntimeException ignored){}
+                if(all!=null)for(int i=0;i<all.size();i++){
+                    List<AccessibilityWindowInfo> list=all.valueAt(i);if(list!=null)windows.addAll(list);
+                }
+                // Only an unavailable/empty all-display result may use the
+                // default-only API, and only on a proved single default display.
+                // Any nonempty conflicting list remains authoritative.
+                if(windows.isEmpty()){
+                    boolean before=singleCurrentDefaultDisplay();
+                    if(!before)return result;
+                    List<AccessibilityWindowInfo> list=getWindows();
+                    if(list!=null)windows.addAll(list);
+                    if(!FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,before,
+                            singleCurrentDefaultDisplay(),!windows.isEmpty(),SystemClock.elapsedRealtime(),deadline))return result;
+                    result.defaultDisplayFallback=true;
+                }
             }else{List<AccessibilityWindowInfo> list=getWindows();if(list!=null)windows.addAll(list);}
             AccessibilityWindowInfo own=null;int matches=0,otherApps=0,overlays=0;
             for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()==window){matches++;own=w;}
@@ -3207,9 +3233,29 @@ public final class LocalFormAssistService extends AccessibilityService {
             nativeRootContradictionThisScan|=alternate.contradiction;
             candidate=alternate.root;alternateActive=candidate!=null;
         }
-        boolean second=candidate!=null&&!nativeRootContradictionThisScan&&readExactNativeWindow(window,x,y,false,deadline).proven;
+        // Window-first recovery must not get stuck permanently on Android's
+        // no-prefetch API. After independently proving the foreground window,
+        // also try the ordinary ACTIVE root API once if all prior root reads
+        // were unavailable (never if any returned a contradictory root).
+        boolean standardActive=false;
+        if(FormAssistPolicy.nativeRootAlternateAllowed(first.proven,nativeRootContradictionThisScan,
+                candidate!=null,SystemClock.elapsedRealtime(),deadline)){
+            NativeRootRead alternate=queryActiveNativeRoot(window,false,deadline,true);
+            nativeRootContradictionThisScan|=alternate.contradiction;
+            candidate=alternate.root;standardActive=candidate!=null;
+            alternateActive|=standardActive;
+        }
+        NativeWindowRead last=candidate!=null&&!nativeRootContradictionThisScan
+                ?readExactNativeWindow(window,x,y,false,deadline):new NativeWindowRead();
+        boolean second=last.proven;
+        if(first.defaultDisplayFallback||last.defaultDisplayFallback){
+            // Reaffirm the display topology immediately before accepting the
+            // newly obtained root. No stale/list-only proof can grant a write.
+            second=second&&singleCurrentDefaultDisplay()&&SystemClock.elapsedRealtime()<deadline;
+        }
         feedback.nativeWindowRootProbe(preferred,first.proven,first.returned,first.refreshed,alternateActive,second,SystemClock.elapsedRealtime());
         feedback.nativeRootRouteProbe(first.normalWindow,nativeRootContradictionThisScan,SystemClock.elapsedRealtime());
+        feedback.nativeRootFallbackProbe(first.defaultDisplayFallback||last.defaultDisplayFallback,standardActive,SystemClock.elapsedRealtime());
         if(!second){if(candidate!=null)candidate.recycle();return null;}
         return candidate;
     }
@@ -4401,70 +4447,6 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         scheduleScan();
     }
-    private static boolean nativePicker(AccessibilityNodeInfo n){
-        String pkg=value(n.getPackageName());
-        return "com.android.documentsui".equals(pkg)||"com.google.android.documentsui".equals(pkg);
-    }
-    // DocumentsUI's native directory/file row IDs are independent of labels.
-    // Use original snapshot ancestry rather than live parent queries.
-    private AccessibilityNodeInfo nativeAncestor(AccessibilityNodeInfo node,String id){
-        String pkg=value(node.getPackageName());int window=node.getWindowId();
-        for(int depth=0;node!=null&&depth<10;depth++,node=scanParents.get(node)){
-            if(!nativePicker(node)||!pkg.equals(value(node.getPackageName()))||node.getWindowId()!=window)return null;
-            if(id.equals(node.getViewIdResourceName()))return node;
-        }
-        return null;
-    }
-    private AccessibilityNodeInfo uniqueNativeRoot(List<AccessibilityNodeInfo> nodes,String root){
-        AccessibilityNodeInfo result=null;
-        int labels=0;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)&&exact(n,root)){
-            String id=value(n.getPackageName())+":id/roots_list";
-            AccessibilityNodeInfo list=nativeAncestor(n,id);
-            if(list==null)continue;
-            labels++;
-            for(AccessibilityNodeInfo cur=n;cur!=null&&cur!=list;cur=scanParents.get(cur)){
-                if(!nativePicker(cur)||cur.isEditable()||cur.isPassword()||cur.getWindowId()!=n.getWindowId())break;
-                if(visible(cur)&&cur.isClickable()&&(cur.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){
-                    if(result!=null&&!result.equals(cur))return null;
-                    result=cur;break;
-                }
-            }
-        }
-        return labels==1?result:null;
-    }
-    private static final class NativeFile {
-        final AccessibilityNodeInfo row,label;
-        NativeFile(AccessibilityNodeInfo row,AccessibilityNodeInfo label){this.row=row;this.label=label;}
-    }
-    /** Only one exact approved filename within the native dir_list/item_root.
-     * A TextView label need not itself be clickable. No search results, other
-     * roots, arbitrary filenames, coordinates or guessed ancestor allowed. */
-    private NativeFile uniqueNativeFile(List<AccessibilityNodeInfo> nodes,String file,boolean rootVerified){
-        AccessibilityNodeInfo row=null,label=null;
-        int lists=0,rows=0,conflicts=0;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)){
-            String pkg=value(n.getPackageName());
-            if((pkg+":id/dir_list").equals(n.getViewIdResourceName()))lists++;
-            if(!exact(n,file))continue;
-            AccessibilityNodeInfo item=nativeAncestor(n,pkg+":id/item_root");
-            AccessibilityNodeInfo list=item==null?null:nativeAncestor(item,pkg+":id/dir_list");
-            if(list==null)continue;
-            if(row!=null&&!row.equals(item))return null;
-            if(row==null){row=item;label=n;rows++;}
-        }
-        if(row==null||label==null)return null;
-        String pkg=value(row.getPackageName());
-        AccessibilityNodeInfo list=nativeAncestor(row,pkg+":id/dir_list");
-        List<AccessibilityNodeInfo> local=VerifiedCardScope.selectBounded(scanParents,list,row,label,8,64,true);
-        if(local==null)return null;
-        for(AccessibilityNodeInfo n:local){
-            if(!nativePicker(n)||!pkg.equals(value(n.getPackageName()))||n.getWindowId()!=row.getWindowId()||n.isEditable()||n.isPassword())return null;
-            for(String other:FormAssistPolicy.FILES)if(!other.equals(file)&&exact(n,other))conflicts++;
-        }
-        boolean clickable=visible(row)&&row.isClickable()&&(row.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0;
-        return FormAssistPolicy.pickerFileRowAllowed(rootVerified,lists,rows,conflicts,true,clickable,true,true)?new NativeFile(row,label):null;
-    }
     private void pick(List<AccessibilityNodeInfo> nodes,int pack){
         pickerEntryUncertain=false;
         if(SystemClock.elapsedRealtime()>=pickerDeadline){finish(AssistFeedback.Step.EXPIRED);return;}
@@ -4472,29 +4454,19 @@ public final class LocalFormAssistService extends AccessibilityService {
         // Navigate only the native Android picker to the app's exact approved provider.
         // Do not use coordinates, other roots, arbitrary files, or repeated clicks.
         String root=FormAssistPolicy.root(getPackageName());
-        int rootTitles=0,drawers=0;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)){
-            String pkg=value(n.getPackageName()),id=n.getViewIdResourceName();
-            if((pkg+":id/roots_list").equals(id))drawers++;
-            if(exact(n,root)&&nativeAncestor(n,pkg+":id/toolbar")!=null)rootTitles++;
-        }
-        boolean rootVerified=rootTitles==1&&drawers==0;
+        NativePickerProof proof=new NativePickerProof(nodes,scanParents);
+        int drawers=proof.drawerCount();
+        boolean rootVerified=proof.rootVerified(root);
         if(!rootVerified){
             if(drawers==1&&pickerNavigationStage<2){
-                AccessibilityNodeInfo target=uniqueNativeRoot(nodes,root);
+                AccessibilityNodeInfo target=proof.uniqueNativeRoot(root);
                 if(target!=null){
                     pickerNavigationStage=2;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
                     if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
                     return;
                 }
             }else if(drawers==0&&pickerNavigationStage==0){
-                AccessibilityNodeInfo target=null;
-                for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)&&n.isClickable()
-                    &&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0
-                    &&nativeAncestor(n,value(n.getPackageName())+":id/toolbar")!=null
-                    &&FormAssistPolicy.pickerDrawerLabel(value(n.getContentDescription()))){
-                    if(target!=null&&!target.equals(n)){target=null;break;}target=n;
-                }
+                AccessibilityNodeInfo target=proof.uniqueDrawer();
                 if(target!=null){
                     pickerNavigationStage=1;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
                     if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
@@ -4505,7 +4477,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         String file=FormAssistPolicy.FILES[pack];
         if(!FormAssistPolicy.pickerAllowed(pack,getPackageName(),FormAssistPolicy.root(getPackageName()),file))return;
-        NativeFile found=uniqueNativeFile(nodes,file,rootVerified);
+        NativePickerProof.NativeFile found=proof.uniqueNativeFile(file,rootVerified);
         if(found==null){note(AssistFeedback.Step.PICKER_FILE);return;}
         AccessibilityNodeInfo button=found.row;
         int window=button.getWindowId();long now=SystemClock.elapsedRealtime();
@@ -4527,13 +4499,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         try{
             truncated=false;scanParents.clear();collect(foreground,fresh,0,null);
             if(truncated||fresh.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
-            int currentTitles=0,currentDrawers=0;
-            for(AccessibilityNodeInfo n:fresh)if(visible(n)&&nativePicker(n)){
-                String pkg=value(n.getPackageName());
-                if((pkg+":id/roots_list").equals(n.getViewIdResourceName()))currentDrawers++;
-                if(exact(n,root)&&nativeAncestor(n,pkg+":id/toolbar")!=null)currentTitles++;
-            }
-            NativeFile actual=uniqueNativeFile(fresh,file,currentTitles==1&&currentDrawers==0);
+            NativePickerProof current=new NativePickerProof(fresh,scanParents);
+            NativePickerProof.NativeFile actual=current.uniqueNativeFile(file,current.rootVerified(root));
             if(actual==null||!actual.row.equals(button)||actual.row.getWindowId()!=window||pending!=pack
                     ||!approved(this,pack)||SystemClock.elapsedRealtime()>=pickerDeadline||SystemClock.elapsedRealtime()>=expires){
                 clearPickerFileObservation();note(AssistFeedback.Step.PICKER_FILE_RECHECK);return;
