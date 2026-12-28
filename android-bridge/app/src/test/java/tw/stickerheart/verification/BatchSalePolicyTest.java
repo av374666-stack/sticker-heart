@@ -51,6 +51,30 @@ public class BatchSalePolicyTest {
   assertEquals(3,BatchSalePolicy.next(8,15,7,7));
   assertEquals(0,BatchSalePolicy.remainingAfterReview(8,3,15,15,140,200));
  }
+ @Test public void resumedQueueCanObserveCurrentUploadButCannotAdvanceOrRetarget(){
+  int queue=1, uncertain=1, observed=0, newPacks=14;
+  long now=100, deadline=10000;
+  assertTrue(BatchSalePolicy.resumeAdmissible(queue,newPacks,15,uncertain,observed));
+  assertTrue(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,0,-1,uncertain,observed,now,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,1,0,-1,uncertain,observed,now,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,1,-1,uncertain,observed,now,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,0,1,uncertain,observed,now,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,0,-1,0,observed,now,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,0,-1,uncertain,1,now,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,0,-1,uncertain,observed,deadline,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(2,0,0,-1,uncertain,observed,now,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(17,0,0,-1,uncertain,observed,now,deadline));
+  UploadReadbackPolicy.Tracker tracker=new UploadReadbackPolicy.Tracker();
+  String address="https://creator.line.me/my/sticker/editor";
+  assertFalse(tracker.observe(0,22,address,16,now,deadline));
+  assertTrue(tracker.observe(0,22,address,16,now+1500,deadline));
+  // Full upload does not mutate review evidence or begin newly authorized work.
+  assertEquals(-1,BatchSalePolicy.resumeNext(queue,newPacks,15,uncertain,observed,0,now+1500,deadline));
+  assertEquals(-1,BatchSalePolicy.next(15,15,uncertain,observed));
+  observed=1;
+  assertEquals(1,BatchSalePolicy.resumeNext(queue,newPacks,15,uncertain,observed,0,now+2000,deadline));
+  assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,0,-1,uncertain,observed,now+2000,deadline));
+ }
  @Test public void completeFourPackEightyEightStickerSafetySequence(){
   int remaining=15,observed=0,uncertain=0,total=0;
   long expires=FormAssistPolicy.assistDuration(true);
