@@ -14,26 +14,34 @@ import java.io.FileNotFoundException;
 /** Read-only SAF handoff. Only explicitly approved copies enter this separate directory. */
 public final class ApprovedZipProvider extends DocumentsProvider {
     static final String ROOT = "approved";
-    static final long TTL_MS = 15 * 60 * 1000L;
+    static final long TTL_MS = ApprovedHandoff.TTL_MS;
     static File directory(Context context) { return new File(context.getCacheDir(), "approved-line-zips"); }
-    static boolean active(File file, long now) {
-        long age = now - file.lastModified();
-        return file.isFile() && file.getName().matches("[a-f0-9]{32}-[A-Za-z0-9_-]{1,70}\\.zip")
-                && age >= 0 && age < TTL_MS;
+    static boolean active(File file,long now){return ApprovedHandoff.active(file,now);}
+    private static ApprovedHandoff handoff(Context context){return new ApprovedHandoff(directory(context));}
+    static File[] activeFiles(Context context,long now){return handoff(context).activeFiles(now);}
+    private static void revoke(Context context,File[] files){
+        for(File file:files)try{
+            context.revokeUriPermission(android.provider.DocumentsContract.buildDocumentUri(
+                context.getPackageName()+".approved",file.getName()),
+                android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        }catch(SecurityException ignored){}
     }
-    static void purgeExpired(Context context) {
-        File[] files=directory(context).listFiles();
-        if(files!=null) for(File file:files) if(file.isFile() && !active(file,System.currentTimeMillis())) file.delete();
+    static void purgeExpired(Context context){handoff(context).purge(System.currentTimeMillis());}
+    /** Only the owner-confirmed, fully validated batch can replace the prior
+     * generation. No partial files are exported, and failed copy retains it. */
+    static boolean publish(Context context,java.util.List<File> files,java.util.List<String> labels,
+            java.util.List<String> hashes){
+        ApprovedHandoff h=handoff(context);
+        long now=System.currentTimeMillis();File[] retired=h.activeFiles(now);
+        if(!h.publish(files,labels,hashes,now))return false;
+        revoke(context,retired);
+        return true;
     }
-    static void clear(Context context) {
-        File[] files = directory(context).listFiles();
-        if (files != null) for (File file : files) {
-            if (file.isFile()) {
-                context.revokeUriPermission(android.provider.DocumentsContract.buildDocumentUri(
-                        context.getPackageName()+".approved",file.getName()),
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                file.delete();
-            }
+    static void clear(Context context){
+        synchronized(ApprovedHandoff.LOCK){
+            ApprovedHandoff h=handoff(context);
+            File[] retired=h.activeFiles(System.currentTimeMillis());
+            h.clear();revoke(context,retired);
         }
     }
     static void refresh(Context context) {
@@ -55,11 +63,8 @@ public final class ApprovedZipProvider extends DocumentsProvider {
                 .add(Root.COLUMN_MIME_TYPES,"application/zip");
         return c;
     }
-    private File resolve(String id) throws FileNotFoundException {
-        if (id == null || !id.matches("[a-f0-9]{32}-[A-Za-z0-9_-]{1,70}\\.zip")) throw new FileNotFoundException();
-        File f = new File(directory(getContext()), id);
-        if (!active(f,System.currentTimeMillis())) throw new FileNotFoundException();
-        return f;
+    private File resolve(String id)throws FileNotFoundException{
+        return handoff(getContext()).resolve(id,System.currentTimeMillis());
     }
     private void row(MatrixCursor c, String id, File f) {
         c.newRow().add(Document.COLUMN_DOCUMENT_ID,id)
@@ -69,15 +74,16 @@ public final class ApprovedZipProvider extends DocumentsProvider {
                 .add(Document.COLUMN_LAST_MODIFIED,f == null ? null : f.lastModified());
     }
     @Override public Cursor queryDocument(String id,String[] projection) throws FileNotFoundException {
-        MatrixCursor c = new MatrixCursor(projection == null ? DOC : projection);
-        row(c,id,ROOT.equals(id) ? null : resolve(id)); return c;
+        synchronized(ApprovedHandoff.LOCK){
+            MatrixCursor c = new MatrixCursor(projection == null ? DOC : projection);
+            row(c,id,ROOT.equals(id) ? null : resolve(id)); return c;
+        }
     }
     @Override public Cursor queryChildDocuments(String parent,String[] projection,String sort) throws FileNotFoundException {
         if (!ROOT.equals(parent)) throw new FileNotFoundException();
         MatrixCursor c = new MatrixCursor(projection == null ? DOC : projection);
-        File[] files = directory(getContext()).listFiles();
-        if (files != null) for (File file : files) {
-            if (active(file,System.currentTimeMillis())) row(c,file.getName(),file);
+        synchronized(ApprovedHandoff.LOCK){
+            for(File file:activeFiles(getContext(),System.currentTimeMillis()))row(c,file.getName(),file);
         }
         c.setNotificationUri(getContext().getContentResolver(),
                 android.provider.DocumentsContract.buildChildDocumentsUri(getContext().getPackageName()+".approved",ROOT));
@@ -85,6 +91,8 @@ public final class ApprovedZipProvider extends DocumentsProvider {
     }
     @Override public ParcelFileDescriptor openDocument(String id,String mode,CancellationSignal signal) throws FileNotFoundException {
         if (!"r".equals(mode)) throw new FileNotFoundException("Read only");
-        return ParcelFileDescriptor.open(resolve(id),ParcelFileDescriptor.MODE_READ_ONLY);
+        synchronized(ApprovedHandoff.LOCK){
+            return ParcelFileDescriptor.open(resolve(id),ParcelFileDescriptor.MODE_READ_ONLY);
+        }
     }
 }

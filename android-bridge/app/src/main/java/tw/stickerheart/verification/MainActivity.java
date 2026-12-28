@@ -65,7 +65,11 @@ public class MainActivity extends FragmentActivity {
         smart.setOnClickListener(v -> {
             if(checking)return;
             int remaining=15&~(checkpoint.uncertainMask()|checkpoint.observedMask());
-            if(remaining==0||checkpoint.next(approvedMask())>=0||checkpoint.reviewTargets()!=0)showAssist(true);else startAuthorization(true);
+            // A partial/expired handoff must not split a remaining batch into
+            // repeated authorizations. Reuse the four private originals once.
+            int approved=approvedMask();
+            if(remaining==0||(approved&remaining)==remaining)showAssist(true);
+            else startAuthorization(true);
         });
         layout.addView(smart);
         Button assist=new Button(this);
@@ -626,11 +630,11 @@ public class MainActivity extends FragmentActivity {
                         if(!pendingNames.add(original)) throw new IOException("Duplicate series");
                         names.add(label);
                         if(!fromVault)refs.add(new PendingSourceStore.Ref(input,hash));
-                        originalNames.add(original);fileHashes.add(hash);
+                        originalNames.add(original);
                     } else {
                         names.add(displayName(original,files.size())+"-"+count);
                     }
-                    counts.add(count);
+                    counts.add(count);fileHashes.add(hash);
 
                 }
                 if(four && pendingNames.size()!=4) throw new IOException("Pending series incomplete");
@@ -648,21 +652,23 @@ public class MainActivity extends FragmentActivity {
                         .setPositiveButton(four?"確認並接續智慧販售":"開啟 LINE 官方頁",(d,w)->new Thread(()->{
                              // Copy and digest verification off the UI thread.
                              boolean saved=!four||fromVault||sourceVault.save(files,originalNames,fileHashes);
+                             boolean published=saved&&ApprovedZipProvider.publish(this,files,names,fileHashes);
+                             // Copies have been verified and atomically published (or the old
+                             // generation retained). Validated temporary files can now be removed.
+                             for(File f:files)f.delete();
                              runOnUiThread(()->{
-                             if(isFinishing()||isDestroyed()){for(File f:files)f.delete();checking=false;return;}
+                             if(isFinishing()||isDestroyed()){checking=false;return;}
                              if(!saved){
-                                 for(File f:files)f.delete();checking=false;
+                                 checking=false;
                                  status.setText("本機私密備份未能安全保存；原有來源保留，未交接或上傳");
                                  refreshAssistReadiness();return;
                              }
+                             if(!published){
+                                 checking=false;
+                                 status.setText("交接未完成；原有核准 ZIP 及私密來源保留，未上傳");
+                                 refreshAssistReadiness();return;
+                             }
                             try{
-                                ApprovedZipProvider.clear(this);
-                                File approved=ApprovedZipProvider.directory(this);
-                                if(!approved.exists() && !approved.mkdirs())throw new IOException();
-                                for(int i=0;i<files.size();i++){
-                                    File target=new File(approved,java.util.UUID.randomUUID().toString().replace("-","")+"-"+names.get(i)+".zip");
-                                    if(!files.get(i).renameTo(target) || !target.setLastModified(System.currentTimeMillis()))throw new IOException();
-                                }
                                 ApprovedZipProvider.refresh(this);
                                 // A fresh approved vault is authoritative; avoid
                                  // incompatible older URI metadata after replacement.
@@ -672,10 +678,10 @@ public class MainActivity extends FragmentActivity {
                                 status.setText(four ? "剩餘四套已核准交接；尚未正式送審"+(remembered?"\n已保存本機私密原始副本":"\n本次交接有效；未保存來源授權") : "私密 ZIP 已核准交接；尚未上傳或送審");
                                 if(four)showAssist(true);else openLine();
                             }catch(Exception e){
-                                ApprovedZipProvider.clear(this);
+                                // The generation is committed. UI/navigation failure does not
+                                // revoke it and force the owner through another handoff.
                                 refreshAssistReadiness();
-                                for(File f:files)f.delete();
-                                status.setText("交接準備失敗；未送審");
+                                status.setText("私密 ZIP 已保留；尚未啟動官方頁，未送審");
                             }finally{checking=false;}
                              });
                         }).start()).show();

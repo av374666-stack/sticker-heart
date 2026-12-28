@@ -4172,8 +4172,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     static boolean approved(android.content.Context ctx,int pack){
         if(!FormAssistPolicy.validPack(pack))return false;
-        File[] files=ApprovedZipProvider.directory(ctx).listFiles();
-        if(files==null)return false;
+        File[] files=ApprovedZipProvider.activeFiles(ctx,System.currentTimeMillis());
         int count=0;
         for(File f:files)if(ApprovedZipProvider.active(f,System.currentTimeMillis())
             &&f.getName().substring(33).equals(FormAssistPolicy.FILES[pack]))count++;
