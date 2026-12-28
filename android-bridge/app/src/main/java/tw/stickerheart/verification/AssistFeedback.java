@@ -216,6 +216,9 @@ final class AssistFeedback {
             +"；原生視窗根 "+(returned?1:0)+"；新根刷新 "+(refreshed?1:0)
             +"；無預取活動根 "+(activeAlternate?1:0)+"；第二次視窗證明 "+(second?1:0)+"；不以舊根授權";
     }
+    synchronized void nativeRootFallbackProbe(boolean defaultOnly,boolean standardActive,long now){
+        expire(now);if(active)nativeWindowRootProbe+="；單螢幕視窗備援 "+(defaultOnly?1:0)+"；常規活動根 "+(standardActive?1:0);
+    }
     synchronized void nativeRootRouteProbe(boolean normalWindow,boolean contradiction,long now){
         expire(now);if(active)nativeWindowRootProbe+="；常規視窗根備援 "+(normalWindow?1:0)+"；異窗拒絕 "+(contradiction?1:0);
     }

@@ -3117,7 +3117,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         AccessibilityNodeInfo root;
     }
     private static final class NativeWindowRead {
-        boolean proven,returned,refreshed,contradiction,normalWindow;
+        boolean proven,returned,refreshed,contradiction,normalWindow,defaultDisplayFallback;
         AccessibilityNodeInfo root;
     }
     /** Treat provider failure as unavailable, not as a write permit. */
@@ -3145,6 +3145,18 @@ public final class LocalFormAssistService extends AccessibilityService {
             return checkNativeRoot(candidate,window,deadline,true);
         }catch(RuntimeException ignored){return new NativeRootRead();}
     }
+    /** The all-display API may temporarily be unavailable even in an ordinary
+     * single-display session. Never infer this from a stale form/root. Query
+     * DisplayManager independently on both sides of the default-window list. */
+    private boolean singleCurrentDefaultDisplay(){
+        try{
+            android.hardware.display.DisplayManager manager=(android.hardware.display.DisplayManager)getSystemService(DISPLAY_SERVICE);
+            if(manager==null)return false;
+            android.view.Display[] displays=manager.getDisplays();
+            return displays!=null&&displays.length==1&&displays[0]!=null
+                &&displays[0].isValid()&&displays[0].getDisplayId()==android.view.Display.DEFAULT_DISPLAY;
+        }catch(RuntimeException ignored){return false;}
+    }
     /** Independent current window metadata, including competing displays. */
     private NativeWindowRead readExactNativeWindow(int window,int x,int y,boolean requestRoot,long deadline){
         NativeWindowRead result=new NativeWindowRead();
@@ -3152,9 +3164,23 @@ public final class LocalFormAssistService extends AccessibilityService {
         try{
             if(SystemClock.elapsedRealtime()>=deadline)return result;
             if(Build.VERSION.SDK_INT>=30){
-                android.util.SparseArray<List<AccessibilityWindowInfo>> all=getWindowsOnAllDisplays();
-                if(all==null)return result;
-                for(int i=0;i<all.size();i++){List<AccessibilityWindowInfo> list=all.valueAt(i);if(list!=null)windows.addAll(list);}
+                android.util.SparseArray<List<AccessibilityWindowInfo>> all=null;
+                try{all=getWindowsOnAllDisplays();}catch(RuntimeException ignored){}
+                if(all!=null)for(int i=0;i<all.size();i++){
+                    List<AccessibilityWindowInfo> list=all.valueAt(i);if(list!=null)windows.addAll(list);
+                }
+                // Only an unavailable/empty all-display result may use the
+                // default-only API, and only on a proved single default display.
+                // Any nonempty conflicting list remains authoritative.
+                if(windows.isEmpty()){
+                    boolean before=singleCurrentDefaultDisplay();
+                    if(!before)return result;
+                    List<AccessibilityWindowInfo> list=getWindows();
+                    if(list!=null)windows.addAll(list);
+                    if(!FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,before,
+                            singleCurrentDefaultDisplay(),!windows.isEmpty(),SystemClock.elapsedRealtime(),deadline))return result;
+                    result.defaultDisplayFallback=true;
+                }
             }else{List<AccessibilityWindowInfo> list=getWindows();if(list!=null)windows.addAll(list);}
             AccessibilityWindowInfo own=null;int matches=0,otherApps=0,overlays=0;
             for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()==window){matches++;own=w;}
@@ -3207,9 +3233,29 @@ public final class LocalFormAssistService extends AccessibilityService {
             nativeRootContradictionThisScan|=alternate.contradiction;
             candidate=alternate.root;alternateActive=candidate!=null;
         }
-        boolean second=candidate!=null&&!nativeRootContradictionThisScan&&readExactNativeWindow(window,x,y,false,deadline).proven;
+        // Window-first recovery must not get stuck permanently on Android's
+        // no-prefetch API. After independently proving the foreground window,
+        // also try the ordinary ACTIVE root API once if all prior root reads
+        // were unavailable (never if any returned a contradictory root).
+        boolean standardActive=false;
+        if(FormAssistPolicy.nativeRootAlternateAllowed(first.proven,nativeRootContradictionThisScan,
+                candidate!=null,SystemClock.elapsedRealtime(),deadline)){
+            NativeRootRead alternate=queryActiveNativeRoot(window,false,deadline,true);
+            nativeRootContradictionThisScan|=alternate.contradiction;
+            candidate=alternate.root;standardActive=candidate!=null;
+            alternateActive|=standardActive;
+        }
+        NativeWindowRead last=candidate!=null&&!nativeRootContradictionThisScan
+                ?readExactNativeWindow(window,x,y,false,deadline):new NativeWindowRead();
+        boolean second=last.proven;
+        if(first.defaultDisplayFallback||last.defaultDisplayFallback){
+            // Reaffirm the display topology immediately before accepting the
+            // newly obtained root. No stale/list-only proof can grant a write.
+            second=second&&singleCurrentDefaultDisplay()&&SystemClock.elapsedRealtime()<deadline;
+        }
         feedback.nativeWindowRootProbe(preferred,first.proven,first.returned,first.refreshed,alternateActive,second,SystemClock.elapsedRealtime());
         feedback.nativeRootRouteProbe(first.normalWindow,nativeRootContradictionThisScan,SystemClock.elapsedRealtime());
+        feedback.nativeRootFallbackProbe(first.defaultDisplayFallback||last.defaultDisplayFallback,standardActive,SystemClock.elapsedRealtime());
         if(!second){if(candidate!=null)candidate.recycle();return null;}
         return candidate;
     }
