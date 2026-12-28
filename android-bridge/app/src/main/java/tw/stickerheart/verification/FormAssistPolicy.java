@@ -229,8 +229,16 @@ final class FormAssistPolicy {
     static boolean nativeSplitRefreshCandidate(boolean exclusiveRoleScope,boolean counterPart){
         return exclusiveRoleScope&&counterPart;
     }
+    // The fresh complete row set and shell have already been independently
+    // proven by the caller. An old input is useful ONLY if its own refresh
+    // confirms these exact current properties before the deadline.
+    static boolean nativeRowReproofAllowed(boolean sameRole,boolean valueMatch,boolean boundsMatch,
+            boolean actionabilityMatch,long now,long deadline){
+        return sameRole&&valueMatch&&boundsMatch&&actionabilityMatch&&now>=0&&now<deadline;
+    }
     enum NativeLiveGate {
         PASS("通過"), DOCUMENT("文件節點刷新失敗"), EVIDENCE("欄位或標記刷新失敗"),
+        EVIDENCE_TREE("欄位標記失效，獨立完整樹補證尚未通過"), EVIDENCE_TARGET("已重證欄位，實際輸入節點刷新失敗"),
         ROW_SET("重新證明不足"), ROW_CHANGED("欄位結構或計數已變動"),
         ADDRESS("網址或安全標記重新核驗失敗"), ROOT("即時前景根不相符"),
         TARGET("目標欄位目前不可寫"), WINDOW("目標位置視窗證明未通過"),
