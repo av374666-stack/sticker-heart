@@ -957,4 +957,56 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https,1,true,true,100,200));
         assertFalse(FormAssistPolicy.liveNativeShellAllowed(true,1,1,https,https,1,true,false,200,200));
     }
+    @Test public void unavailableRootMayUseAlternateButForeignRootNeverMay(){
+        assertTrue(FormAssistPolicy.nativeWindowFirst(false,true));
+        assertTrue(FormAssistPolicy.nativeWindowFirst(true,false));
+        assertFalse(FormAssistPolicy.nativeWindowFirst(false,false));
+        for(int flags=0;flags<8;flags++)assertEquals(flags==1,FormAssistPolicy.nativeRootAlternateAllowed(
+            (flags&1)!=0,(flags&2)!=0,(flags&4)!=0,100,200));
+        assertFalse(FormAssistPolicy.nativeRootAlternateAllowed(true,false,false,200,200));
+        assertFalse(FormAssistPolicy.nativeRootAlternateAllowed(true,false,false,-1,200));
+    }
+    @Test public void acceptedWriteCanPrimeExactlyOneReadOnlyPairBeforeLiveRootPass(){
+        for(int mask:new int[]{1,3,7}){
+            assertTrue(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,false,true,false,mask,100,3000));
+            assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(false,false,true,true,false,true,false,mask,100,3000));
+            assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(true,true,true,true,false,true,false,mask,100,3000));
+            assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,false,true,false,true,false,mask,100,3000));
+            assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,true,true,false,mask,100,3000));
+            assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,false,false,false,mask,100,3000));
+            assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,false,true,true,mask,100,3000));
+            assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,false,true,false,mask,1500,3000));
+        }
+        for(int reads:new int[]{1,2})assertTrue(FormAssistPolicy.preservePostWritePair(true,true,reads,100,200,300));
+        assertFalse(FormAssistPolicy.preservePostWritePair(true,true,0,100,200,300));
+        assertFalse(FormAssistPolicy.preservePostWritePair(true,false,1,100,200,300));
+        assertFalse(FormAssistPolicy.preservePostWritePair(true,true,1,200,200,300));
+        assertFalse(FormAssistPolicy.preservePostWritePair(true,true,1,200,300,200));
+    }
+    @Test public void fourPackContinuationNeverReplaysWriteOrAdvancesWithoutReview(){
+        int remaining=15,uncertain=0,observed=0,total=0;
+        FormAssistPolicy.FillAction[] writes={FormAssistPolicy.FillAction.WRITE_TITLE,
+            FormAssistPolicy.FillAction.WRITE_DESCRIPTION,FormAssistPolicy.FillAction.WRITE_COPYRIGHT};
+        for(int pack=0;pack<4;pack++){
+            assertEquals(pack,BatchSalePolicy.next(remaining,15,uncertain,observed));
+            int requested=0,matching=0;
+            for(int i=0;i<3;i++){
+                assertEquals(writes[i],FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+                requested|=1<<i;
+                assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+                assertTrue(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,false,true,false,requested,100,3000));
+                assertTrue(FormAssistPolicy.preservePostWritePair(true,true,1,100,200,3000));
+                assertFalse(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,true,true,false,requested,100,3000));
+                assertFalse(FormAssistPolicy.nativeRowAdvanceAllowed(true,false));
+                matching|=1<<i;
+                assertTrue(FormAssistPolicy.nativeRowAdvanceAllowed(true,true));
+            }
+            assertEquals(FormAssistPolicy.FillAction.VERIFIED,FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+            total+=FormAssistPolicy.COUNTS[pack];uncertain|=1<<pack;
+            assertEquals(-1,BatchSalePolicy.remainingAfterReview(remaining,pack,uncertain,observed,100,200));
+            observed|=1<<pack;
+            remaining=BatchSalePolicy.remainingAfterReview(remaining,pack,uncertain,observed,100,200);
+        }
+        assertEquals(88,total);assertEquals(0,remaining);assertEquals(15,observed);
+    }
 }
