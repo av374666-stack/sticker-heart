@@ -3016,7 +3016,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 int max=i==0?40:i==1?160:50;
                 if(exactCounter(n,current(prior[i].input).length(),max)||n.equals(prior[i].scope))evidence=true;
             }
-            if(evidence&&!n.refresh())return FormAssistPolicy.NativeLiveGate.EVIDENCE;
+            if(evidence&&!n.refresh())return reproveNativeRows(prior);
         }
         // Reconstruct all target and auxiliary proofs, not just the next
         // field. A changed current value/counter is a NEW observation only.
@@ -3026,6 +3026,107 @@ public final class LocalFormAssistService extends AccessibilityService {
             (!prior[i].input.equals(fresh[i].input)||!prior[i].scope.equals(fresh[i].scope)||prior[i].key()!=fresh[i].key()))
                 return FormAssistPolicy.NativeLiveGate.ROW_CHANGED;
         return FormAssistPolicy.NativeLiveGate.PASS;
+    }
+    /** Chrome can invalidate a non-actionable label/counter handle even
+     * when the underlying official form still exists. Do not retry that
+     * handle, loosen a row proof, or treat the original snapshot as current.
+     * Independently rebuild the WHOLE document with fresh child queries,
+     * require all original row identities/proofs and values to match, and
+     * refresh the actual input handles before returning to the normal gate. */
+    private FormAssistPolicy.NativeLiveGate reproveNativeRows(NativeRowField[] prior){
+        AccessibilityNodeInfo document=verifiedDocument;
+        if(document==null||verifiedAddress==null)return FormAssistPolicy.NativeLiveGate.DOCUMENT;
+        int window=document.getWindowId();
+        Rect viewport=new Rect();document.getBoundsInScreen(viewport);
+        Rect anchor=nativeRowProofAnchor(prior);
+        if(viewport.isEmpty())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
+        int x=viewport.centerX(),y=viewport.centerY();
+        if(anchor!=null&&viewport.contains(anchor)){x=anchor.centerX();y=anchor.centerY();}
+        long deadline=Math.min(expires,SystemClock.elapsedRealtime()+8000);
+        AccessibilityNodeInfo root=currentNativeRootAt(x,y,deadline);
+        if(root==null)return FormAssistPolicy.NativeLiveGate.ROOT;
+        ArrayList<AccessibilityNodeInfo> all=new ArrayList<>();
+        java.util.IdentityHashMap<AccessibilityNodeInfo,AccessibilityNodeInfo> parents=
+            new java.util.IdentityHashMap<>(scanParents);
+        AssistFeedback.Step previousRootIssue=webRootIssue;
+        int previousLimit=captureNodeLimit;
+        boolean disabledHere=false;
+        try{
+            // The live root was obtained using the working foreground route.
+            // Disable the cache only for the independent descendant capture,
+            // not for the initial foreground-root retrieval.
+            if(Build.VERSION.SDK_INT>=33&&!cacheDisabledThisScan){
+                if(!setCacheEnabled(false))return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
+                disabledHere=true;cacheDisabledThisScan=true;
+            }
+            scanParents.clear();captureNodeLimit=FormAssistPolicy.MAX_FORM_NODES;
+            if(!sameNativeChromeWindow(root,window)||!root.refresh()||
+                    !collectUploadRecheck(root,all,null,window,0,deadline))
+                return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
+            if(Build.VERSION.SDK_INT>=33&&disabledHere){
+                if(!setCacheEnabled(true))return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
+                cacheDisabledThisScan=false;disabledHere=false;
+            }
+            AccessibilityNodeInfo web=uniqueWebView(all);
+            int documents=0;boolean blocked=false;
+            for(AccessibilityNodeInfo n:all){
+                if(chromeDocument(n))documents++;
+                String id=n.getViewIdResourceName();
+                if(id!=null&&nativeChrome(n)&&(id.startsWith("com.android.chrome:id/page_info_")
+                        ||"com.android.chrome:id/app_menu_list".equals(id)))blocked=true;
+            }
+            Rect bounds=new Rect();
+            boolean sameDocument=web!=null&&web.equals(document)&&web.refresh()
+                &&sameNativeChromeWindow(web,window)&&chromeDocument(web);
+            if(sameDocument)web.getBoundsInScreen(bounds);
+            if(!FormAssistPolicy.liveNativeShellAllowed(true,documents,
+                    sameDocument&&viewport.equals(bounds)&&!bounds.isEmpty()?1:0,verifiedAddress,chromeAddress(all),
+                    nativeSecurityFlags(all),verifiedPanelThisScan,blocked,SystemClock.elapsedRealtime(),deadline))
+                return FormAssistPolicy.NativeLiveGate.ADDRESS;
+            verifiedDocument=web;
+            ArrayList<AccessibilityNodeInfo> page=new ArrayList<>();
+            for(AccessibilityNodeInfo n:all)if(snapshotWithin(n,web))page.add(n);
+            int markers=detailMarkers(page);
+            if((markers&FormAssistPolicy.EDIT_MARKER)!=0||
+                    !detailsPage(page,markers)&&!postTypeStructuralDetails(page,pending,markers,false))
+                return FormAssistPolicy.NativeLiveGate.ROW_SET;
+            NativeRowField[] fresh=nativeRowFields(page,false);
+            if(fresh==null)return FormAssistPolicy.NativeLiveGate.ROW_SET;
+            for(int i=0;i<3;i++){
+                if((prior[i]==null)!=(fresh[i]==null))return FormAssistPolicy.NativeLiveGate.ROW_CHANGED;
+                if(prior[i]==null)continue;
+                NativeRowField old=prior[i],now=fresh[i];
+                if(!old.input.equals(now.input)||!old.scope.equals(now.scope)||old.key()!=now.key()
+                        ||!current(old.input).equals(current(now.input)))
+                    return FormAssistPolicy.NativeLiveGate.ROW_CHANGED;
+                // Independently proven current row, plus the actual original
+                // target handle refreshed. Never write via a stale handle.
+                String expected=current(now.input);Rect freshBox=new Rect(),liveBox=new Rect();
+                now.input.getBoundsInScreen(freshBox);
+                boolean freshVisible=nativeRowVisible(now),freshWritable=writableInput(now.input);
+                if(!old.input.refresh())return FormAssistPolicy.NativeLiveGate.EVIDENCE_TARGET;
+                old.input.getBoundsInScreen(liveBox);
+                if(!FormAssistPolicy.nativeRowReproofAllowed(
+                        sameNativeChromeWindow(old.input,window)&&textInputRole(old.input),
+                        expected.equals(current(old.input)),freshBox.equals(liveBox),
+                        freshVisible==nativeRowVisible(old)&&freshWritable==writableInput(old.input),
+                        SystemClock.elapsedRealtime(),deadline))
+                    return FormAssistPolicy.NativeLiveGate.ROW_CHANGED;
+            }
+            if(!readExactNativeWindow(window,x,y,false,deadline).proven)
+                return FormAssistPolicy.NativeLiveGate.WINDOW;
+            return SystemClock.elapsedRealtime()<deadline?
+                FormAssistPolicy.NativeLiveGate.PASS:FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
+        }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;}
+        finally{
+            if(Build.VERSION.SDK_INT>=33&&disabledHere){
+                try{if(setCacheEnabled(true))cacheDisabledThisScan=false;}catch(RuntimeException ignored){}
+            }
+            verifiedDocument=document;webRootIssue=previousRootIssue;captureNodeLimit=previousLimit;
+            if(all.isEmpty())root.recycle();
+            for(AccessibilityNodeInfo n:all)n.recycle();
+            scanParents.clear();scanParents.putAll(parents);
+        }
     }
     /** Capture only the current native browser shell. Never stitch stale
      * nodes from the prior form capture or traverse a second web document.
@@ -3332,7 +3433,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         gate=refreshNativeRows(rows,nodes,gate);
         if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
         // The exact same live document, origin, geometry and foreground must
-        // still be present after independently refreshing every row dependency.
+        // still be present after independently refreshing or re-proving every row dependency.
         gate=freshNativeRowSurface(nativeRowProofAnchor(rows));
         if(gate!=FormAssistPolicy.NativeLiveGate.PASS)return gate;
         SaleCheckpoint state=new SaleCheckpoint(this);
@@ -4318,7 +4419,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         result.selected=result.group!=null?result.group.checked:FormAssistPolicy.countEvidenceAllowed(counts,otherCounts,interactiveCounts,selectedCounts,selectedDesired);
         return result;
     }
-    /** Independent bounded full-tree capture for upload dispatch only. Never
+    /** Independent bounded full-tree capture for immediate native reproof. Never
      * stitch original nodes with a fresh editor or accept an incomplete tree. */
     private boolean collectUploadRecheck(AccessibilityNodeInfo node,List<AccessibilityNodeInfo> out,
             AccessibilityNodeInfo parent,int window,int depth,long deadline){

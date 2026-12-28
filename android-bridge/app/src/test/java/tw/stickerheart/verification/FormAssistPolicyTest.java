@@ -1023,4 +1023,13 @@ public class FormAssistPolicyTest {
         assertFalse(FormAssistPolicy.nativeRootAlternateAllowed(true,false,true,100,200));
         assertTrue(FormAssistPolicy.nativeRootAlternateAllowed(true,false,false,100,200));
     }
+    @Test public void freshNativeRowReproofRequiresCurrentTargetAndDeadline(){
+        assertTrue(FormAssistPolicy.nativeRowReproofAllowed(true,true,true,true,100,200));
+        assertFalse(FormAssistPolicy.nativeRowReproofAllowed(false,true,true,true,100,200));
+        assertFalse(FormAssistPolicy.nativeRowReproofAllowed(true,false,true,true,100,200));
+        assertFalse(FormAssistPolicy.nativeRowReproofAllowed(true,true,false,true,100,200));
+        assertFalse(FormAssistPolicy.nativeRowReproofAllowed(true,true,true,false,100,200));
+        assertFalse(FormAssistPolicy.nativeRowReproofAllowed(true,true,true,true,200,200));
+        assertFalse(FormAssistPolicy.nativeRowReproofAllowed(true,true,true,true,-1,200));
+    }
 }

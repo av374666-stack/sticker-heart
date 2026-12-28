@@ -135,4 +135,47 @@ public final class FormContinuationDeviceTest {
             assertEquals(88,images);assertEquals(15,observed);assertEquals(0,remaining);
         }finally{tracker.reset();inst.runOnMainSync(activity::finish);}
     }
+    /** Reproduce the Android failure class without LINE or account data:
+     * a separate marker handle goes stale while the editable row survives.
+     * A new independent node read plus a refreshed identical live input
+     * must be obtained before the test writes once. */
+    @Test public void replacedNonTargetMarkerRequiresFreshRowAndLiveInput(){
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();UiAutomation a=inst.getUiAutomation();
+        Intent start=new Intent(inst.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
+        Activity activity=inst.startActivitySync(start);LinearLayout[] layout=new LinearLayout[1];TextView[] marker=new TextView[1];
+        AccessibilityNodeInfo priorMarker=null,priorInput=null,updatedMarker=null,updatedInput=null;
+        try{
+            inst.runOnMainSync(()->{
+                LinearLayout row=new LinearLayout(activity);row.setOrientation(LinearLayout.VERTICAL);row.setFocusableInTouchMode(true);
+                TextView m=new TextView(activity);m.setText("CI counter");m.setContentDescription("ci-row-old-marker");
+                EditText input=new EditText(activity);input.setSingleLine(true);input.setContentDescription(LABELS[0]);input.setShowSoftInputOnFocus(false);
+                row.addView(m,new LinearLayout.LayoutParams(-1,-2));row.addView(input,new LinearLayout.LayoutParams(-1,-2));
+                activity.setContentView(row);row.requestFocus();layout[0]=row;marker[0]=m;
+            });
+            inst.waitForIdleSync();
+            priorMarker=await(a,"ci-row-old-marker","CI counter");priorInput=await(a,LABELS[0],"");
+            inst.runOnMainSync(()->{
+                layout[0].removeView(marker[0]);TextView next=new TextView(activity);
+                next.setText("CI counter");next.setContentDescription("ci-row-new-marker");
+                layout[0].addView(next,0,new LinearLayout.LayoutParams(-1,-2));
+            });
+            inst.waitForIdleSync();
+            updatedMarker=await(a,"ci-row-new-marker","CI counter");updatedInput=await(a,LABELS[0],"");
+            assertFalse(priorMarker.equals(updatedMarker));assertFalse(priorMarker.refresh());
+            assertTrue(priorInput.equals(updatedInput));assertEquals(priorInput.getWindowId(),updatedInput.getWindowId());
+            assertTrue(priorInput.refresh());
+            android.graphics.Rect expected=new android.graphics.Rect(),actual=new android.graphics.Rect();
+            updatedInput.getBoundsInScreen(expected);priorInput.getBoundsInScreen(actual);
+            long now=SystemClock.elapsedRealtime();
+            assertTrue(FormAssistPolicy.nativeRowReproofAllowed(priorInput.isEditable()&&updatedInput.isEditable(),
+                android.text.TextUtils.equals(priorInput.getText(),updatedInput.getText()),expected.equals(actual),
+                priorInput.isVisibleToUser()==updatedInput.isVisibleToUser()&&priorInput.getActions()==updatedInput.getActions(),now,now+5000));
+            Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,VALUES[0]);
+            assertTrue(priorInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args));
+            read(a,0);SystemClock.sleep(1200);read(a,0);
+        }finally{
+            for(AccessibilityNodeInfo n:new AccessibilityNodeInfo[]{priorMarker,priorInput,updatedMarker,updatedInput})if(n!=null)n.recycle();
+            inst.runOnMainSync(activity::finish);
+        }
+    }
 }

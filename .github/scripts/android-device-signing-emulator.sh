@@ -46,6 +46,9 @@ grep -q 'OK (1 test)' "$D/form-continuation.txt"
 # Same-window replacement and four-pack independent readback using native fixture nodes.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#sameWindowReplacementCannotCompleteFourPackReadback' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/scoped-readback.txt"
 grep -q 'OK (1 test)' "$D/scoped-readback.txt"
+# Real Android marker invalidation, new row read, exact live input and one write/readback.
+adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#replacedNonTargetMarkerRequiresFreshRowAndLiveInput' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/native-row-reproof.txt"
+grep -q 'OK (1 test)' "$D/native-row-reproof.txt"
 # Full synthetic PNG ZIP validation, private vault recovery, actual read-only SAF provider and persistent checkpoint.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.HandoffIntegrationDeviceTest#fourValidatedPrivateZipsAtomicProviderAndCheckpoint' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/handoff-integration.txt"
 grep -q 'OK (1 test)' "$D/handoff-integration.txt"
