@@ -86,4 +86,53 @@ public final class FormContinuationDeviceTest {
             inst.runOnMainSync(()->{for(int i=0;i<3;i++)assertEquals(VALUES[i],fields[i].getText().toString());});
         }finally{inst.runOnMainSync(()->{if(dialog[0]!=null)dialog[0].dismiss();activity.finish();});}
     }
+    private static void renderEvidence(Instrumentation inst,Activity activity,String document,String label,String value){
+        inst.runOnMainSync(()->{
+            LinearLayout layout=new LinearLayout(activity);layout.setOrientation(LinearLayout.VERTICAL);
+            layout.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            layout.setContentDescription(document);
+            TextView item=new TextView(activity);item.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            item.setText(value);item.setContentDescription(label);
+            layout.addView(item,new LinearLayout.LayoutParams(-1,-2));activity.setContentView(layout);
+        });
+        inst.waitForIdleSync();
+    }
+    /** Actual Android node equality and independent reads in a disposable
+     * native fixture; not Chrome, LINE, or a real uploaded product. */
+    @Test public void sameWindowReplacementCannotCompleteFourPackReadback(){
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();UiAutomation a=inst.getUiAutomation();
+        Activity activity=inst.startActivitySync(new Intent(inst.getTargetContext(),MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        ScopedReadback<AccessibilityNodeInfo> tracker=new ScopedReadback<>(AccessibilityNodeInfo::obtain,AccessibilityNodeInfo::recycle);
+        int images=0,remaining=15,uncertain=0,observed=0;
+        try{
+            for(int p=0;p<4;p++){
+                int count=FormAssistPolicy.COUNTS[p];uncertain|=1<<p;
+                String text="CI count "+count;
+                renderEvidence(inst,activity,"ci-old-document","ci-count",text);
+                AccessibilityNodeInfo old=await(a,"ci-old-document",null),item=await(a,"ci-count",text);
+                long now=SystemClock.elapsedRealtime(),deadline=now+30000;
+                assertFalse(tracker.observe(p,old.getWindowId(),"fixture-editor",old,item,UploadReadbackPolicy.fullCount(p,count),now,deadline));
+                item.recycle();
+                renderEvidence(inst,activity,"ci-new-document","ci-count",text);
+                AccessibilityNodeInfo doc=await(a,"ci-new-document",null),next=await(a,"ci-count",text);
+                assertEquals(old.getWindowId(),doc.getWindowId());assertFalse(old.equals(doc));old.recycle();
+                assertFalse(tracker.observe(p,doc.getWindowId(),"fixture-editor",doc,next,true,SystemClock.elapsedRealtime(),deadline));
+                doc.recycle();next.recycle();SystemClock.sleep(1200);
+                doc=await(a,"ci-new-document",null);next=await(a,"ci-count",text);
+                assertTrue(tracker.observe(p,doc.getWindowId(),"fixture-editor",doc,next,true,SystemClock.elapsedRealtime(),deadline));
+                doc.recycle();next.recycle();tracker.reset();images+=count;
+                assertEquals(-1,BatchSalePolicy.remainingAfterReview(remaining,p,uncertain,observed,100,200));
+                renderEvidence(inst,activity,"ci-manager","ci-review","CI review");
+                doc=await(a,"ci-manager",null);next=await(a,"ci-review","CI review");
+                assertFalse(tracker.observe(p,doc.getWindowId(),"fixture-manager",doc,next,true,SystemClock.elapsedRealtime(),deadline));
+                doc.recycle();next.recycle();SystemClock.sleep(1200);
+                doc=await(a,"ci-manager",null);next=await(a,"ci-review","CI review");
+                assertTrue(tracker.observe(p,doc.getWindowId(),"fixture-manager",doc,next,true,SystemClock.elapsedRealtime(),deadline));
+                doc.recycle();next.recycle();tracker.reset();observed|=1<<p;
+                remaining=BatchSalePolicy.remainingAfterReview(remaining,p,uncertain,observed,100,200);
+            }
+            assertEquals(88,images);assertEquals(15,observed);assertEquals(0,remaining);
+        }finally{tracker.reset();inst.runOnMainSync(activity::finish);}
+    }
 }

@@ -39,6 +39,9 @@ grep -q 'OK (1 test)' "$D/after.txt"
 # Synthetic Android accessibility write/interruption/readback; no real LINE page.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#acceptedWriteSurvivesForegroundInterruptionAndIndependentReadback' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/form-continuation.txt"
 grep -q 'OK (1 test)' "$D/form-continuation.txt"
+# Same-window replacement and four-pack independent readback using native fixture nodes.
+adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#sameWindowReplacementCannotCompleteFourPackReadback' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/scoped-readback.txt"
+grep -q 'OK (1 test)' "$D/scoped-readback.txt"
 adb shell dumpsys package tw.stickerheart.verification.stable > "$D/package1.txt"
 grep -q "versionCode=$((V+1))" "$D/package1.txt"
 adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "$D/legacy-marker.txt"

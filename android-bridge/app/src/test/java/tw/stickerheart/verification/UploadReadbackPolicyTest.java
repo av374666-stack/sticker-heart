@@ -27,24 +27,33 @@ public class UploadReadbackPolicyTest {
         assertFalse(UploadReadbackPolicy.editorEvidence(0,true,false,1,1,false,1,16,true));
     }
     @Test public void stableFullCountNeedsTwoSnapshotsSameScopeAndDeadline(){
-        UploadReadbackPolicy.Tracker t=new UploadReadbackPolicy.Tracker();
+        ScopedReadback<String> t=new ScopedReadback<>(x->x,x->{});
         for(int i=0;i<4;i++){
-            int count=FormAssistPolicy.COUNTS[i];
-            assertFalse(t.observe(i,7,"https://creator.line.me/my/item",count,100,10000));
-            assertFalse(t.observe(i,7,"https://creator.line.me/my/item",count,1099,10000));
-            assertTrue(t.observe(i,7,"https://creator.line.me/my/item",count,1100,10000));
+            int count=FormAssistPolicy.COUNTS[i];boolean full=UploadReadbackPolicy.fullCount(i,count);
+            assertFalse(t.observe(i,7,"https://creator.line.me/my/item","doc","count",full,100,10000));
+            assertFalse(t.observe(i,7,"https://creator.line.me/my/item","doc","count",full,1099,10000));
+            assertTrue(t.observe(i,7,"https://creator.line.me/my/item","doc","count",full,1100,10000));
             t.reset();
         }
-        assertFalse(t.observe(0,7,"a",16,100,10000));
-        assertFalse(t.observe(0,8,"a",16,1500,10000));
-        assertFalse(t.observe(0,8,"b",16,3000,10000));
-        assertFalse(t.observe(0,8,"b",15,4500,10000));
-        assertFalse(t.observe(0,8,"b",16,6000,10000));
-        assertFalse(t.observe(0,8,"b",16,10000,10000));
-        assertFalse(t.observe(0,8,"b",16,11000,40000));
-        assertFalse(t.observe(0,8,"b",16,25000,40000));
+        assertFalse(t.observe(0,7,"a","one","a",true,100,10000));
+        assertFalse(t.observe(0,8,"a","one","a",true,1500,10000));
+        assertFalse(t.observe(0,8,"b","one","a",true,3000,10000));
+        assertFalse(t.observe(0,8,"b","one","a",UploadReadbackPolicy.fullCount(0,15),4500,10000));
+        assertFalse(t.observe(0,8,"b","one","a",true,6000,10000));
+        assertFalse(t.observe(0,8,"b","one","a",true,10000,10000));
+        assertFalse(t.observe(0,8,"b","one","a",true,11000,40000));
+        assertFalse(t.observe(0,8,"b","one","a",true,25000,40000));
         t.reset();
-        assertFalse(t.observe(0,8,"b",16,27000,40000));
+        assertFalse(t.observe(0,8,"b","one","a",true,27000,40000));
+    }
+    @Test public void dispatchRejectsDuplicateEmptyOrConflictingUploadLabels(){
+        assertTrue(UploadReadbackPolicy.dispatchUploadCountAllowed(0,false,UploadReadbackPolicy.UNKNOWN));
+        assertTrue(UploadReadbackPolicy.dispatchUploadCountAllowed(1,false,0));
+        assertFalse(UploadReadbackPolicy.dispatchUploadCountAllowed(2,false,0));
+        assertFalse(UploadReadbackPolicy.dispatchUploadCountAllowed(1,true,0));
+        assertFalse(UploadReadbackPolicy.dispatchUploadCountAllowed(0,true,UploadReadbackPolicy.UNKNOWN));
+        assertFalse(UploadReadbackPolicy.dispatchUploadCountAllowed(1,false,8));
+        assertFalse(UploadReadbackPolicy.fullCount(-1,0));
     }
     @Test public void pickerEntryNeverExtendsConsent(){
         assertEquals(46000,FormAssistPolicy.pickerEntryDeadline(1000,100000));

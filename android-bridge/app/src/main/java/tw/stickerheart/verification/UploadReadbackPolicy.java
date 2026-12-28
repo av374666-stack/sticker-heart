@@ -41,19 +41,10 @@ final class UploadReadbackPolicy {
             &&(chooseCount?!selected&&emptyUploads&&group:selected)
             &&currentWindow&&authorized&&now>=0&&now<deadline;
     }
-    /** Counts only, bounded original consent; no eligibility/receipt mutation. */
-    static final class Tracker {
-        private int pack=-1,window=-1;
-        private String address;
-        private long since;
-        void reset(){pack=-1;window=-1;address=null;since=0;}
-        boolean observe(int p,int w,String url,int count,long now,long expires){
-            if(!FormAssistPolicy.validPack(p)||w<0||url==null||url.isEmpty()
-                    ||count!=FormAssistPolicy.COUNTS[p]||now<0||now>=expires){reset();return false;}
-            if(pack!=p||window!=w||!url.equals(address)||now<since||now-since>12000){
-                pack=p;window=w;address=url;since=now;return false;
-            }
-            return now-since>=1000;
-        }
+    /** Unknown progress remains compatible with first upload; duplicate,
+     * conflicting or nonzero labels never authorize a new upload. */
+    static boolean dispatchUploadCountAllowed(int explicitNodes,boolean conflict,int shown){
+        return !conflict&&(explicitNodes==0&&shown==UNKNOWN||explicitNodes==1&&shown==0);
     }
+    static boolean fullCount(int pack,int count){return FormAssistPolicy.validPack(pack)&&count==FormAssistPolicy.COUNTS[pack];}
 }
