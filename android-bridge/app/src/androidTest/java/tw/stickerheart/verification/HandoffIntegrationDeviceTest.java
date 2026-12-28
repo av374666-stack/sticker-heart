@@ -1,6 +1,11 @@
 package tw.stickerheart.verification;
 
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.app.UiAutomation;
+import android.accessibilityservice.AccessibilityServiceInfo;
 import android.content.Context;
+import android.content.Intent;
 import android.content.ContextWrapper;
 import android.content.SharedPreferences;
 import android.database.Cursor;
@@ -8,6 +13,12 @@ import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
+import android.os.SystemClock;
+import android.view.accessibility.AccessibilityNodeInfo;
+import androidx.activity.result.ActivityResult;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import java.util.concurrent.atomic.AtomicReference;
 import android.provider.DocumentsContract;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -47,6 +58,132 @@ public final class HandoffIntegrationDeviceTest {
             while(cursor.moveToNext())assertNull(result.put(cursor.getString(1),cursor.getString(0)));
         }
         return result;
+    }
+    /** Snapshot bounds, package and exact node proof mirror the production picker.
+     * Do not click coordinates, search results, or a non-approved root. */
+    private static final class PickerSnapshot implements AutoCloseable {
+        final List<AccessibilityNodeInfo> nodes=new ArrayList<>();
+        final IdentityHashMap<AccessibilityNodeInfo,AccessibilityNodeInfo> parents=new IdentityHashMap<>();
+        boolean complete=true;
+        PickerSnapshot(UiAutomation automation){
+            AccessibilityNodeInfo root=automation.getRootInActiveWindow();
+            if(root==null)return;
+            if(!NativePickerProof.nativePicker(root)){root.recycle();return;}
+            collect(root,null,0);
+        }
+        private void collect(AccessibilityNodeInfo n,AccessibilityNodeInfo parent,int depth){
+            if(depth>FormAssistPolicy.MAX_DEPTH||nodes.size()>=FormAssistPolicy.MAX_NODES){
+                complete=false;n.recycle();return;
+            }
+            nodes.add(n);parents.put(n,parent);
+            for(int i=0;i<n.getChildCount();i++){
+                AccessibilityNodeInfo child=n.getChild(i);
+                if(child!=null)collect(child,n,depth+1);
+            }
+        }
+        String diagnostic(){
+            StringBuilder s=new StringBuilder();
+            s.append("nodes=").append(nodes.size()).append(" complete=").append(complete);
+            // CI fixture labels only; never dump a user's picker or unrelated file names.
+            for(AccessibilityNodeInfo n:nodes){
+                String id=n.getViewIdResourceName();
+                if(id!=null&&(id.endsWith("/toolbar")||id.endsWith("/roots_list")
+                        ||id.endsWith("/dir_list")||id.endsWith("/item_root")))
+                    s.append(" ").append(id).append(":").append(n.isVisibleToUser()).append("/").append(n.isClickable());
+            }
+            return s.toString();
+        }
+        @Override public void close(){for(AccessibilityNodeInfo n:nodes)n.recycle();}
+    }
+    private static void selectApprovedFile(UiAutomation automation,String root,String file)throws Exception{
+        long deadline=SystemClock.elapsedRealtime()+30000;
+        boolean drawerRequested=false,rootRequested=false;
+        AccessibilityNodeInfo previous=null;
+        long since=0;
+        String diagnostic="no picker snapshot";
+        try{
+            while(SystemClock.elapsedRealtime()<deadline){
+                try(PickerSnapshot snap=new PickerSnapshot(automation)){
+                    diagnostic=snap.diagnostic();
+                    if(snap.complete&&!snap.nodes.isEmpty()){
+                        NativePickerProof proof=new NativePickerProof(snap.nodes,snap.parents);
+                        int drawers=proof.drawerCount();
+                        boolean verified=proof.rootVerified(root);
+                        diagnostic+=" root="+verified+" drawers="+drawers+" drawerRequested="+drawerRequested+" rootRequested="+rootRequested;
+                        if(!verified){
+                            if(previous!=null){previous.recycle();previous=null;}
+                            if(drawers==1&&!rootRequested){
+                                AccessibilityNodeInfo target=proof.uniqueNativeRoot(root);
+                                if(target!=null){rootRequested=true;assertTrue("native root action",target.performAction(AccessibilityNodeInfo.ACTION_CLICK));}
+                            }else if(drawers==0&&!drawerRequested&&!rootRequested){
+                                AccessibilityNodeInfo target=proof.uniqueDrawer();
+                                if(target!=null){drawerRequested=true;assertTrue("native drawer action",target.performAction(AccessibilityNodeInfo.ACTION_CLICK));}
+                            }
+                        }else{
+                            NativePickerProof.NativeFile found=proof.uniqueNativeFile(file,true);
+                            diagnostic+=" fileProof="+(found!=null);
+                            if(found==null){
+                                if(previous!=null){previous.recycle();previous=null;}
+                            }else{
+                                long now=SystemClock.elapsedRealtime();
+                                boolean same=previous!=null&&previous.getWindowId()==found.row.getWindowId()&&previous.equals(found.row);
+                                if(!same){
+                                    if(previous!=null)previous.recycle();
+                                    previous=AccessibilityNodeInfo.obtain(found.row);since=now;
+                                }else if(FormAssistPolicy.pickerFileStable(true,since,now,deadline,deadline)){
+                                    // The second snapshot is independent. Exactly one file click.
+                                    assertTrue("verified native file action",found.row.performAction(AccessibilityNodeInfo.ACTION_CLICK));
+                                    return;
+                                }
+                            }
+                        }
+                    }else if(previous!=null){previous.recycle();previous=null;}
+                }
+                SystemClock.sleep(250);
+            }
+            fail("native DocumentsUI proof timed out: "+diagnostic);
+        }finally{if(previous!=null)previous.recycle();}
+    }
+    private static void actualPickerReturnsFourApprovedDocuments(Context c,Map<String,String> expected,List<String> hashes)throws Exception{
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        UiAutomation automation=inst.getUiAutomation();
+        AccessibilityServiceInfo info=automation.getServiceInfo();
+        info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
+        automation.setServiceInfo(info);
+        MainActivity activity=(MainActivity)inst.startActivitySync(new Intent(c,MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        try{
+            for(int p=0;p<4;p++){
+                AtomicReference<ActivityResult> result=new AtomicReference<>();
+                AtomicReference<ActivityResultLauncher<Intent>> launcher=new AtomicReference<>();
+                inst.runOnMainSync(()->{
+                    launcher.set(activity.getActivityResultRegistry().register("ci-picker-"+UUID.randomUUID(),
+                            new ActivityResultContracts.StartActivityForResult(),result::set));
+                    launcher.get().launch(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+                            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip")
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+                });
+                try{
+                    String file=FormAssistPolicy.FILES[p];
+                    assertTrue(LocalFormAssistService.approved(c,p));
+                    assertTrue(FormAssistPolicy.pickerAllowed(p,c.getPackageName(),FormAssistPolicy.root(c.getPackageName()),file));
+                    selectApprovedFile(automation,FormAssistPolicy.root(c.getPackageName()),file);
+                    long until=SystemClock.elapsedRealtime()+20000;
+                    while(result.get()==null&&SystemClock.elapsedRealtime()<until)SystemClock.sleep(100);
+                    ActivityResult returned=result.get();
+                    assertNotNull("system picker must return an activity result",returned);
+                    assertEquals(Activity.RESULT_OK,returned.getResultCode());
+                    Intent data=returned.getData();assertNotNull(data);
+                    assertTrue("system picker read grant",(data.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0);
+                    Uri uri=data.getData();assertNotNull(uri);
+                    assertEquals(c.getPackageName()+".approved",uri.getAuthority());
+                    assertEquals(expected.get(file),DocumentsContract.getDocumentId(uri));
+                    ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(uri,"r");assertNotNull(fd);
+                    assertEquals(hashes.get(p),hash(new ParcelFileDescriptor.AutoCloseInputStream(fd)));
+                    android.util.Log.i("StickerBridgeCI","Native DocumentsUI result and ZIP hash verified "+(p+1)+"/4");
+                }finally{inst.runOnMainSync(()->launcher.get().unregister());}
+            }
+        }finally{inst.runOnMainSync(activity::finish);}
     }
     @Test public void fourValidatedPrivateZipsAtomicProviderAndCheckpoint()throws Exception{
         Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
@@ -94,6 +231,7 @@ public final class HandoffIntegrationDeviceTest {
             wrongHashes.set(2,"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef");
             assertFalse(ApprovedZipProvider.publish(c,restored,labels,wrongHashes));
             assertEquals(first,documents(c)); // no discarded prior grant or partial generation
+            actualPickerReturnsFourApprovedDocuments(c,first,hashes);
             SaleCheckpoint checkpoint=new SaleCheckpoint(isolated);
             int remaining=15;
             for(int p=0;p<4;p++){

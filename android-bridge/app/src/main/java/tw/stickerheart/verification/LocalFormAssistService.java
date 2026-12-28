@@ -4401,70 +4401,6 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         scheduleScan();
     }
-    private static boolean nativePicker(AccessibilityNodeInfo n){
-        String pkg=value(n.getPackageName());
-        return "com.android.documentsui".equals(pkg)||"com.google.android.documentsui".equals(pkg);
-    }
-    // DocumentsUI's native directory/file row IDs are independent of labels.
-    // Use original snapshot ancestry rather than live parent queries.
-    private AccessibilityNodeInfo nativeAncestor(AccessibilityNodeInfo node,String id){
-        String pkg=value(node.getPackageName());int window=node.getWindowId();
-        for(int depth=0;node!=null&&depth<10;depth++,node=scanParents.get(node)){
-            if(!nativePicker(node)||!pkg.equals(value(node.getPackageName()))||node.getWindowId()!=window)return null;
-            if(id.equals(node.getViewIdResourceName()))return node;
-        }
-        return null;
-    }
-    private AccessibilityNodeInfo uniqueNativeRoot(List<AccessibilityNodeInfo> nodes,String root){
-        AccessibilityNodeInfo result=null;
-        int labels=0;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)&&exact(n,root)){
-            String id=value(n.getPackageName())+":id/roots_list";
-            AccessibilityNodeInfo list=nativeAncestor(n,id);
-            if(list==null)continue;
-            labels++;
-            for(AccessibilityNodeInfo cur=n;cur!=null&&cur!=list;cur=scanParents.get(cur)){
-                if(!nativePicker(cur)||cur.isEditable()||cur.isPassword()||cur.getWindowId()!=n.getWindowId())break;
-                if(visible(cur)&&cur.isClickable()&&(cur.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0){
-                    if(result!=null&&!result.equals(cur))return null;
-                    result=cur;break;
-                }
-            }
-        }
-        return labels==1?result:null;
-    }
-    private static final class NativeFile {
-        final AccessibilityNodeInfo row,label;
-        NativeFile(AccessibilityNodeInfo row,AccessibilityNodeInfo label){this.row=row;this.label=label;}
-    }
-    /** Only one exact approved filename within the native dir_list/item_root.
-     * A TextView label need not itself be clickable. No search results, other
-     * roots, arbitrary filenames, coordinates or guessed ancestor allowed. */
-    private NativeFile uniqueNativeFile(List<AccessibilityNodeInfo> nodes,String file,boolean rootVerified){
-        AccessibilityNodeInfo row=null,label=null;
-        int lists=0,rows=0,conflicts=0;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)){
-            String pkg=value(n.getPackageName());
-            if((pkg+":id/dir_list").equals(n.getViewIdResourceName()))lists++;
-            if(!exact(n,file))continue;
-            AccessibilityNodeInfo item=nativeAncestor(n,pkg+":id/item_root");
-            AccessibilityNodeInfo list=item==null?null:nativeAncestor(item,pkg+":id/dir_list");
-            if(list==null)continue;
-            if(row!=null&&!row.equals(item))return null;
-            if(row==null){row=item;label=n;rows++;}
-        }
-        if(row==null||label==null)return null;
-        String pkg=value(row.getPackageName());
-        AccessibilityNodeInfo list=nativeAncestor(row,pkg+":id/dir_list");
-        List<AccessibilityNodeInfo> local=VerifiedCardScope.selectBounded(scanParents,list,row,label,8,64,true);
-        if(local==null)return null;
-        for(AccessibilityNodeInfo n:local){
-            if(!nativePicker(n)||!pkg.equals(value(n.getPackageName()))||n.getWindowId()!=row.getWindowId()||n.isEditable()||n.isPassword())return null;
-            for(String other:FormAssistPolicy.FILES)if(!other.equals(file)&&exact(n,other))conflicts++;
-        }
-        boolean clickable=visible(row)&&row.isClickable()&&(row.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0;
-        return FormAssistPolicy.pickerFileRowAllowed(rootVerified,lists,rows,conflicts,true,clickable,true,true)?new NativeFile(row,label):null;
-    }
     private void pick(List<AccessibilityNodeInfo> nodes,int pack){
         pickerEntryUncertain=false;
         if(SystemClock.elapsedRealtime()>=pickerDeadline){finish(AssistFeedback.Step.EXPIRED);return;}
@@ -4472,29 +4408,19 @@ public final class LocalFormAssistService extends AccessibilityService {
         // Navigate only the native Android picker to the app's exact approved provider.
         // Do not use coordinates, other roots, arbitrary files, or repeated clicks.
         String root=FormAssistPolicy.root(getPackageName());
-        int rootTitles=0,drawers=0;
-        for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)){
-            String pkg=value(n.getPackageName()),id=n.getViewIdResourceName();
-            if((pkg+":id/roots_list").equals(id))drawers++;
-            if(exact(n,root)&&nativeAncestor(n,pkg+":id/toolbar")!=null)rootTitles++;
-        }
-        boolean rootVerified=rootTitles==1&&drawers==0;
+        NativePickerProof proof=new NativePickerProof(nodes,scanParents);
+        int drawers=proof.drawerCount();
+        boolean rootVerified=proof.rootVerified(root);
         if(!rootVerified){
             if(drawers==1&&pickerNavigationStage<2){
-                AccessibilityNodeInfo target=uniqueNativeRoot(nodes,root);
+                AccessibilityNodeInfo target=proof.uniqueNativeRoot(root);
                 if(target!=null){
                     pickerNavigationStage=2;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
                     if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
                     return;
                 }
             }else if(drawers==0&&pickerNavigationStage==0){
-                AccessibilityNodeInfo target=null;
-                for(AccessibilityNodeInfo n:nodes)if(visible(n)&&nativePicker(n)&&n.isClickable()
-                    &&!n.isEditable()&&(n.getActions()&AccessibilityNodeInfo.ACTION_CLICK)!=0
-                    &&nativeAncestor(n,value(n.getPackageName())+":id/toolbar")!=null
-                    &&FormAssistPolicy.pickerDrawerLabel(value(n.getContentDescription()))){
-                    if(target!=null&&!target.equals(n)){target=null;break;}target=n;
-                }
+                AccessibilityNodeInfo target=proof.uniqueDrawer();
                 if(target!=null){
                     pickerNavigationStage=1;note(AssistFeedback.Step.PICKER_ROOT_REQUESTED);
                     if(!target.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
@@ -4505,7 +4431,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         String file=FormAssistPolicy.FILES[pack];
         if(!FormAssistPolicy.pickerAllowed(pack,getPackageName(),FormAssistPolicy.root(getPackageName()),file))return;
-        NativeFile found=uniqueNativeFile(nodes,file,rootVerified);
+        NativePickerProof.NativeFile found=proof.uniqueNativeFile(file,rootVerified);
         if(found==null){note(AssistFeedback.Step.PICKER_FILE);return;}
         AccessibilityNodeInfo button=found.row;
         int window=button.getWindowId();long now=SystemClock.elapsedRealtime();
@@ -4527,13 +4453,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         try{
             truncated=false;scanParents.clear();collect(foreground,fresh,0,null);
             if(truncated||fresh.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
-            int currentTitles=0,currentDrawers=0;
-            for(AccessibilityNodeInfo n:fresh)if(visible(n)&&nativePicker(n)){
-                String pkg=value(n.getPackageName());
-                if((pkg+":id/roots_list").equals(n.getViewIdResourceName()))currentDrawers++;
-                if(exact(n,root)&&nativeAncestor(n,pkg+":id/toolbar")!=null)currentTitles++;
-            }
-            NativeFile actual=uniqueNativeFile(fresh,file,currentTitles==1&&currentDrawers==0);
+            NativePickerProof current=new NativePickerProof(fresh,scanParents);
+            NativePickerProof.NativeFile actual=current.uniqueNativeFile(file,current.rootVerified(root));
             if(actual==null||!actual.row.equals(button)||actual.row.getWindowId()!=window||pending!=pack
                     ||!approved(this,pack)||SystemClock.elapsedRealtime()>=pickerDeadline||SystemClock.elapsedRealtime()>=expires){
                 clearPickerFileObservation();note(AssistFeedback.Step.PICKER_FILE_RECHECK);return;
