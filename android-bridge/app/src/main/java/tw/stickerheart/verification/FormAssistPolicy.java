@@ -254,6 +254,22 @@ final class FormAssistPolicy {
             boolean exclusiveForeground,long now,long deadline){
         return firstWindow&&currentWindow&&freshSameDocumentShell&&exclusiveForeground&&now>=0&&now<deadline;
     }
+    /** Missing or stale providers can only fall back inside a proven current
+     * window; foreign roots are contradictory, not unavailable. */
+    static boolean nativeRootAlternateAllowed(boolean windowProven,boolean contradiction,boolean usable,long now,long deadline){
+        return windowProven&&!contradiction&&!usable&&now>=0&&now<deadline;
+    }
+    static boolean nativeWindowFirst(boolean remembered,boolean samePostWriteScope){
+        return remembered||samePostWriteScope;
+    }
+    static boolean postWriteRootRecoveryAllowed(boolean trustedSnapshot,boolean contradiction,boolean sameDispatchScope,
+            boolean interrupted,boolean used,boolean approved,boolean uncertain,int requested,long now,long expires){
+        return trustedSnapshot&&!contradiction&&postWriteResumeAllowed(sameDispatchScope,interrupted,used,
+            approved,uncertain,requested,now,expires);
+    }
+    static boolean preservePostWritePair(boolean resumed,boolean scoped,int pendingReads,long now,long readDeadline,long expires){
+        return resumed&&scoped&&pendingReads>0&&pendingReads<=2&&now>=0&&now<readDeadline&&now<expires;
+    }
     static boolean liveNativeDocumentMatch(boolean sameIdentity,boolean freshDocument,boolean sameNonemptyBounds){
         return sameIdentity&&freshDocument&&sameNonemptyBounds;
     }

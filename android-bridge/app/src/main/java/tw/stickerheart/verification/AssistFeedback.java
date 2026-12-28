@@ -216,6 +216,9 @@ final class AssistFeedback {
             +"；原生視窗根 "+(returned?1:0)+"；新根刷新 "+(refreshed?1:0)
             +"；無預取活動根 "+(activeAlternate?1:0)+"；第二次視窗證明 "+(second?1:0)+"；不以舊根授權";
     }
+    synchronized void nativeRootRouteProbe(boolean normalWindow,boolean contradiction,long now){
+        expire(now);if(active)nativeWindowRootProbe+="；常規視窗根備援 "+(normalWindow?1:0)+"；異窗拒絕 "+(contradiction?1:0);
+    }
     synchronized void nativePreWriteProbe(int phase,long now){
         expire(now);
         if(active)nativePreWriteProbe="\n首次寫入前安全續接："+(phase==0?"完整快照後恢復正常根讀取":phase==1?"同文件限次補讀":"等待同文件新讀")
@@ -254,7 +257,7 @@ final class AssistFeedback {
     synchronized void nativePostWriteProbe(int phase,int mask,boolean interrupted,boolean resumed,long now){
         expire(now);
         if(active)nativePostWriteProbe="\n寫後安全讀回："+(phase==0?"延遲補讀":phase==1?"前景中斷保留請求":phase==2?"獨立快照後恢復正常根讀取":"同文件限次續接")
-            +"；請求欄數 "+Integer.bitCount(mask)+"；曾中斷 "+(interrupted?1:0)+"；續接已用 "+(resumed?1:0)+"；不重送";
+            +"；請求欄數 "+Integer.bitCount(mask)+"；曾中斷 "+(interrupted?1:0)+"；續接已用 "+(resumed?1:0)+"；不重送"+(phase==3?"；先安排唯讀補證，下一次寫入仍須完整即時證明":"");
     }
     synchronized void nativeDispatchProbe(int target,boolean accepted,long now){
         expire(now);
