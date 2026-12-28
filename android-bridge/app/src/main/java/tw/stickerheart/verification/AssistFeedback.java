@@ -128,6 +128,7 @@ final class AssistFeedback {
         COUNT_VERIFY_WAIT("等待核對指定貼圖張數；不重複變更選項"),
         COUNT_OWNER_CHECK("指定貼圖張數尚未核對；既有草稿或無法證明空白圖片時，不自動變更張數"),
         UPLOAD_BUTTON("未辨識唯一 ZIP 上傳按鍵；未操作"),
+        UPLOAD_EDITOR_RECHECK("官方編輯頁即時商品、張數或控制證明尚未一致；等待安全重新核對，不選檔、不重複上傳"),
         PICKER("等待 Android 系統選檔畫面"),
         PICKER_ENTRY_UNCERTAIN("Android 未明確接受開啟選檔請求；在原時限內等待實際系統選檔畫面，不重複點擊"),
         PICKER_ROOT("等待 Android 唯一私密 ZIP 根目錄；未選檔"),

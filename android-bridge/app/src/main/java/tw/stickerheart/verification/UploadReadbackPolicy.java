@@ -25,6 +25,22 @@ final class UploadReadbackPolicy {
         return FormAssistPolicy.validPack(pack)&&editor&&!details&&titles==1&&editing==1
             &&!other&&countNodes==1&&!conflict&&count>=0&&count<=FormAssistPolicy.COUNTS[pack];
     }
+    /** Positive editor identity before either a count choice or picker launch.
+     * Unknown upload progress preserves the existing first-upload route;
+     * any explicit nonzero/conflicting progress always forbids dispatch. */
+    static boolean dispatchEditorEvidence(int pack,boolean editor,boolean details,int titles,int editing,
+            boolean other,boolean existingUploads){
+        return FormAssistPolicy.validPack(pack)&&editor&&!details&&titles==1&&editing==1&&!other&&!existingUploads;
+    }
+    /** Independent fresh editor readback must still authorize the SAME action.
+     * A count change needs a positively empty editor and the isolated five-option group. */
+    static boolean dispatchControlRecheck(boolean sameDocument,boolean sameTarget,boolean sameBounds,
+            boolean sameSelection,boolean sameEmptyEvidence,boolean selected,boolean chooseCount,
+            boolean emptyUploads,boolean group,boolean currentWindow,boolean authorized,long now,long deadline){
+        return sameDocument&&sameTarget&&sameBounds&&sameSelection&&sameEmptyEvidence
+            &&(chooseCount?!selected&&emptyUploads&&group:selected)
+            &&currentWindow&&authorized&&now>=0&&now<deadline;
+    }
     /** Counts only, bounded original consent; no eligibility/receipt mutation. */
     static final class Tracker {
         private int pack=-1,window=-1;
