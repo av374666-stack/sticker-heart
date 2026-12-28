@@ -64,10 +64,10 @@ public class BatchSalePolicyTest {
   assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(queue,0,0,-1,uncertain,observed,deadline,deadline));
   assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(2,0,0,-1,uncertain,observed,now,deadline));
   assertFalse(BatchSalePolicy.queueUploadReadbackAllowed(17,0,0,-1,uncertain,observed,now,deadline));
-  UploadReadbackPolicy.Tracker tracker=new UploadReadbackPolicy.Tracker();
+  ScopedReadback<String> tracker=new ScopedReadback<>(x->x,x->{});
   String address="https://creator.line.me/my/sticker/editor";
-  assertFalse(tracker.observe(0,22,address,16,now,deadline));
-  assertTrue(tracker.observe(0,22,address,16,now+1500,deadline));
+  assertFalse(tracker.observe(0,22,address,"doc0","count",UploadReadbackPolicy.fullCount(0,16),now,deadline));
+  assertTrue(tracker.observe(0,22,address,"doc0","count",UploadReadbackPolicy.fullCount(0,16),now+1500,deadline));
   // Full upload does not mutate review evidence or begin newly authorized work.
   assertEquals(-1,BatchSalePolicy.resumeNext(queue,newPacks,15,uncertain,observed,0,now+1500,deadline));
   assertEquals(-1,BatchSalePolicy.next(15,15,uncertain,observed));
@@ -99,10 +99,10 @@ public class BatchSalePolicyTest {
    int count=FormAssistPolicy.COUNTS[pack];total+=count;uncertain|=1<<pack;
    assertTrue(UploadReadbackPolicy.editorEvidence(pack,true,false,1,1,false,1,count,false));
    assertFalse(UploadReadbackPolicy.editorEvidence(pack,true,false,1,1,true,1,count,false));
-   UploadReadbackPolicy.Tracker tracker=new UploadReadbackPolicy.Tracker();
+   ScopedReadback<String> tracker=new ScopedReadback<>(x->x,x->{});
    String url="https://creator.line.me/my/sticker/editor";
-   assertFalse(tracker.observe(pack,12,url,count,now,expires));
-   assertTrue(tracker.observe(pack,12,url,count,now+1500,expires));
+   assertFalse(tracker.observe(pack,12,url,"doc"+pack,"count",UploadReadbackPolicy.fullCount(pack,count),now,expires));
+   assertTrue(tracker.observe(pack,12,url,"doc"+pack,"count",UploadReadbackPolicy.fullCount(pack,count),now+1500,expires));
    // Neither a complete count nor a prior dispatch authorizes the next pack.
    assertEquals(-1,BatchSalePolicy.remainingAfterReview(remaining,pack,uncertain,observed,now+1500,expires));
    observed|=1<<pack;

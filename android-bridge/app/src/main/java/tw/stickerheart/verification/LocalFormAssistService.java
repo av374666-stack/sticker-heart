@@ -154,8 +154,18 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int pickerFileWindow=-1,pickerFilePack=-1;
     private long pickerFileSince;
     private boolean pickerFileSeenThisScan;
-    private final UploadReadbackPolicy.Tracker uploadReadback=new UploadReadbackPolicy.Tracker();
+    private final ScopedReadback<AccessibilityNodeInfo> uploadReadback=newNodeReadback();
     private boolean uploadReadbackSeenThisScan;
+    private final java.util.List<ScopedReadback<AccessibilityNodeInfo>> reviewReadback=java.util.Arrays.asList(
+        newNodeReadback(),newNodeReadback(),newNodeReadback(),newNodeReadback());
+    private int reviewSeenThisScan;
+    private static ScopedReadback<AccessibilityNodeInfo> newNodeReadback(){
+        return new ScopedReadback<>(AccessibilityNodeInfo::obtain,AccessibilityNodeInfo::recycle);
+    }
+    private void resetReviewReadback(){for(ScopedReadback<AccessibilityNodeInfo> t:reviewReadback)t.reset();reviewSeenThisScan=0;}
+    private void clearUnseenReviewReadback(){
+        for(int p=0;p<4;p++)if((reviewSeenThisScan&(1<<p))==0)reviewReadback.get(p).reset();
+    }
     private void clearFormObservation(){formRecoveryWindow=-1;formRecoveryPhase=0;formRecoverySince=0;}
     private void clearPickerFileObservation(){pickerFileWindow=-1;pickerFilePack=-1;pickerFileSince=0;}
     private boolean busy;
@@ -357,7 +367,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         homeEntryClosed=false;googleEntryClosed=false;homeEntryDispatched=false;directManagerRequested=false;clearHomeObservation();
         login400RetryUsed=false;login400RequestedAt=0;clearLogin400Observation();
         directChooserGuardUntil=0;clearDirectChooserObservation();
-        formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();uploadReadback.reset();pickerEntryUncertain=false;
+        formRecoveryMask=0;clearFormObservation();clearPickerFileObservation();uploadReadback.reset();resetReviewReadback();pickerEntryUncertain=false;
         restoreNormalTree();
     }
     private void restoreNormalTree(){
@@ -734,7 +744,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(!verifyOnly&&!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return;}
         if(eventPackage!=null && !FormAssistPolicy.matchingWindow(eventPackage,eventPackage,upload&&stage==1)){
             // A foreground change must break an incomplete two-read observation.
-            uploadReadback.reset();clearHomeObservation();clearFieldGeometry();clearLogin400Observation();return;
+            uploadReadback.reset();resetReviewReadback();clearHomeObservation();clearFieldGeometry();clearLogin400Observation();return;
         }
         if(visualInFlight){
             if(visualScope!=null&&visualLive(visualScope)){
@@ -742,7 +752,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 visualInterrupted(visualScope);
             }else visualFailed();
         }
-        busy=true;nativeRootContradictionThisScan=false;login400SeenThisScan=false;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;uploadReadbackSeenThisScan=false;
+        busy=true;reviewSeenThisScan=0;nativeRootContradictionThisScan=false;login400SeenThisScan=false;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;uploadReadbackSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -902,7 +912,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             if(verifyOnly){
                 if(reviewQueue!=0){observeQueue(pageNodes,pack);return;}
-                if(reviewObserved(pageNodes,pack)){
+                if(verifiedReviewObserved(pageNodes,pack)){
                     if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
                     SaleCheckpoint state=new SaleCheckpoint(this);
                     if(!state.observeReview(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
@@ -962,7 +972,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 else if(stage!=2){if(!requestExpandedTree())note(AssistFeedback.Step.PAGE);}
             }else if(upload) launchPicker(pageNodes,pack); else fill(pageNodes,pack);
         } catch(RuntimeException ignored) { finish(AssistFeedback.Step.WINDOW_ERROR); }
-        finally {if(!login400SeenThisScan)clearLogin400Observation();restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;verifiedPanelThisScan=false;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
+        finally {if(!login400SeenThisScan)clearLogin400Observation();restoreCaptureCache();captureNodeLimit=FormAssistPolicy.MAX_NODES;treeLimitReason=0;if(!uploadReadbackSeenThisScan)uploadReadback.reset();clearUnseenReviewReadback();if(!copyrightSeenThisScan)clearCopyrightObservation();if(!fieldGeometrySeenThisScan)clearFieldGeometry();if(!geometrySeenThisScan)clearGeometryObservation();if(!formRecoverySeenThisScan)clearFormObservation();if(!pickerFileSeenThisScan)clearPickerFileObservation();if(!directChooserSeenThisScan)clearDirectChooserObservation();if(!homeSeenThisScan)clearHomeObservation();if(!unknownSeenThisScan)clearUnknownSurfaceObservation();if(!managerSeenThisScan)clearManagerObservation();verifiedDocument=null;verifiedAddress=null;verifiedPanelThisScan=false;scanParents.clear();for(AccessibilityNodeInfo node:nodes)node.recycle();busy=false;}
     }
     /** A launcher can restore an unrelated Google Ads/search tab instead of
      * the official LINE tab (observed on device 200120). No foreign page is
@@ -1226,7 +1236,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
         batchMask=remaining;batchNeedsManager=true;lastBatchReviewed=pack;pending=next;smart=true;verifyOnly=false;upload=true;
         stage=0;fillRequestedMask=0;formReadbackVerified=false;countChoiceRequested=false;navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;
-        feedback.clearFormProbe(SystemClock.elapsedRealtime());uploadReadback.reset();pickerEntryUncertain=false;
+        feedback.clearFormProbe(SystemClock.elapsedRealtime());uploadReadback.reset();resetReviewReadback();pickerEntryUncertain=false;
         note(AssistFeedback.Step.BATCH_NEXT);
         // Existing scan polling will use a fresh official window on the next tick.
     }
@@ -1239,7 +1249,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         for(int pack=0;pack<4;pack++){
             if((mask&(1<<pack))==0)continue;
             if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
-            if(!reviewObserved(nodes,pack))continue;
+            if(!verifiedReviewObserved(nodes,pack))continue;
             if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return;}
             if(!state.observeReview(pack)){finish(AssistFeedback.Step.CHECKPOINT_ERROR);return;}
             lastMatched=pack;
@@ -1273,7 +1283,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         batchNeedsManager=true;lastBatchReviewed=lastMatched;pending=next;smart=true;verifyOnly=false;upload=true;
         stage=0;fillRequestedMask=0;formReadbackVerified=false;countChoiceRequested=false;
         navigationStage=0;resetNavigationRecovery();pickerDeadline=0;pickerNavigationStage=0;
-        feedback.clearFormProbe(SystemClock.elapsedRealtime());uploadReadback.reset();pickerEntryUncertain=false;
+        feedback.clearFormProbe(SystemClock.elapsedRealtime());uploadReadback.reset();resetReviewReadback();pickerEntryUncertain=false;
         note(AssistFeedback.Step.BATCH_RESUME_NEXT);
         // Next scan must prove the current official manager, the preceding
         // review card where needed, and the next pack's independent eligibility.
@@ -1284,6 +1294,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private boolean observeUploadEditor(List<AccessibilityNodeInfo> nodes,int pack,SaleCheckpoint state){
         int markers=detailMarkers(nodes),titles=0,editing=0,countNodes=0,count=UploadReadbackPolicy.UNKNOWN;
         boolean other=false,conflict=false;
+        AccessibilityNodeInfo countNode=null;
         for(AccessibilityNodeInfo n:nodes)if(readable(n)&&!n.isEditable()){
             if(!webScope(n)||!FormAssistPolicy.CHROME.equals(value(n.getPackageName()))
                     ||n.getWindowId()!=verifiedDocument.getWindowId())return false;
@@ -1292,7 +1303,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(otherCardSeries(n,pack))other=true;
             int shown=UploadReadbackPolicy.nodeCount(value(n.getText()),value(n.getContentDescription()));
             if(shown==UploadReadbackPolicy.CONFLICT)conflict=true;
-            else if(shown>=0){countNodes++;count=shown;}
+            else if(shown>=0){countNodes++;count=shown;countNode=n;}
         }
         if(!UploadReadbackPolicy.editorEvidence(pack,(markers&FormAssistPolicy.EDIT_MARKER)!=0,
                 detailsPage(nodes,markers)||FormAssistPolicy.partialDetailsSurface(markers),titles,editing,other,countNodes,count,conflict)
@@ -1303,13 +1314,17 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(count==FormAssistPolicy.COUNTS[pack]){
             // The final full-count readback must still belong to the current
             // exact official editor, including after a native-root interruption.
-            if(freshNativeRowSurface()!=FormAssistPolicy.NativeLiveGate.PASS
+            Rect countBounds=new Rect();countNode.getBoundsInScreen(countBounds);
+            if(freshNativeRowSurface(countBounds)!=FormAssistPolicy.NativeLiveGate.PASS
+                    ||!countNode.refresh()||!readable(countNode)||!webScope(countNode)
+                    ||UploadReadbackPolicy.nodeCount(value(countNode.getText()),value(countNode.getContentDescription()))!=count
                     ||pending!=pack||SystemClock.elapsedRealtime()>=expires){
                 uploadReadback.reset();note(AssistFeedback.Step.FILE_UPLOAD_RECHECK);return true;
             }
             now=SystemClock.elapsedRealtime();
         }
-        boolean stable=uploadReadback.observe(pack,verifiedDocument.getWindowId(),verifiedAddress,count,now,expires);
+        boolean stable=uploadReadback.observe(pack,verifiedDocument.getWindowId(),verifiedAddress,verifiedDocument,countNode,
+            UploadReadbackPolicy.fullCount(pack,count),now,expires);
         feedback.uploadProbe(count,FormAssistPolicy.COUNTS[pack],stable,now);
         if(count<FormAssistPolicy.COUNTS[pack]){
             note(AssistFeedback.Step.FILE_UPLOAD_PROGRESS);return true;
@@ -1325,33 +1340,67 @@ public final class LocalFormAssistService extends AccessibilityService {
         return true;
     }
     /** Read-only: match one exact title and a review status within the same bounded item card. */
-    private boolean reviewObserved(List<AccessibilityNodeInfo> nodes,int pack){
-        if(!(has(nodes,"項目管理")||has(nodes,"Manage Items")))return false;
+    private static final class ReviewProof {
+        final AccessibilityNodeInfo title,scope,status;
+        ReviewProof(AccessibilityNodeInfo title,AccessibilityNodeInfo scope,AccessibilityNodeInfo status){this.title=title;this.scope=scope;this.status=status;}
+    }
+    private ReviewProof reviewProof(List<AccessibilityNodeInfo> nodes,int pack){
+        if(!(has(nodes,"項目管理")||has(nodes,"Manage Items")))return null;
         int markers=detailMarkers(nodes);
-        if(detailsPage(nodes,markers)||(markers&FormAssistPolicy.EDIT_MARKER)!=0||FormAssistPolicy.partialDetailsSurface(markers))return false;
+        if(detailsPage(nodes,markers)||(markers&FormAssistPolicy.EDIT_MARKER)!=0||FormAssistPolicy.partialDetailsSurface(markers))return null;
         AccessibilityNodeInfo title=null;
         for(AccessibilityNodeInfo n:nodes)if(exact(n,FormAssistPolicy.TITLES[pack])){
-            if(title!=null)return false;title=n;
+            if(title!=null)return null;title=n;
         }
-        if(title==null)return false;
+        if(title==null)return null;
         // Chrome may expose the complete document but return a null/stale live
         // parent for a flattened card. Use only the original verified snapshot.
         AccessibilityNodeInfo scope=scanParents.get(title);
         for(int level=0;scope!=null&&level<3;level++,scope=scanParents.get(scope)){
             List<AccessibilityNodeInfo> local=snapshotCard(scope,title);
-            if(local==null)return false;
+            if(local==null)return null;
             int titles=0,reviews=0,editing=0,previews=chromeActions(local,"預覽","Preview").size();
-            boolean other=false;
+            boolean other=false;AccessibilityNodeInfo status=null;
             for(AccessibilityNodeInfo n:local){
                 if(exact(n,FormAssistPolicy.TITLES[pack]))titles++;
-                if(visible(n)&&(FormAssistPolicy.reviewLabel(value(n.getText()))||FormAssistPolicy.reviewLabel(value(n.getContentDescription()))))reviews++;
+                if(visible(n)&&(FormAssistPolicy.reviewLabel(value(n.getText()))||FormAssistPolicy.reviewLabel(value(n.getContentDescription())))){reviews++;status=n;}
                 if(exact(n,"編輯中")||exact(n,"Editing"))editing++;
                 if(otherCardSeries(n,pack))other=true;
             }
-            if(FormAssistPolicy.reviewCardAllowed(titles,reviews,editing,previews,other))return true;
-            if(other||titles>1||reviews>1||editing>0||previews>1)return false;
+            if(FormAssistPolicy.reviewCardAllowed(titles,reviews,editing,previews,other))return new ReviewProof(title,scope,status);
+            if(other||titles>1||reviews>1||editing>0||previews>1)return null;
         }
-        return false;
+        return null;
+    }
+    /** Existing pure snapshot check for navigation only. No checkpoint mutation. */
+    private boolean reviewObserved(List<AccessibilityNodeInfo> nodes,int pack){return reviewProof(nodes,pack)!=null;}
+    /** Persist review-screen evidence only after independent matching scans of
+     * the actual same document/card, then current exclusive window and status
+     * refresh. Never navigate or accept terms/submit from this read-only path. */
+    private boolean verifiedReviewObserved(List<AccessibilityNodeInfo> nodes,int pack){
+        if(!FormAssistPolicy.validPack(pack)||verifiedDocument==null||verifiedAddress==null)return false;
+        ReviewProof proof=reviewProof(nodes,pack);
+        ScopedReadback<AccessibilityNodeInfo> tracker=reviewReadback.get(pack);
+        if(proof==null){tracker.reset();return false;}
+        reviewSeenThisScan|=1<<pack;
+        long now=SystemClock.elapsedRealtime();
+        if(!tracker.observe(pack,verifiedDocument.getWindowId(),verifiedAddress,verifiedDocument,proof.scope,true,now,expires))return false;
+        Rect bounds=new Rect();proof.title.getBoundsInScreen(bounds);
+        long deadline=Math.min(expires,now+8000);
+        if(bounds.isEmpty()||freshNativeRowSurface(bounds)!=FormAssistPolicy.NativeLiveGate.PASS
+                ||!proof.title.refresh()||!proof.status.refresh()||!proof.scope.refresh()
+                ||!exact(proof.title,FormAssistPolicy.TITLES[pack])||!visible(proof.status)
+                ||!(FormAssistPolicy.reviewLabel(value(proof.status.getText()))||FormAssistPolicy.reviewLabel(value(proof.status.getContentDescription())))
+                ||!readExactNativeWindow(verifiedDocument.getWindowId(),bounds.centerX(),bounds.centerY(),false,deadline).proven
+                ||SystemClock.elapsedRealtime()>=deadline){
+            tracker.reset();return false;
+        }
+        ReviewProof refreshed=reviewProof(nodes,pack);
+        if(refreshed==null||!proof.scope.equals(refreshed.scope)||!proof.title.equals(refreshed.title)||!proof.status.equals(refreshed.status)){
+            tracker.reset();return false;
+        }
+        tracker.reset();
+        return true;
     }
 
     private static boolean structuralLabel(AccessibilityNodeInfo n,String a,String b){
@@ -4191,12 +4240,13 @@ public final class LocalFormAssistService extends AccessibilityService {
         boolean details=detailsPage(nodes,markers)||FormAssistPolicy.partialDetailsSurface(markers);
         if((markers&FormAssistPolicy.EDIT_MARKER)==0||details){result.failure=AssistFeedback.Step.PAGE;return result;}
         int titles=0,editing=0,counts=0,otherCounts=0,interactiveCounts=0,selectedCounts=0,selectedDesired=0;
-        boolean other=false,existingUploads=false;
+        boolean other=false,uploadConflict=false;
+        int uploadCountNodes=0,uploadCount=UploadReadbackPolicy.UNKNOWN;
         for(AccessibilityNodeInfo n:nodes){
             if(readable(n)&&!n.isEditable()){
                 int shown=UploadReadbackPolicy.nodeCount(value(n.getText()),value(n.getContentDescription()));
-                if(shown==0)result.emptyUploads=true;
-                if(shown>0||shown==UploadReadbackPolicy.CONFLICT)existingUploads=true;
+                if(shown==UploadReadbackPolicy.CONFLICT)uploadConflict=true;
+                else if(shown>=0){uploadCountNodes++;uploadCount=shown;}
             }
             if(!visible(n))continue;
             if(exact(n,title))titles++;
@@ -4211,6 +4261,8 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             if(otherCardSeries(n,pack))other=true;
         }
+        boolean existingUploads=!UploadReadbackPolicy.dispatchUploadCountAllowed(uploadCountNodes,uploadConflict,uploadCount);
+        result.emptyUploads=!existingUploads&&uploadCountNodes==1&&uploadCount==0;
         if(!UploadReadbackPolicy.dispatchEditorEvidence(pack,true,details,titles,editing,other,existingUploads)){
             result.failure=existingUploads?AssistFeedback.Step.EXISTING_UPLOAD_SCREEN:AssistFeedback.Step.DRAFT;return result;
         }
