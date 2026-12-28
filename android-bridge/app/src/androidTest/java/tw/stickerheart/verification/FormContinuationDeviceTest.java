@@ -168,7 +168,7 @@ public final class FormContinuationDeviceTest {
             updatedInput.getBoundsInScreen(expected);priorInput.getBoundsInScreen(actual);
             long now=SystemClock.elapsedRealtime();
             assertTrue(FormAssistPolicy.nativeRowReproofAllowed(priorInput.isEditable()&&updatedInput.isEditable(),
-                priorInput.getText().toString().equals(updatedInput.getText().toString()),expected.equals(actual),
+                android.text.TextUtils.equals(priorInput.getText(),updatedInput.getText()),expected.equals(actual),
                 priorInput.isVisibleToUser()==updatedInput.isVisibleToUser()&&priorInput.getActions()==updatedInput.getActions(),now,now+5000));
             Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,VALUES[0]);
             assertTrue(priorInput.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args));
