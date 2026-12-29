@@ -299,6 +299,15 @@ final class FormAssistPolicy {
     static boolean nativeRootAlternateAllowed(boolean windowProven,boolean contradiction,boolean usable,long now,long deadline){
         return windowProven&&!contradiction&&!usable&&now>=0&&now<deadline;
     }
+    static boolean preWriteForeignRouteAllowed(boolean smart,boolean verifyOnly,int pack,int navigation,int stage,int requested,
+            boolean official,boolean approved,boolean uncertain,long now,long expires){
+        return smart&&!verifyOnly&&validPack(pack)&&(navigation==2||navigation==3)&&(stage==0||stage==2)
+                &&requested==0&&official&&approved&&!uncertain&&now>=0&&now<expires;
+    }
+    static boolean preWriteScopedWindowCaptureAllowed(boolean firstProof,boolean contradiction,boolean sameRoot,
+            boolean lastProof,boolean topology,boolean sameScope,long now,long deadline,long expires){
+        return firstProof&&!contradiction&&sameRoot&&lastProof&&topology&&sameScope&&now>=0&&now<deadline&&now<expires;
+    }
     static boolean nativeWindowFirst(boolean remembered,boolean samePostWriteScope){
         return remembered||samePostWriteScope;
     }

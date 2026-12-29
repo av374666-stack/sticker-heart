@@ -239,9 +239,12 @@ public final class LocalFormAssistService extends AccessibilityService {
     // identity only, never authorization or editable field values.
     private AccessibilityNodeInfo nativeWindowRouteDocument;
     private String nativeWindowRouteAddress;
+    private boolean preWriteForeignRoute;
+    private int preWriteRouteX,preWriteRouteY;
     private void clearNativeWindowRoute(){
         if(nativeWindowRouteDocument!=null)nativeWindowRouteDocument.recycle();
-        nativeWindowRouteDocument=null;nativeWindowRouteAddress=null;
+        nativeWindowRouteDocument=null;nativeWindowRouteAddress=null;preWriteForeignRoute=false;
+        preWriteRouteX=0;preWriteRouteY=0;
     }
     private boolean prefersNativeWindowRoute(){
         return verifiedDocument!=null&&verifiedAddress!=null&&nativeWindowRouteDocument!=null
@@ -252,6 +255,30 @@ public final class LocalFormAssistService extends AccessibilityService {
         clearNativeWindowRoute();
         if(verifiedDocument==null||verifiedAddress==null)return;
         nativeWindowRouteDocument=AccessibilityNodeInfo.obtain(verifiedDocument);nativeWindowRouteAddress=verifiedAddress;
+    }
+    /** A foreign active-root response is discarded; remember only the original
+     * verified document identity/point for a later independent read. Never
+     * query a second provider or take an action on the failed scan. */
+    private void rememberPreWriteForeignRoute(int x,int y){
+        if(verifiedDocument==null||verifiedAddress==null)return;
+        int pack=pending;SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.preWriteForeignRouteAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                FormAssistPolicy.official(verifiedAddress,true),approved(this,pack),
+                state.uncertain(pack)||state.observed(pack),SystemClock.elapsedRealtime(),expires))return;
+        rememberNativeWindowRoute();
+        preWriteForeignRoute=true;preWriteRouteX=x;preWriteRouteY=y;
+        feedback.nativePreWriteRouteProbe(1,false,false,false,SystemClock.elapsedRealtime());
+    }
+    private boolean preWriteWindowRouteCurrent(){
+        return preWriteForeignRoute&&prefersNativeWindowRoute()&&fillRequestedMask==0&&smart&&!verifyOnly
+                &&(stage==0||stage==2)&&(navigationStage==2||navigationStage==3);
+    }
+    private boolean scheduledPreWriteWindowRoute(int window){
+        return preWriteForeignRoute&&cacheScopedDocument!=null&&nativeWindowRouteDocument!=null
+                &&cacheScopedDocument.equals(nativeWindowRouteDocument)&&cacheScopedDocument.getWindowId()==window
+                &&cachePendingAddress!=null&&cachePendingAddress.equals(nativeWindowRouteAddress)
+                &&cachePendingForm&&cachePendingWindow==window&&cachePendingMode==1&&fillRequestedMask==0
+                &&smart&&!verifyOnly&&(stage==0||stage==2)&&(navigationStage==2||navigationStage==3);
     }
     private void clearPostWriteScope(){
         if(postWriteDocument!=null)postWriteDocument.recycle();
@@ -533,6 +560,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         // Keep the API guard local as well as at the scheduling boundary.
         if(Build.VERSION.SDK_INT<33){clearCacheSchedule();return null;}
         int mode=cachePendingMode;
+        boolean windowFirst=scheduledPreWriteWindowRoute(window);
         cachePendingReads--;cacheReadNext=now+1500;
         try{
             if(!clearCache()){clearCacheSchedule();note(AssistFeedback.Step.CACHE_FRESH_FAILED);return null;}
@@ -541,8 +569,12 @@ public final class LocalFormAssistService extends AccessibilityService {
                 cacheDisabledThisScan=true;
             }
             cacheFreshThisScan=true;cacheCaptureDeadline=Math.min(Math.min(expires,cacheReadDeadline),now+FormAssistPolicy.formCacheCaptureWindow(cachePendingForm));
-            AccessibilityNodeInfo fresh=safeActiveRoot(mode==2);
-            if(fresh==null)fresh=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
+            // A new read-only pair for the exact document that saw a foreign
+            // active root uses the exclusive window provider FIRST. If this
+            // proof is absent or contradictory, discard the read; no fallback
+            // to an unrelated active root and no traversal of another app.
+            AccessibilityNodeInfo fresh=windowFirst?freshScopedPreWriteRoot(window,cacheCaptureDeadline):safeActiveRoot(mode==2);
+            if(fresh==null&&!windowFirst)fresh=recoverForegroundRoot(FormAssistPolicy.CHROME,false);
             if(fresh==null||fresh.getWindowId()!=window||!FormAssistPolicy.CHROME.equals(value(fresh.getPackageName()))){
                 if(fresh!=null)fresh.recycle();
                 note(AssistFeedback.Step.CACHE_FRESH_FAILED);return null;
@@ -3314,6 +3346,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         return readExactNativeWindow(window,x,y,requestRoot,deadline,false);
     }
     private NativeWindowRead readExactNativeWindow(int window,int x,int y,boolean requestRoot,long deadline,boolean requireAllDisplays){
+        return readExactNativeWindow(window,x,y,requestRoot,deadline,requireAllDisplays,false);
+    }
+    private NativeWindowRead readExactNativeWindow(int window,int x,int y,boolean requestRoot,long deadline,
+            boolean requireAllDisplays,boolean scopedPreWriteRead){
         NativeWindowRead result=new NativeWindowRead();
         ArrayList<AccessibilityWindowInfo> windows=new ArrayList<>();
         try{
@@ -3327,7 +3363,8 @@ public final class LocalFormAssistService extends AccessibilityService {
                 // write, bracketing the list with independent topology checks.
                 // No nonempty conflicting list is replaced by another API.
                 boolean singleBefore=singleCurrentDefaultDisplay();
-                if(!requireAllDisplays&&FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(result.postWriteOrder,singleBefore,
+                if(!requireAllDisplays&&FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(
+                        result.postWriteOrder||scopedPreWriteRead||preWriteWindowRouteCurrent(),singleBefore,
                         SystemClock.elapsedRealtime(),deadline)){
                     List<AccessibilityWindowInfo> list=null;
                     try{list=getWindows();}catch(RuntimeException ignored){}
@@ -3455,6 +3492,29 @@ public final class LocalFormAssistService extends AccessibilityService {
         }catch(RuntimeException ignored){return failed;}
         finally{feedback.nativeMissingWindowProbe(cleared,ordinary,all,proven,SystemClock.elapsedRealtime());}
     }
+    /** The delayed schedule already proved the original address/document in
+     * its complete preflight. Re-acquire the exact window from current metadata
+     * before and after querying its provider. The next full tree is discarded
+     * unless it independently reproduces the original document and address. */
+    private AccessibilityNodeInfo freshScopedPreWriteRoot(int window,long deadline){
+        if(!scheduledPreWriteWindowRoute(window)||SystemClock.elapsedRealtime()>=deadline)return null;
+        int pack=pending;SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.preWriteForeignRouteAllowed(smart,verifyOnly,pack,navigationStage,stage,fillRequestedMask,
+                cachePendingAddress!=null&&FormAssistPolicy.official(cachePendingAddress,true),approved(this,pack),
+                state.uncertain(pack)||state.observed(pack),SystemClock.elapsedRealtime(),expires))return null;
+        NativeWindowRead first=readExactNativeWindow(window,preWriteRouteX,preWriteRouteY,true,deadline,false,true);
+        AccessibilityNodeInfo candidate=first.root;
+        NativeWindowRead last=candidate!=null&&!first.contradiction?
+            readExactNativeWindow(window,preWriteRouteX,preWriteRouteY,false,deadline,false,true):new NativeWindowRead();
+        boolean topology=(!first.defaultPrimary&&!first.defaultDisplayFallback&&!last.defaultPrimary&&!last.defaultDisplayFallback)
+                ||singleCurrentDefaultDisplay();
+        boolean accepted=FormAssistPolicy.preWriteScopedWindowCaptureAllowed(first.proven,first.contradiction,
+                sameNativeChromeWindow(candidate,window),last.proven,topology,scheduledPreWriteWindowRoute(window),
+                SystemClock.elapsedRealtime(),deadline,expires);
+        feedback.nativePreWriteRouteProbe(2,first.proven,candidate!=null,last.proven,SystemClock.elapsedRealtime());
+        if(!accepted){if(candidate!=null)candidate.recycle();return null;}
+        return candidate;
+    }
     private AccessibilityNodeInfo currentNativeRootAt(int x,int y,long deadline){
         if(verifiedDocument==null||verifiedAddress==null||SystemClock.elapsedRealtime()>=deadline||nativeRootContradictionThisScan)return null;
         int window=verifiedDocument.getWindowId();
@@ -3463,6 +3523,9 @@ public final class LocalFormAssistService extends AccessibilityService {
             NativeRootRead normal=queryActiveNativeRoot(window,cacheDisabledThisScan,deadline,false);
             if(normal.contradiction){
                 nativeRootContradictionThisScan=true;
+                // Keep negative evidence authoritative for this scan. A later
+                // exact-document read can independently prove its own window.
+                rememberPreWriteForeignRoute(x,y);
                 feedback.nativeWindowRootProbe(false,false,false,false,false,false,SystemClock.elapsedRealtime());
                 feedback.nativeRootRouteProbe(false,true,SystemClock.elapsedRealtime());return null;
             }
@@ -3495,6 +3558,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 first.metadataWindows,first.metadataMatches,first.metadataApp,first.metadataDisplay,first.metadataActive,
                 first.metadataFocused,first.metadataPoint,first.metadataOtherApps,first.metadataOverlays,first.metadataActiveApps,
                 last.defaultPrimary,last.proven,SystemClock.elapsedRealtime());
+        if(preWriteWindowRouteCurrent())feedback.nativePreWriteRouteProbe(3,first.proven,candidate!=null,second,SystemClock.elapsedRealtime());
         if(!second){if(candidate!=null)candidate.recycle();return null;}
         return candidate;
     }

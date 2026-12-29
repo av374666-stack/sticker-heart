@@ -144,6 +144,26 @@ public final class FormContinuationDeviceTest {
             return proven;
         }finally{info.flags=oldFlags;a.setServiceInfo(info);}
     }
+    private static AccessibilityNodeInfo fixtureWindowRoot(UiAutomation a,int window,String pkg){
+        android.accessibilityservice.AccessibilityServiceInfo info=a.getServiceInfo();assertNotNull(info);
+        int flags=info.flags;info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        a.setServiceInfo(info);
+        try{
+            java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=a.getWindows();
+            try{
+                if(windows==null)return null;
+                android.view.accessibility.AccessibilityWindowInfo own=null;int matches=0;
+                for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w.getId()==window){matches++;own=w;}
+                if(matches!=1||own==null||!own.isActive()||!own.isFocused())return null;
+                AccessibilityNodeInfo root=android.os.Build.VERSION.SDK_INT>=33?own.getRoot(0):own.getRoot();
+                if(root==null)return null;
+                if(root.getWindowId()!=window||!pkg.contentEquals(root.getPackageName())||!root.refresh()){
+                    root.recycle();return null;
+                }
+                return root;
+            }finally{if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
+        }finally{info.flags=flags;a.setServiceInfo(info);}
+    }
     @Test public void acceptedWriteSurvivesForegroundInterruptionAndIndependentReadback(){
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();UiAutomation a=inst.getUiAutomation();
         Intent start=new Intent(inst.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -165,6 +185,30 @@ public final class FormContinuationDeviceTest {
             });
             inst.waitForIdleSync();
             assertEquals(FormAssistPolicy.FillAction.WRITE_TITLE,FormAssistPolicy.fillPlan(7,0,0,0,0));
+            AccessibilityNodeInfo initial=await(a,LABELS[0],"");
+            int preWindow=initial.getWindowId();String prePackage=initial.getPackageName().toString();
+            android.graphics.Rect preBounds=new android.graphics.Rect();initial.getBoundsInScreen(preBounds);initial.recycle();
+            // Real separate foreground dialog BEFORE any title dispatch.
+            inst.runOnMainSync(()->{
+                Dialog d=new Dialog(activity);TextView m=new TextView(activity);m.setText("CI pre-write interruption");
+                m.setContentDescription("ci-before-first-write");d.setContentView(m);d.show();dialog[0]=d;
+            });
+            AccessibilityNodeInfo foreign=await(a,"ci-before-first-write",null);
+            assertNotEquals(preWindow,foreign.getWindowId());foreign.recycle();
+            assertTrue(FormAssistPolicy.preWriteForeignRouteAllowed(true,false,0,2,0,0,true,true,false,100,3000));
+            assertFalse(FormAssistPolicy.preWriteScopedWindowCaptureAllowed(false,true,false,false,true,true,100,200,300));
+            inst.runOnMainSync(()->{dialog[0].dismiss();dialog[0]=null;});inst.waitForIdleSync();
+            AccessibilityNodeInfo unchanged=await(a,LABELS[0],"");assertEquals(preWindow,unchanged.getWindowId());unchanged.recycle();
+            long preDeadline=SystemClock.elapsedRealtime()+30000;
+            boolean preFirst=proveFixtureWindow(inst,a,preWindow,preBounds.centerX(),preBounds.centerY(),false);
+            AccessibilityNodeInfo preRoot=fixtureWindowRoot(a,preWindow,prePackage);
+            assertNotNull(preRoot);AccessibilityNodeInfo preField=find(preRoot,LABELS[0],0);assertNotNull(preField);
+            try{assertEquals("",preField.getText()==null?"":preField.getText().toString());}finally{preField.recycle();}
+            boolean preLast=proveFixtureWindow(inst,a,preWindow,preBounds.centerX(),preBounds.centerY(),false);
+            assertTrue(FormAssistPolicy.preWriteScopedWindowCaptureAllowed(preFirst,false,true,preLast,singleFixtureDisplay(inst),true,
+                    SystemClock.elapsedRealtime(),preDeadline,preDeadline));
+            // Independent current field read before the first and only title request.
+            unchanged=await(a,LABELS[0],"");unchanged.recycle();
             write(a,0);
             assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,0,0,0,1));
             inst.runOnMainSync(()->{
@@ -233,6 +277,42 @@ public final class FormContinuationDeviceTest {
         });
         inst.waitForIdleSync();
     }
+    /** Exercise the four-pack form-to-upload boundary with actual Android
+     * fields and the production pack-specific texts. No LINE or Save action. */
+    private static void fillFourPackFixture(Instrumentation inst,Activity activity,UiAutomation a,int pack){
+        String[] values={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
+        inst.runOnMainSync(()->{
+            LinearLayout layout=new LinearLayout(activity);layout.setOrientation(LinearLayout.VERTICAL);layout.setFocusableInTouchMode(true);
+            float density=activity.getResources().getDisplayMetrics().density;
+            layout.setPadding(0,Math.round(80*density),0,0);
+            for(int i=0;i<3;i++){
+                EditText field=new EditText(activity);field.setContentDescription(LABELS[i]);field.setShowSoftInputOnFocus(false);
+                field.setMinHeight(Math.round(56*density));layout.addView(field,new LinearLayout.LayoutParams(-1,-2));
+            }
+            activity.setContentView(layout);layout.requestFocus();
+        });inst.waitForIdleSync();
+        int requested=0,matching=0;
+        FormAssistPolicy.FillAction[] plan={FormAssistPolicy.FillAction.WRITE_TITLE,FormAssistPolicy.FillAction.WRITE_DESCRIPTION,
+                FormAssistPolicy.FillAction.WRITE_COPYRIGHT};
+        for(int i=0;i<3;i++){
+            for(int j=0;j<i;j++){AccessibilityNodeInfo prior=await(a,LABELS[j],values[j]);prior.recycle();}
+            assertEquals(plan[i],FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+            assertFalse(FormAssistPolicy.smartUploadReadbackAllowed(true,2,requested,false));
+            AccessibilityNodeInfo input=await(a,LABELS[i],"");
+            try{
+                assertTrue(input.isEditable());assertTrue((input.getActions()&AccessibilityNodeInfo.ACTION_SET_TEXT)!=0);
+                requested|=1<<i;
+                Bundle b=new Bundle();b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,values[i]);
+                assertTrue(input.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,b));
+            }finally{input.recycle();}
+            assertEquals(FormAssistPolicy.FillAction.WAIT_READBACK,FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+            AccessibilityNodeInfo check=await(a,LABELS[i],values[i]);check.recycle();SystemClock.sleep(1200);
+            check=await(a,LABELS[i],values[i]);check.recycle();matching|=1<<i;
+        }
+        assertEquals(7,matching);assertEquals(FormAssistPolicy.FillAction.VERIFIED,FormAssistPolicy.fillPlan(7,matching,0,0,requested));
+        assertTrue(FormAssistPolicy.smartUploadReadbackAllowed(true,2,requested,true));
+        for(int i=0;i<3;i++){AccessibilityNodeInfo check=await(a,LABELS[i],values[i]);check.recycle();}
+    }
     /** Actual Android node equality and independent reads in a disposable
      * native fixture; not Chrome, LINE, or a real uploaded product. */
     @Test public void sameWindowReplacementCannotCompleteFourPackReadback(){
@@ -243,6 +323,7 @@ public final class FormContinuationDeviceTest {
         int images=0,remaining=15,uncertain=0,observed=0;
         try{
             for(int p=0;p<4;p++){
+                fillFourPackFixture(inst,activity,a,p);
                 int count=FormAssistPolicy.COUNTS[p];uncertain|=1<<p;
                 String text="CI count "+count;
                 renderEvidence(inst,activity,"ci-old-document","ci-count",text);
