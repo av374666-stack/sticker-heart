@@ -135,6 +135,35 @@ public final class FormContinuationDeviceTest {
             assertEquals(88,images);assertEquals(15,observed);assertEquals(0,remaining);
         }finally{tracker.reset();inst.runOnMainSync(activity::finish);}
     }
+    private static void assertIndependentRowCapture(UiAutomation a,AccessibilityNodeInfo input,AccessibilityNodeInfo marker){
+        for(int attempt=0;attempt<2;attempt++){
+            AccessibilityNodeInfo root=await(a,"ci-row-fixture",null);
+            java.util.ArrayList<AccessibilityNodeInfo> nodes=new java.util.ArrayList<>();
+            java.util.IdentityHashMap<AccessibilityNodeInfo,AccessibilityNodeInfo> parents=new java.util.IdentityHashMap<>();
+            int window=root.getWindowId();String pkg=root.getPackageName().toString();
+            boolean inject=attempt==0;
+            long deadline=SystemClock.elapsedRealtime()+5000;
+            try{
+                assertTrue(root.getChildCount()>0);
+                NativeRowCapture.Result result=NativeRowCapture.capture(root,nodes,parents,64,8,
+                    new NativeRowCapture.Access<AccessibilityNodeInfo>(){
+                        public boolean current(){return SystemClock.elapsedRealtime()<deadline;}
+                        public boolean inScope(AccessibilityNodeInfo n){return n.getWindowId()==window&&pkg.contentEquals(n.getPackageName());}
+                        public int childCount(AccessibilityNodeInfo n){return n.getChildCount();}
+                        public AccessibilityNodeInfo child(AccessibilityNodeInfo n,int i){
+                            return inject&&n==root?null:n.getChild(i);
+                        }
+                    });
+                if(inject){
+                    assertEquals(NativeRowCapture.Result.MISSING_CHILD,result);
+                    assertFalse(nodes.contains(input));assertFalse(nodes.contains(marker));
+                }else{
+                    assertEquals(NativeRowCapture.Result.COMPLETE,result);
+                    assertTrue(nodes.contains(input));assertTrue(nodes.contains(marker));
+                }
+            }finally{if(nodes.isEmpty())root.recycle();else for(AccessibilityNodeInfo n:nodes)n.recycle();}
+        }
+    }
     /** Reproduce the Android failure class without LINE or account data:
      * a separate marker handle goes stale while the editable row survives.
      * A new independent node read plus a refreshed identical live input
@@ -147,6 +176,8 @@ public final class FormContinuationDeviceTest {
         try{
             inst.runOnMainSync(()->{
                 LinearLayout row=new LinearLayout(activity);row.setOrientation(LinearLayout.VERTICAL);row.setFocusableInTouchMode(true);
+                row.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+                row.setContentDescription("ci-row-fixture");
                 TextView m=new TextView(activity);m.setText("CI counter");m.setContentDescription("ci-row-old-marker");
                 EditText input=new EditText(activity);input.setSingleLine(true);input.setContentDescription(LABELS[0]);input.setShowSoftInputOnFocus(false);
                 row.addView(m,new LinearLayout.LayoutParams(-1,-2));row.addView(input,new LinearLayout.LayoutParams(-1,-2));
@@ -164,6 +195,11 @@ public final class FormContinuationDeviceTest {
             assertFalse(priorMarker.equals(updatedMarker));assertFalse(priorMarker.refresh());
             assertTrue(priorInput.equals(updatedInput));assertEquals(priorInput.getWindowId(),updatedInput.getWindowId());
             assertTrue(priorInput.refresh());
+            // Exercise the production traversal against real native nodes,
+            // simulating one unavailable child from the first provider read.
+            // The second capture must independently recover both the actual
+            // replacement marker and the identical editable input.
+            assertIndependentRowCapture(a,updatedInput,updatedMarker);
             android.graphics.Rect expected=new android.graphics.Rect(),actual=new android.graphics.Rect();
             updatedInput.getBoundsInScreen(expected);priorInput.getBoundsInScreen(actual);
             long now=SystemClock.elapsedRealtime();
