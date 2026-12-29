@@ -2959,7 +2959,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         return ready?result:null;
     }
     private boolean nativeRowVisible(NativeRowField f){
-        if(f==null||!writableInput(f.input))return false;
+        return f!=null&&writableInput(f.input)&&nativeRowCenterVisible(f);
+    }
+    private boolean nativeRowCenterVisible(NativeRowField f){
+        if(f==null||!visible(f.input)||verifiedDocument==null)return false;
         Rect box=new Rect(),viewport=new Rect();f.input.getBoundsInScreen(box);verifiedDocument.getBoundsInScreen(viewport);
         return FormAssistPolicy.scopedNativeCenter(box.left,box.top,box.right,box.bottom,viewport.left,viewport.top,viewport.right,viewport.bottom);
     }
@@ -3525,11 +3528,53 @@ public final class LocalFormAssistService extends AccessibilityService {
         note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);
     }
     private boolean nativeRowWindow(NativeRowField f,List<AccessibilityNodeInfo> nodes){
+        return nativeRowVisible(f)&&nativeRowCenterWindow(f,nodes);
+    }
+    private boolean nativeRowCenterWindow(NativeRowField f,List<AccessibilityNodeInfo> nodes){
         Rect box=new Rect();f.input.getBoundsInScreen(box);int x=box.centerX(),y=box.centerY(),competing=0;
         for(AccessibilityNodeInfo n:nodes)if(!n.equals(f.input)&&textInputRole(n)&&visible(n)){
             Rect b=new Rect();n.getBoundsInScreen(b);if(b.contains(x,y))competing++;
         }
-        return nativeRowVisible(f)&&proveTapWindow(f.input.getWindowId(),x,y,competing,2,1,0,true)==null;
+        return nativeRowCenterVisible(f)&&proveTapWindow(f.input.getWindowId(),x,y,competing,2,1,0,true)==null;
+    }
+    /** One semantic focus of an exact visible next field, never an inferred
+     * or hidden input. A native role can stay temporarily non-writable after
+     * the preceding field was written. Reprove the whole row set, prior text
+     * and exclusive window before consuming the focus budget. */
+    private boolean focusNativeNextRow(NativeRowField[] rows,int i,int pack,List<AccessibilityNodeInfo> nodes,
+            int present,int matching,int occupied,int ambiguous){
+        NativeRowField target=rows==null?null:rows[i];
+        if(target==null)return false;
+        int bit=i==2?1<<pack:1<<(pack*2+i);
+        boolean used=i==2?(copyrightFocusMask&bit)!=0:(fieldFocusMask&bit)!=0;
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.nativeNextFocusAllowed(smart,verifyOnly,navigationStage,stage,i,present,matching,
+                occupied,ambiguous,fillRequestedMask,nativeRowCenterVisible(target),textInputRole(target.input),
+                writableInput(target.input),(target.input.getActions()&AccessibilityNodeInfo.ACTION_FOCUS)!=0,
+                target.input.isFocused(),used,state.uncertain(pack)||state.observed(pack),approved(this,pack),
+                SystemClock.elapsedRealtime(),expires))return false;
+        FormAssistPolicy.NativeLiveGate gate=nativeLiveGate(rows,nodes,pack);
+        if(gate!=FormAssistPolicy.NativeLiveGate.PASS){nativeLiveBlocked(pack,1,i,gate);return true;}
+        String[] expected={FormAssistPolicy.TITLES[pack],FormAssistPolicy.DESCRIPTIONS[pack],FormAssistPolicy.COPYRIGHT};
+        int freshMatching=0,freshOccupied=0,freshPresent=0;
+        for(int j=0;j<3;j++)if(rows[j]!=null){
+            freshPresent|=1<<j;
+            String value=current(rows[j].input);
+            if(expected[j].equals(value))freshMatching|=1<<j;
+            else if(!FormAssistPolicy.mayFill(value,expected[j]))freshOccupied|=1<<j;
+        }
+        if(!FormAssistPolicy.nativeNextFocusAllowed(smart,verifyOnly,navigationStage,stage,i,freshPresent,
+                freshMatching,freshOccupied,0,fillRequestedMask,nativeRowCenterVisible(target),textInputRole(target.input),
+                writableInput(target.input),(target.input.getActions()&AccessibilityNodeInfo.ACTION_FOCUS)!=0,
+                target.input.isFocused(),used,state.uncertain(pack)||state.observed(pack),approved(this,pack),
+                SystemClock.elapsedRealtime(),expires)||pending!=pack||!nativeRowCenterWindow(target,nodes)){
+            nativeLiveBlocked(pack,1,i,FormAssistPolicy.NativeLiveGate.TARGET);return true;
+        }
+        if(i==2)copyrightFocusMask|=bit;else fieldFocusMask|=bit;
+        clearFieldGeometry();note(AssistFeedback.Step.FIELD_FOCUS_REQUESTED);
+        target.input.performAction(AccessibilityNodeInfo.ACTION_FOCUS);
+        scheduleScan();
+        return true;
     }
     private boolean revealNativeRow(NativeRowField[] rows,int i,int pack,List<AccessibilityNodeInfo> nodes){
         if(rows==null||rows[i]==null||nativeRowVisible(rows[i]))return false;
@@ -4142,6 +4187,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         if(rowUsed){
             if(rowAction==FormAssistPolicy.NativeRowAction.REVEAL){
+                if(focusNativeNextRow(rows,i,pack,nodes,present,matching,occupied,ambiguous))return;
                 if(!revealNativeRow(rows,i,pack,nodes)&&!recoverFormCache(pack))note(AssistFeedback.Step.FIELD_GEOMETRY_BLOCKED);
                 return;
             }
@@ -4468,20 +4514,17 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     /** Independent bounded full-tree capture for immediate native reproof. Never
      * stitch original nodes with a fresh editor or accept an incomplete tree. */
-    private boolean collectUploadRecheck(AccessibilityNodeInfo node,List<AccessibilityNodeInfo> out,
-            AccessibilityNodeInfo parent,int window,int depth,long deadline){
-        if(node==null)return false;
-        out.add(node);
-        if(out.size()>=captureNodeLimit||depth>FormAssistPolicy.MAX_DEPTH||SystemClock.elapsedRealtime()>=deadline
-                ||!sameNativeChromeWindow(node,window))return false;
-        scanParents.put(node,parent);
-        int count=node.getChildCount();
-        for(int i=0;i<count;i++){
-            if(SystemClock.elapsedRealtime()>=deadline)return false;
-            AccessibilityNodeInfo child=Build.VERSION.SDK_INT>=33?node.getChild(i,0):node.getChild(i);
-            if(!collectUploadRecheck(child,out,node,window,depth+1,deadline))return false;
-        }
-        return node.getChildCount()==count;
+    private NativeRowCapture.Result collectUploadRecheck(AccessibilityNodeInfo root,List<AccessibilityNodeInfo> out,
+            int window,long deadline,boolean normalCache){
+        return NativeRowCapture.capture(root,out,scanParents,captureNodeLimit,FormAssistPolicy.MAX_DEPTH,
+            new NativeRowCapture.Access<AccessibilityNodeInfo>(){
+                public boolean current(){return SystemClock.elapsedRealtime()<deadline;}
+                public boolean inScope(AccessibilityNodeInfo n){return sameNativeChromeWindow(n,window);}
+                public int childCount(AccessibilityNodeInfo n){return n.getChildCount();}
+                public AccessibilityNodeInfo child(AccessibilityNodeInfo n,int index){
+                    return !normalCache&&Build.VERSION.SDK_INT>=33?n.getChild(index,0):n.getChild(index);
+                }
+            });
     }
     /** Re-use the native shell route and then independently re-read the WHOLE
      * editor. Refreshing a button alone cannot prove current title, count choice,
@@ -4491,7 +4534,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(control==null||verifiedDocument==null||verifiedAddress==null||!visible(control)||!webScope(control))return false;
         Rect old=new Rect(),fresh=new Rect(),viewport=new Rect();
         control.getBoundsInScreen(old);verifiedDocument.getBoundsInScreen(viewport);
-        if(old.isEmpty()||viewport.isEmpty()||freshNativeRowSurface()!=FormAssistPolicy.NativeLiveGate.PASS)return false;
+        if(old.isEmpty()||viewport.isEmpty()||freshNativeRowSurface(old)!=FormAssistPolicy.NativeLiveGate.PASS)return false;
         if(!control.refresh()||!visible(control)||!control.isClickable()||
                 (control.getActions()&AccessibilityNodeInfo.ACTION_CLICK)==0||
                 !sameNativeChromeWindow(control,verifiedDocument.getWindowId()))return false;
@@ -4506,7 +4549,31 @@ public final class LocalFormAssistService extends AccessibilityService {
         try{
             scanParents.clear();
             if(!sameNativeChromeWindow(root,window)||!root.refresh())return false;
-            if(!collectUploadRecheck(root,all,null,window,0,deadline))return false;
+            AccessibilityNodeInfo originalDocument=verifiedDocument;
+            String originalAddress=verifiedAddress;
+            NativeRowCapture.Result capture=collectUploadRecheck(root,all,window,deadline,false);
+            feedback.uploadCaptureProbe(capture==NativeRowCapture.Result.COMPLETE,false, false,SystemClock.elapsedRealtime());
+            // The Android provider may lose one child even after a valid shell.
+            // Discard ALL old nodes and obtain a new, refreshed root in the
+            // original window/deadline. Only a missing child may retry once;
+            // a conflicting, changed, incomplete or expired editor is never proof.
+            SaleCheckpoint currentState=new SaleCheckpoint(this);
+            if(Build.VERSION.SDK_INT>=33&&NativeRowCapture.retryAllowed(
+                    capture==NativeRowCapture.Result.MISSING_CHILD,!cacheDisabledThisScan,
+                    !nativeRootContradictionThisScan,originalDocument==verifiedDocument&&originalAddress.equals(verifiedAddress),
+                    pending==pack&&!verifyOnly&&approved(this,pack)&&!currentState.uncertain(pack)&&!currentState.observed(pack)
+                        &&FormAssistPolicy.smartUploadReadbackAllowed(smart,navigationStage,fillRequestedMask,formReadbackVerified),
+                    SystemClock.elapsedRealtime(),deadline)){
+                for(AccessibilityNodeInfo node:all)node.recycle();
+                all.clear();scanParents.clear();root=null;
+                feedback.uploadCaptureProbe(false,true,false,SystemClock.elapsedRealtime());
+                try{if(!clearCache())return false;}catch(RuntimeException ignored){return false;}
+                root=currentNativeRootAt(old.centerX(),old.centerY(),deadline);
+                if(root==null||!sameNativeChromeWindow(root,window)||!root.refresh())return false;
+                capture=collectUploadRecheck(root,all,window,deadline,true);
+                feedback.uploadCaptureProbe(false,true,capture==NativeRowCapture.Result.COMPLETE,SystemClock.elapsedRealtime());
+            }
+            if(capture!=NativeRowCapture.Result.COMPLETE)return false;
             AccessibilityNodeInfo web=uniqueWebView(all);
             int documents=0;boolean blocked=false;
             for(AccessibilityNodeInfo n:all){
@@ -4541,12 +4608,15 @@ public final class LocalFormAssistService extends AccessibilityService {
                     original.emptyUploads==current.emptyUploads,current.selected,
                     chooseCount,current.emptyUploads,current.group!=null,currentWindow,authorized,SystemClock.elapsedRealtime(),deadline);
         }finally{
-            if(all.isEmpty())root.recycle();
+            if(all.isEmpty()&&root!=null)root.recycle();
             for(AccessibilityNodeInfo n:all)n.recycle();
             scanParents.clear();scanParents.putAll(prior);
         }
     }
     private void launchPicker(List<AccessibilityNodeInfo> nodes,int pack){
+        if(!FormAssistPolicy.smartUploadReadbackAllowed(smart,navigationStage,fillRequestedMask,formReadbackVerified)){
+            note(AssistFeedback.Step.FORM_UPLOAD_READBACK_REQUIRED);return;
+        }
         SaleCheckpoint state=new SaleCheckpoint(this);
         if(state.observed(pack)){finish(AssistFeedback.Step.REVIEW_OBSERVED);return;}
         if(state.uncertain(pack)){finish(AssistFeedback.Step.UPLOAD_UNCERTAIN);return;}
@@ -4658,8 +4728,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         // Recollect the complete current native picker, including root title,
         // drawer state, dir_list and exact item row. The same window can change
         // contents; refreshing only an old file label would not prove the root.
-        AccessibilityNodeInfo foreground=recoverForegroundRoot(value(button.getPackageName()),true);
-        if(foreground==null||foreground.getWindowId()!=window){
+        AccessibilityNodeInfo foreground=safeActiveRoot(false);
+        if(foreground==null)foreground=recoverForegroundRoot(value(button.getPackageName()),true);
+        if(foreground==null||foreground.getWindowId()!=window||!NativePickerProof.nativePicker(foreground)
+                ||!value(button.getPackageName()).equals(value(foreground.getPackageName()))){
             if(foreground!=null)foreground.recycle();
             clearPickerFileObservation();note(AssistFeedback.Step.PICKER_FILE_RECHECK);return;
         }
@@ -4668,7 +4740,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             truncated=false;scanParents.clear();collect(foreground,fresh,0,null);
             if(truncated||fresh.size()>=FormAssistPolicy.MAX_NODES){note(AssistFeedback.Step.TREE_LIMIT);return;}
             NativePickerProof current=new NativePickerProof(fresh,scanParents);
-            NativePickerProof.NativeFile actual=current.uniqueNativeFile(file,current.rootVerified(root));
+            NativePickerProof.NativeFile actual=current.refreshedNativeFile(root,file,found);
             if(actual==null||!actual.row.equals(button)||actual.row.getWindowId()!=window||pending!=pack
                     ||!approved(this,pack)||SystemClock.elapsedRealtime()>=pickerDeadline||SystemClock.elapsedRealtime()>=expires){
                 clearPickerFileObservation();note(AssistFeedback.Step.PICKER_FILE_RECHECK);return;

@@ -561,6 +561,24 @@ final class FormAssistPolicy {
             boolean uncertain,boolean approved,long now,long expires){
         return visible&&role&&!writable&&focusAction&&!alreadyFocused&&!used&&!uncertain&&approved&&now>=0&&now<expires;
     }
+    /** Focus only the next exact empty non-writable native row, after every
+     * earlier request is independently matched. Focus changes no text and
+     * consumes its own one-time budget; all normal write proofs still apply. */
+    static boolean nativeNextFocusAllowed(boolean smart,boolean verifyOnly,int navigation,int stage,
+            int target,int present,int matching,int occupied,int ambiguous,int requested,
+            boolean visible,boolean role,boolean writable,boolean focusAction,boolean focused,
+            boolean used,boolean uncertain,boolean approved,long now,long expires){
+        if(!smart||verifyOnly||(navigation!=2&&navigation!=3)||(stage!=0&&stage!=2)||target<0||target>2)return false;
+        FillAction expected=target==0?FillAction.WRITE_TITLE:target==1?FillAction.WRITE_DESCRIPTION:FillAction.WRITE_COPYRIGHT;
+        return fillPlan(present,matching,occupied,ambiguous,requested)==expected
+            &&fieldFocusAllowed(visible,role,writable,focusAction,focused,used,uncertain,approved,now,expires);
+    }
+    /** A smart-created form or any dispatched text requires its established
+     * three-field readback before proceeding to the upload editor. An explicit
+     * existing-editor/manual path without a dispatched form stays compatible. */
+    static boolean smartUploadReadbackAllowed(boolean smart,int navigation,int requested,boolean verified){
+        return !smart||verified||navigation!=2&&requested==0;
+    }
     // Between the two scheduled reads, a Chrome event can arrive too
     // early. Keeping the first observation is NOT a second observation or
     // permission to write. Only the identical verified document/scope may

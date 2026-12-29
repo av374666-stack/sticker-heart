@@ -147,8 +147,15 @@ public final class HandoffIntegrationDeviceTest {
                                 }else if(FormAssistPolicy.pickerFileStable(true,since,now,deadline,deadline)){
                                     // Exactly one file click; the returned result, authority,
                                     // document identity, grant and bytes remain mandatory.
-                                    assertTrue("verified native file action",found.row.performAction(AccessibilityNodeInfo.ACTION_CLICK));
-                                    return;
+                                    try(PickerSnapshot latest=new PickerSnapshot(automation)){
+                                        NativePickerProof current=new NativePickerProof(latest.nodes,latest.parents);
+                                        NativePickerProof.NativeFile actual=latest.complete?current.refreshedNativeFile(root,file,found):null;
+                                        if(actual!=null&&SystemClock.elapsedRealtime()<deadline){
+                                            assertTrue("verified native file action",actual.row.performAction(AccessibilityNodeInfo.ACTION_CLICK));
+                                            return;
+                                        }
+                                    }
+                                    previous.recycle();previous=null;
                                 }
                             }
                         }
