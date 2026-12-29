@@ -234,6 +234,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private int postWritePack=-1,postWriteMask;
     private boolean postWriteInterrupted,postWriteResumeUsed;
     private final PostWriteWindowRetry postWriteWindowRetry=new PostWriteWindowRetry();
+    private final NativeRootRoutes.PostWritePreference postWriteRootPreference=new NativeRootRoutes.PostWritePreference();
     private final PostWriteWindowRetry preWriteWindowRetry=new PostWriteWindowRetry();
     private int preWriteWindowRecoveryUsedMask;
     private long scanSerial;
@@ -306,7 +307,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void clearPostWriteScope(){
         if(postWriteDocument!=null)postWriteDocument.recycle();
         postWriteDocument=null;postWriteAddress=null;postWritePack=-1;postWriteMask=0;
-        postWriteInterrupted=false;postWriteResumeUsed=false;postWriteWindowRetry.reset();
+        postWriteInterrupted=false;postWriteResumeUsed=false;postWriteWindowRetry.reset();postWriteRootPreference.reset();
     }
     private boolean postWriteScope(int pack){
         return smart&&!verifyOnly&&stage==2&&fillRequestedMask!=0&&pending==pack&&postWritePack==pack
@@ -3379,7 +3380,8 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(SystemClock.elapsedRealtime()>=deadline)return result;
             // Record the same-dispatch intention even if the window metadata
             // rejects the request before any root provider can be queried.
-            result.postWriteOrder=postWriteScope(pending);
+            boolean sameDispatchedDocument=postWriteScope(pending);
+            result.postWriteOrder=postWriteRootPreference.ordinaryFirst(sameDispatchedDocument,scanSerial);
             if(Build.VERSION.SDK_INT>=30){
                 // Android's default list is the ordinary foreground provider.
                 // On a verified single default display use it first after a
@@ -3387,7 +3389,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 // No nonempty conflicting list is replaced by another API.
                 boolean singleBefore=singleCurrentDefaultDisplay();
                 if(!requireAllDisplays&&FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(
-                        result.postWriteOrder||scopedPreWriteRead||preWriteWindowRouteCurrent(),singleBefore,
+                        sameDispatchedDocument||scopedPreWriteRead||preWriteWindowRouteCurrent(),singleBefore,
                         SystemClock.elapsedRealtime(),deadline)){
                     List<AccessibilityWindowInfo> list=null;
                     try{list=getWindows();}catch(RuntimeException ignored){}
@@ -3463,6 +3465,11 @@ public final class LocalFormAssistService extends AccessibilityService {
                     }
                     return new NativeRootRoutes.Read<>(read.root,read.returned,read.refreshed,read.contradiction);
                 });
+            // Never query another root on the contradictory scan. Record only a
+            // per-dispatch provider preference; the next full official scan
+            // must independently re-establish exact document, scope and both
+            // exclusive foreground proofs before reading or advancing a row.
+            postWriteRootPreference.observe(sameDispatchedDocument,result.proven,scanSerial,reads);
             result.root=reads.root;result.contradiction=reads.contradiction;
             result.routesAttempted=reads.attempted;result.routesReturned=reads.returned;
             result.routesRefreshed=reads.refreshed;

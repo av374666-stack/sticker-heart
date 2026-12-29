@@ -299,6 +299,45 @@ public final class FormContinuationDeviceTest {
             AccessibilityNodeInfo actual=find(route.root,LABELS[0],0);
             assertNotNull(actual);
             try{assertEquals(VALUES[0],actual.getText().toString());}finally{actual.recycle();}
+            route.root.recycle();
+            // 200200: the metadata proof succeeds, but the next active
+            // provider can return another window before the row readback.
+            // Model that race with a real dialog, not a substituted root ID.
+            NativeRootRoutes.PostWritePreference preference=new NativeRootRoutes.PostWritePreference();
+            boolean originalProof=proveFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY(),false);
+            inst.runOnMainSync(()->{
+                Dialog d=new Dialog(activity);TextView marker2=new TextView(activity);
+                marker2.setContentDescription("ci-after-proof-foreign");marker2.setText("CI post-proof window");
+                d.setContentView(marker2);d.show();dialog[0]=d;
+            });
+            AccessibilityNodeInfo foreignAfterProof=await(a,"ci-after-proof-foreign",null);
+            assertNotEquals(expectedWindow,foreignAfterProof.getWindowId());foreignAfterProof.recycle();
+            NativeRootRoutes.Result<AccessibilityNodeInfo> blocked=NativeRootRoutes.read(originalProof,
+                preference.ordinaryFirst(true,10),true,SystemClock::elapsedRealtime,SystemClock.elapsedRealtime()+5000,kind->{
+                    assertEquals(NativeRootRoutes.Route.STANDARD_ACTIVE,kind);
+                    AccessibilityNodeInfo fresh=a.getRootInActiveWindow();assertNotNull(fresh);
+                    boolean same=fresh.getWindowId()==expectedWindow&&expectedPackage.contentEquals(fresh.getPackageName());
+                    fresh.recycle();assertFalse(same);
+                    return new NativeRootRoutes.Read<>(null,true,false,true);
+                });
+            preference.observe(true,originalProof,10,blocked);
+            assertTrue(blocked.contradiction);assertNull(blocked.root);assertEquals(1,blocked.attempted);
+            assertFalse(FormAssistPolicy.nativeRowAdvanceAllowed(true,false));
+            inst.runOnMainSync(()->{dialog[0].dismiss();dialog[0]=null;});inst.waitForIdleSync();
+            read(a,0);
+            boolean laterProof=proveFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY(),false);
+            assertFalse(preference.ordinaryFirst(true,11));
+            NativeRootRoutes.Result<AccessibilityNodeInfo> later=NativeRootRoutes.read(laterProof,
+                preference.ordinaryFirst(true,11),true,SystemClock::elapsedRealtime,SystemClock.elapsedRealtime()+5000,kind->{
+                    assertEquals(NativeRootRoutes.Route.WINDOW_NO_PREFETCH,kind);
+                    AccessibilityNodeInfo fresh=fixtureWindowRoot(a,expectedWindow,expectedPackage);
+                    assertNotNull(fresh);
+                    return new NativeRootRoutes.Read<>(fresh,true,true,false);
+                });
+            assertNotNull(later.root);assertFalse(later.contradiction);
+            AccessibilityNodeInfo titleRead=find(later.root,LABELS[0],0);assertNotNull(titleRead);
+            try{assertEquals(VALUES[0],titleRead.getText().toString());}finally{titleRead.recycle();later.root.recycle();}
+            assertTrue(proveFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY(),false));
             SystemClock.sleep(1500);read(a,0);
             assertEquals(FormAssistPolicy.FillAction.WRITE_DESCRIPTION,FormAssistPolicy.fillPlan(7,1,0,0,1));
             focusNextFixture(a,1);read(a,0);

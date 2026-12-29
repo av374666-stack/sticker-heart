@@ -30,6 +30,33 @@ public final class NativeRootRoutesTest {
             calls.add(r);return new NativeRootRoutes.Read<>(null,true,false,true);});
         assertEquals(Arrays.asList(STANDARD_ACTIVE),calls);assertTrue(result.contradiction);assertNull(result.root);
     }
+    @Test public void foreignActiveAfterDispatchSelectsExactWindowOnLaterScanOnly(){
+        NativeRootRoutes.PostWritePreference p=new NativeRootRoutes.PostWritePreference();
+        List<NativeRootRoutes.Route> calls=new ArrayList<>();
+        NativeRootRoutes.Result<String> foreign=NativeRootRoutes.read(true,p.ordinaryFirst(true,4),true,()->1,100,r->{
+            calls.add(r);return new NativeRootRoutes.Read<>(null,true,false,true);
+        });
+        p.observe(true,true,4,foreign);
+        assertEquals(Arrays.asList(STANDARD_ACTIVE),calls);
+        assertNull(foreign.root);assertTrue(foreign.contradiction);
+        assertTrue(p.ordinaryFirst(true,4)); // same scan still has no authority
+        assertFalse(p.ordinaryFirst(true,5));assertFalse(p.ordinaryFirst(false,5));
+        calls.clear();
+        NativeRootRoutes.Result<String> next=NativeRootRoutes.read(true,p.ordinaryFirst(true,5),true,()->1,100,r->{
+            calls.add(r);return r==WINDOW_NO_PREFETCH?present():absent();
+        });
+        assertEquals(Arrays.asList(WINDOW_NO_PREFETCH),calls);assertEquals("new",next.root);
+        p.reset();assertTrue(p.ordinaryFirst(true,6));
+    }
+    @Test public void foreignOutsideScopeOrUnprovedMetadataCannotChangeRoute(){
+        NativeRootRoutes.PostWritePreference p=new NativeRootRoutes.PostWritePreference();
+        NativeRootRoutes.Result<String> foreign=NativeRootRoutes.read(true,true,true,()->1,100,r->new NativeRootRoutes.Read<>(null,true,false,true));
+        p.observe(false,true,4,foreign);p.observe(true,false,4,foreign);
+        assertTrue(p.ordinaryFirst(true,5));
+        NativeRootRoutes.Result<String> wrongWindow=NativeRootRoutes.read(true,false,true,()->1,100,r->new NativeRootRoutes.Read<>(null,true,false,true));
+        p.observe(true,true,5,wrongWindow);
+        assertTrue(p.ordinaryFirst(true,6));assertEquals(WINDOW_NO_PREFETCH,wrongWindow.contradictedAt);
+    }
     @Test public void noProofOrExpiredBudgetNeverQueries(){
         for(boolean proven:new boolean[]{false,true}){
             NativeRootRoutes.Result<String> r=NativeRootRoutes.read(proven,true,true,()->100,100,route->{throw new AssertionError();});
