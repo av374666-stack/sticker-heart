@@ -235,6 +235,29 @@ public final class FormContinuationDeviceTest {
                     false,false,true,false,SystemClock.elapsedRealtime(),proofDeadline,proofDeadline));
             assertFalse(FormAssistPolicy.postWriteWindowMetadataRetryAllowed(true,true,true,true,3,0,0,
                     false,false,true,false,SystemClock.elapsedRealtime(),proofDeadline,proofDeadline));
+            PostWriteWindowRetry retry=new PostWriteWindowRetry();retry.consume();
+            long firstRetry=SystemClock.elapsedRealtime();
+            assertTrue(retry.arm(firstRetry,proofDeadline,1));
+            assertFalse("same scan cannot query another list",retry.begin(firstRetry,proofDeadline,proofDeadline,1));
+            // First independent retry still lacks the old ID at the injected
+            // metadata boundary. It must not write or reuse the title action.
+            SystemClock.sleep(PostWriteWindowRetry.DELAY+100);
+            assertTrue(retry.begin(SystemClock.elapsedRealtime(),proofDeadline,proofDeadline,2));
+            assertFalse(FormAssistPolicy.postWriteWindowMetadataPairAllowed(false,false,true,true,
+                  SystemClock.elapsedRealtime(),proofDeadline,proofDeadline));
+            retry.defer(SystemClock.elapsedRealtime(),proofDeadline);
+            assertTrue(retry.pending());read(a,0);
+            assertFalse(FormAssistPolicy.nativeRowAdvanceAllowed(true,false));
+            SystemClock.sleep(PostWriteWindowRetry.DELAY+100);
+            assertFalse(retry.begin(SystemClock.elapsedRealtime(),proofDeadline,proofDeadline,2));
+            assertTrue(retry.begin(SystemClock.elapsedRealtime(),proofDeadline,proofDeadline,3));
+            // Later full original window: independent refreshed active root
+            // plus both real window metadata APIs (no replacement ID).
+            AccessibilityNodeInfo prime=a.getRootInActiveWindow();
+            assertNotNull(prime);
+            try{assertEquals(expectedWindow,prime.getWindowId());
+                assertTrue(expectedPackage.contentEquals(prime.getPackageName()));assertTrue(prime.refresh());
+            }finally{prime.recycle();}
             boolean ordinary=proveFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY(),false);
             boolean all=proveFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY(),true);
             assertTrue(FormAssistPolicy.postWriteWindowMetadataPairAllowed(ordinary,all,singleFixtureDisplay(inst),true,
@@ -250,6 +273,8 @@ public final class FormContinuationDeviceTest {
                     if(!fresh){root.recycle();return new NativeRootRoutes.Read<>(null,true,false,!same);}
                     return new NativeRootRoutes.Read<>(root,true,true,false);
                 });
+            retry.finish();assertEquals(2,retry.attempts());assertFalse(retry.pending());
+            assertFalse(retry.arm(SystemClock.elapsedRealtime(),proofDeadline,4));
             assertEquals(NativeRootRoutes.Route.STANDARD_ACTIVE,route.accepted);
             assertEquals(1,route.attempted);assertNotNull(route.root);
             AccessibilityNodeInfo actual=find(route.root,LABELS[0],0);

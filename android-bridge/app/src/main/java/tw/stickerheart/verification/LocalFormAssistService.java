@@ -232,7 +232,9 @@ public final class LocalFormAssistService extends AccessibilityService {
     private AccessibilityNodeInfo postWriteDocument;
     private String postWriteAddress;
     private int postWritePack=-1,postWriteMask;
-    private boolean postWriteInterrupted,postWriteResumeUsed,postWriteWindowRetryUsed;
+    private boolean postWriteInterrupted,postWriteResumeUsed;
+    private final PostWriteWindowRetry postWriteWindowRetry=new PostWriteWindowRetry();
+    private long scanSerial;
     private boolean nativeRootContradictionThisScan;
     // A missing active root may select a fresh window-root retrieval route
     // for subsequent scans of the very same verified document. This stores
@@ -283,7 +285,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void clearPostWriteScope(){
         if(postWriteDocument!=null)postWriteDocument.recycle();
         postWriteDocument=null;postWriteAddress=null;postWritePack=-1;postWriteMask=0;
-        postWriteInterrupted=false;postWriteResumeUsed=false;postWriteWindowRetryUsed=false;
+        postWriteInterrupted=false;postWriteResumeUsed=false;postWriteWindowRetry.reset();
     }
     private boolean postWriteScope(int pack){
         return smart&&!verifyOnly&&stage==2&&fillRequestedMask!=0&&pending==pack&&postWritePack==pack
@@ -785,7 +787,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 visualInterrupted(visualScope);
             }else visualFailed();
         }
-        busy=true;reviewSeenThisScan=0;nativeRootContradictionThisScan=false;login400SeenThisScan=false;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;pickerNavSeenThisScan=false;uploadReadbackSeenThisScan=false;
+        busy=true;scanSerial++;reviewSeenThisScan=0;nativeRootContradictionThisScan=false;login400SeenThisScan=false;copyrightSeenThisScan=false;unknownSeenThisScan=false;managerSeenThisScan=false;geometrySeenThisScan=false;fieldGeometrySeenThisScan=false;homeSeenThisScan=false;directChooserSeenThisScan=false;formRecoverySeenThisScan=false;pickerFileSeenThisScan=false;pickerNavSeenThisScan=false;uploadReadbackSeenThisScan=false;
         AccessibilityNodeInfo root=null;
         ArrayList<AccessibilityNodeInfo> nodes=new ArrayList<>();
         try {
@@ -3453,44 +3455,70 @@ public final class LocalFormAssistService extends AccessibilityService {
         }catch(RuntimeException ignored){result.proven=false;if(result.root!=null){result.root.recycle();result.root=null;}return result;}
         finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
     }
-    /** A complete post-write scan may have an exact document id absent from
-     * the current window list (OEM transition or stale Android metadata).
-     * Discard that failed list. Never rebind a dispatch to another window or
-     * authorize anything from it. Clear the ordinary accessibility cache once
-     * per requested mask, and require BOTH independently acquired lists to
-     * prove the original exclusive foreground before trying a new root. */
+    /** An ordinary window list missing the exact dispatched document is
+     * negative evidence for THIS scan. Spend one cache clear, allow Android
+     * to settle, and take at most two later independent read-only probes.
+     * No prior root or window list can authorize another field. */
     private NativeWindowRead recoverMissingPostWriteWindow(NativeWindowRead failed,int window,int x,int y,long deadline){
-        if(Build.VERSION.SDK_INT<33||!postWriteScope(pending)||postWriteWindowRetryUsed
+        if(Build.VERSION.SDK_INT<33||!postWriteScope(pending)||postWriteWindowRetry.used()
                 ||!failed.defaultPrimary||failed.metadataMatches!=0||failed.metadataWindows<=0)return failed;
         long now=SystemClock.elapsedRealtime();
         SaleCheckpoint state=new SaleCheckpoint(this);
         if(!FormAssistPolicy.postWriteWindowMetadataRetryAllowed(
-                postWriteScope(pending),postWriteWindowRetryUsed,failed.defaultPrimary,failed.metadataTopology,
+                postWriteScope(pending),postWriteWindowRetry.used(),failed.defaultPrimary,failed.metadataTopology,
                 failed.metadataWindows,failed.metadataMatches,failed.routesAttempted,failed.contradiction||nativeRootContradictionThisScan,
                 cacheDisabledThisScan,approved(this,pending),state.uncertain(pending)||state.observed(pending),now,deadline,expires))
             return failed;
-        postWriteWindowRetryUsed=true;
-        boolean cleared=false,ordinary=false,all=false,proven=false;
-        NativeWindowRead fresh=failed;
+        postWriteWindowRetry.consume();
+        boolean cleared=false,scheduled=false;
         try{
             cleared=clearCache();
-            if(!cleared||!singleCurrentDefaultDisplay())return failed;
-            NativeWindowRead normal=readExactNativeWindow(window,x,y,false,deadline);
-            ordinary=normal.defaultPrimary&&normal.metadataTopology&&normal.proven;
-            if(!ordinary)return failed;
+            if(cleared&&singleCurrentDefaultDisplay()&&postWriteScope(pending))
+                scheduled=postWriteWindowRetry.arm(SystemClock.elapsedRealtime(),expires,scanSerial);
+        }catch(RuntimeException ignored){}
+        feedback.nativeMissingWindowDelayedProbe(cleared,scheduled,0,false,false,false,false,SystemClock.elapsedRealtime());
+        return failed;
+    }
+    /** Invoked only from a subsequent complete scan of the exact same
+     * original document/address/pack/requested mask. The active provider
+     * may return null, but an explicit foreign root is a contradiction.
+     * Reacquire the original exclusive window with BOTH real metadata APIs;
+     * only then get another newly refreshed root. The caller still requires
+     * a final independent window proof and ordinary shell/row checks. */
+    private NativeWindowRead resumeMissingPostWriteWindow(int window,int x,int y,long deadline){
+        NativeWindowRead result=new NativeWindowRead();
+        int pack=pending;long now=SystemClock.elapsedRealtime();SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!postWriteScope(pack)||!approved(this,pack)||state.uncertain(pack)||state.observed(pack)
+                ||cacheDisabledThisScan||nativeRootContradictionThisScan||!singleCurrentDefaultDisplay()){
+            postWriteWindowRetry.finish();return result;
+        }
+        if(!postWriteWindowRetry.begin(now,deadline,expires,scanSerial))return result;
+        boolean active=false,ordinary=false,all=false,proven=false,contradiction=false;
+        try{
+            NativeRootRead probe=queryActiveNativeRoot(window,false,deadline,true);
+            active=probe.root!=null;contradiction=probe.contradiction;
+            if(probe.root!=null)probe.root.recycle();
+            if(contradiction){result.contradiction=true;nativeRootContradictionThisScan=true;return result;}
+            // A root probe is only an OS synchronization/read operation.
+            // Never retain it as a replacement for the two window proofs.
+            result=readExactNativeWindow(window,x,y,false,deadline);
+            ordinary=result.defaultPrimary&&result.metadataTopology&&result.proven;
+            if(!ordinary)return result;
             NativeWindowRead full=readExactNativeWindow(window,x,y,false,deadline,true);
             all=full.allDisplayList&&full.proven;
             if(!FormAssistPolicy.postWriteWindowMetadataPairAllowed(ordinary,all,singleCurrentDefaultDisplay(),
-                    postWriteScope(pending),SystemClock.elapsedRealtime(),deadline,expires))return failed;
-            // Reacquire the root only after both new window lists proved the
-            // original id. The caller still brackets it with another current
-            // exclusive-window proof and independently refreshes all rows.
-            fresh=readExactNativeWindow(window,x,y,true,deadline);
-            proven=fresh.proven&&fresh.root!=null;
-            nativeRootContradictionThisScan|=fresh.contradiction;
-            return fresh;
-        }catch(RuntimeException ignored){return failed;}
-        finally{feedback.nativeMissingWindowProbe(cleared,ordinary,all,proven,SystemClock.elapsedRealtime());}
+                    postWriteScope(pack),SystemClock.elapsedRealtime(),deadline,expires))return result;
+            result=readExactNativeWindow(window,x,y,true,deadline);
+            contradiction=result.contradiction;proven=result.proven&&result.root!=null&&!contradiction;
+            nativeRootContradictionThisScan|=contradiction;
+            return result;
+        }catch(RuntimeException ignored){return result;}
+        finally{
+            if(proven||contradiction)postWriteWindowRetry.finish();
+            else postWriteWindowRetry.defer(SystemClock.elapsedRealtime(),expires);
+            feedback.nativeMissingWindowDelayedProbe(true,postWriteWindowRetry.pending(),postWriteWindowRetry.attempts(),
+                active,ordinary,all,proven,SystemClock.elapsedRealtime());
+        }
     }
     /** The delayed schedule already proved the original address/document in
      * its complete preflight. Re-acquire the exact window from current metadata
@@ -3535,7 +3563,8 @@ public final class LocalFormAssistService extends AccessibilityService {
             }
             rememberNativeWindowRoute();
         }
-        NativeWindowRead first=readExactNativeWindow(window,x,y,true,deadline);
+        NativeWindowRead first=postWriteScope(pending)&&postWriteWindowRetry.pending()
+                ?resumeMissingPostWriteWindow(window,x,y,deadline):readExactNativeWindow(window,x,y,true,deadline);
         nativeRootContradictionThisScan|=first.contradiction;
         first=recoverMissingPostWriteWindow(first,window,x,y,deadline);
         nativeRootContradictionThisScan|=first.contradiction;
