@@ -84,19 +84,25 @@ public final class FormContinuationDeviceTest {
         a.setServiceInfo(info);
         try{
             long deadline=SystemClock.elapsedRealtime()+12000;
-            boolean proven=false;
+            boolean proven=false;String diagnostic="no window proof";
             while(!proven&&SystemClock.elapsedRealtime()<deadline){
                 boolean before=singleFixtureDisplay(inst);
-                if(!FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(true,before,SystemClock.elapsedRealtime(),deadline))break;
+                if(!FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(true,before,SystemClock.elapsedRealtime(),deadline)){
+                    diagnostic="single default before="+before;break;
+                }
                 java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=a.getWindows();
                 try{
                     boolean after=singleFixtureDisplay(inst);
                     if(windows==null||!FormAssistPolicy.nativeDefaultWindowListAllowed(before,after,!windows.isEmpty(),
-                            SystemClock.elapsedRealtime(),deadline)){SystemClock.sleep(150);continue;}
+                            SystemClock.elapsedRealtime(),deadline)){
+                        diagnostic="single after="+after+" windows="+(windows==null?-1:windows.size());
+                        SystemClock.sleep(150);continue;
+                    }
                     android.view.accessibility.AccessibilityWindowInfo own=null;
                     int matches=0,other=0,overlay=0;
                     for(android.view.accessibility.AccessibilityWindowInfo w:windows)
                         if(w.getId()==window){matches++;own=w;}
+                    diagnostic="windows="+windows.size()+" matches="+matches;
                     if(own!=null&&matches==1){
                         android.graphics.Rect bounds=new android.graphics.Rect();own.getBoundsInScreen(bounds);
                         boolean point=bounds.contains(x,y);
@@ -112,6 +118,9 @@ public final class FormContinuationDeviceTest {
                             }
                             if(w.getLayer()>=own.getLayer()&&covers)overlay++;
                         }
+                        diagnostic+=" app="+(own.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION)
+                            +" active="+own.isActive()+" focused="+own.isFocused()+" point="+point+" other="+other+" overlays="+overlay
+                            +" center="+x+","+y+" ownBounds="+bounds;
                         proven=FormAssistPolicy.scopedNativeWindowRootAllowed(matches,
                                 own.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION,
                                 android.os.Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY,
@@ -121,7 +130,7 @@ public final class FormContinuationDeviceTest {
                 }finally{if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
                 if(!proven)SystemClock.sleep(150);
             }
-            assertTrue("real single-display default foreground window proof",proven);
+            assertTrue("real single-display default foreground window proof: "+diagnostic,proven);
         }finally{info.flags=oldFlags;a.setServiceInfo(info);}
     }
     @Test public void acceptedWriteSurvivesForegroundInterruptionAndIndependentReadback(){
@@ -131,8 +140,14 @@ public final class FormContinuationDeviceTest {
         try{
             inst.runOnMainSync(()->{
                 LinearLayout layout=new LinearLayout(activity);layout.setOrientation(LinearLayout.VERTICAL);layout.setFocusableInTouchMode(true);
+                // Test the app's unobscured content, not an edge-to-edge field
+                // center under the system status bar. Production still rejects
+                // any overlapping window at the exact target point.
+                float density=activity.getResources().getDisplayMetrics().density;
+                layout.setPadding(0,Math.round(80*density),0,0);
                 for(int i=0;i<3;i++){
                     EditText field=new EditText(activity);field.setSingleLine(true);field.setContentDescription(LABELS[i]);field.setShowSoftInputOnFocus(false);
+                    field.setMinHeight(Math.round(56*density));
                     layout.addView(field,new LinearLayout.LayoutParams(-1,-2));fields[i]=field;
                 }
                 activity.setContentView(layout);layout.requestFocus();
@@ -149,7 +164,7 @@ public final class FormContinuationDeviceTest {
             assertTrue(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,false,true,false,1,100,3000));
             assertFalse(FormAssistPolicy.nativeRowAdvanceAllowed(true,false));
             inst.runOnMainSync(()->{dialog[0].dismiss();dialog[0]=null;});
-            read(a,0);
+            inst.waitForIdleSync();read(a,0);
             // The fixture uses real Android roots, not a LINE session. The
             // window-root providers are intentionally unavailable; the exact
             // ordinary active provider must supply a newly refreshed root.
