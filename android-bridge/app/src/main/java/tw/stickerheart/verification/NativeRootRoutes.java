@@ -1,7 +1,5 @@
 package tw.stickerheart.verification;
 
-import java.util.function.LongSupplier;
-
 /** Root retrieval order only, never write permission. Both surrounding
  * exclusive-window proofs, current shell, exact document and live rows remain mandatory. */
 final class NativeRootRoutes {
@@ -14,6 +12,7 @@ final class NativeRootRoutes {
         }
     }
     interface Provider<T> { Read<T> read(Route route); }
+    interface Clock { long now(); }
     static final class Result<T> {
         T root;
         Route accepted;
@@ -23,7 +22,7 @@ final class NativeRootRoutes {
     }
     private NativeRootRoutes(){}
     static <T> Result<T> read(boolean windowProven,boolean samePostWriteScope,boolean api33,
-            LongSupplier clock,long deadline,Provider<T> provider){
+            Clock clock,long deadline,Provider<T> provider){
         Result<T> out=new Result<>();
         if(!windowProven)return out;
         // An independent ordinary scan has already observed this exact post-write
@@ -33,7 +32,7 @@ final class NativeRootRoutes {
             new Route[]{Route.STANDARD_ACTIVE,Route.WINDOW_NO_PREFETCH,Route.WINDOW_STANDARD,Route.ACTIVE_NO_PREFETCH}:
             new Route[]{Route.WINDOW_NO_PREFETCH,Route.WINDOW_STANDARD,Route.ACTIVE_NO_PREFETCH,Route.STANDARD_ACTIVE};
         for(Route r:order){
-            long now=clock.getAsLong();
+            long now=clock.now();
             if(now<0||now>=deadline)break;
             if(!api33&&(r==Route.WINDOW_NO_PREFETCH||r==Route.ACTIVE_NO_PREFETCH))continue;
             int bit=1<<r.ordinal();out.attempted|=bit;
