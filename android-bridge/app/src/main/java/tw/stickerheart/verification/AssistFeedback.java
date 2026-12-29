@@ -236,12 +236,13 @@ final class AssistFeedback {
             +"；清單活動應用 "+activeApps+"；第二清單主路 "+(secondPrimary?1:0)+"/證明 "+(secondProven?1:0);
     }
     synchronized void nativePreWriteRouteProbe(int phase,boolean first,boolean root,boolean last,long now){
-        expire(now);if(active)nativePreWriteRouteProbe="\n寫前異窗續接："+(phase==1?"拒絕本次；記住原文件":phase==2?"限次獨立快照":"同文件視窗優先")
+        expire(now);if(active)nativePreWriteRouteProbe="\n寫前原窗續接："+(phase==1?"拒絕本次；記住原文件":phase==2?"限次獨立快照":phase==4?"原視窗ID缺失；記住同文件":"同文件視窗優先")
             +"；首證 "+(first?1:0)+"/新根 "+(root?1:0)+"/末證 "+(last?1:0)+"；不以異窗寫入";
     }
-    synchronized void nativeMissingWindowDelayedProbe(boolean cache,boolean pending,int attempts,boolean activeRoot,
-            boolean ordinary,boolean all,boolean root,long now){
-        expire(now);if(active)nativeMissingWindowProbe="\n同文件視窗ID缺失續接：清快取 "+(cache?1:0)
+    synchronized void nativeFormMissingWindowProbe(boolean post,boolean sourceOrdinary,boolean sourceAll,boolean cache,
+            boolean pending,int attempts,boolean activeRoot,boolean ordinary,boolean all,boolean root,long now){
+        expire(now);if(active)nativeMissingWindowProbe="\n同文件視窗ID缺失續接："+(post?"寫後":"寫前")
+            +"；來源普通 "+(sourceOrdinary?1:0)+"/全螢幕 "+(sourceAll?1:0)+"；清快取 "+(cache?1:0)
             +"；延時新讀 "+attempts+"/2；等待 "+(pending?1:0)+"；活動根 "+(activeRoot?1:0)
             +"；普通清單 "+(ordinary?1:0)+"/全螢幕清單 "+(all?1:0)+"/新根 "+(root?1:0)+"；不重送";
     }

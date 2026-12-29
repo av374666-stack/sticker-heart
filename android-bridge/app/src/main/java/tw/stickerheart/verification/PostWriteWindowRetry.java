@@ -1,6 +1,6 @@
 package tw.stickerheart.verification;
 
-/** Bounded, read-only retry clock for one already-dispatched field mask.
+/** Bounded, read-only retry clock for one exact form phase (before the first write or after one dispatched field mask).
  * A missing id is not positive evidence. The first cache clear and retry
  * must be separated by a new scan; no repeated root query on that stack. */
 final class PostWriteWindowRetry {
