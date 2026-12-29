@@ -15,10 +15,26 @@ final class NativeRootRoutes {
     interface Clock { long now(); }
     static final class Result<T> {
         T root;
-        Route accepted;
+        Route accepted, contradictedAt;
         boolean contradiction;
         int attempted,returned,refreshed;
         boolean attempted(Route r){return (attempted&(1<<r.ordinal()))!=0;}
+    }
+    /** A foreign active-provider result is authoritative for its scan.
+     * A later independently verified scan of the SAME dispatched document
+     * may choose the exact window provider first. Not proof or permission.
+     * The owner resets this preference on each new dispatch/scope. */
+    static final class PostWritePreference {
+        private long failedScan=-1;
+        void reset(){failedScan=-1;}
+        void observe(boolean samePostWriteScope,boolean exclusiveMetadata,long scan,Result<?> result){
+            if(samePostWriteScope&&exclusiveMetadata&&scan>=0&&result!=null&&result.contradiction
+                    &&(result.contradictedAt==Route.STANDARD_ACTIVE||result.contradictedAt==Route.ACTIVE_NO_PREFETCH)
+                    &&failedScan<0)failedScan=scan;
+        }
+        boolean ordinaryFirst(boolean samePostWriteScope,long scan){
+            return samePostWriteScope&&(failedScan<0||scan<=failedScan);
+        }
     }
     private NativeRootRoutes(){}
     static <T> Result<T> read(boolean windowProven,boolean samePostWriteScope,boolean api33,
@@ -40,7 +56,7 @@ final class NativeRootRoutes {
             if(read==null)break; // invalid provider response is not evidence
             if(read.returned)out.returned|=bit;
             if(read.refreshed)out.refreshed|=bit;
-            if(read.contradiction){out.contradiction=true;break;}
+            if(read.contradiction){out.contradiction=true;out.contradictedAt=r;break;}
             if(read.root!=null){out.root=read.root;out.accepted=r;break;}
         }
         return out;
