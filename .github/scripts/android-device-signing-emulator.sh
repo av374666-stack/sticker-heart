@@ -57,10 +57,9 @@ grep -q "versionCode=$((V+1))" "$D/package1.txt"
 adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "$D/legacy-marker.txt"
 grep -q legacy-data "$D/legacy-marker.txt"
 adb shell am start -W -n tw.stickerheart.verification.stable/tw.stickerheart.verification.MainActivity
+python3 android-bridge/ci/verify_visible_screen.py tw.stickerheart.verification.stable '一鍵智慧販售' '本機填表／上傳輔助' 'LINE 官方管理頁'
 # Only the test custodian is removed on this disposable CI emulator.
 adb uninstall tw.stickerheart.localsigner.rescue
 adb install deliver/StickerBridge_Secure_Updater_bootstrap.apk
 adb shell am start -W -n tw.stickerheart.localsigner.rescue/tw.stickerheart.localsigner.MainActivity
-adb shell uiautomator dump /sdcard/custodian.xml
-adb exec-out cat /sdcard/custodian.xml > "$D/custodian.xml"
-grep -q '建立固定簽章' "$D/custodian.xml" 
+python3 android-bridge/ci/verify_visible_screen.py tw.stickerheart.localsigner.rescue '建立固定簽章'
