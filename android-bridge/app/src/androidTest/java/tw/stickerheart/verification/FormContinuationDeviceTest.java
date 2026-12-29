@@ -52,6 +52,20 @@ public final class FormContinuationDeviceTest {
         }finally{n.recycle();}
     }
     private static void read(UiAutomation a,int field){AccessibilityNodeInfo n=await(a,LABELS[field],VALUES[field]);n.recycle();}
+    /** Fixture-only focus request: do not modify text and confirm the exact
+     * input is still empty on a fresh native observation before the write. */
+    private static void focusNextFixture(UiAutomation a,int field){
+        AccessibilityNodeInfo n=await(a,LABELS[field],"");
+        try{
+            assertTrue(n.isEditable());
+            if(!n.isFocused()){
+                assertTrue((n.getActions()&AccessibilityNodeInfo.ACTION_FOCUS)!=0);
+                assertTrue(n.performAction(AccessibilityNodeInfo.ACTION_FOCUS));
+            }
+        }finally{n.recycle();}
+        AccessibilityNodeInfo fresh=await(a,LABELS[field],"");
+        try{assertTrue(fresh.isEditable());}finally{fresh.recycle();}
+    }
     @Test public void acceptedWriteSurvivesForegroundInterruptionAndIndependentReadback(){
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();UiAutomation a=inst.getUiAutomation();
         Intent start=new Intent(inst.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -101,8 +115,10 @@ public final class FormContinuationDeviceTest {
             try{assertEquals(VALUES[0],actual.getText().toString());}finally{actual.recycle();}
             SystemClock.sleep(1500);read(a,0);
             assertEquals(FormAssistPolicy.FillAction.WRITE_DESCRIPTION,FormAssistPolicy.fillPlan(7,1,0,0,1));
+            focusNextFixture(a,1);read(a,0);
             write(a,1);read(a,1);SystemClock.sleep(1500);read(a,1);
             assertEquals(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,FormAssistPolicy.fillPlan(7,3,0,0,3));
+            focusNextFixture(a,2);read(a,0);read(a,1);
             write(a,2);read(a,2);SystemClock.sleep(1500);read(a,2);
             assertEquals(FormAssistPolicy.FillAction.VERIFIED,FormAssistPolicy.fillPlan(7,7,0,0,7));
             inst.runOnMainSync(()->{for(int i=0;i<3;i++)assertEquals(VALUES[i],fields[i].getText().toString());});

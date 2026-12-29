@@ -118,6 +118,20 @@ final class NativePickerProof {
         final AccessibilityNodeInfo row,label;
         NativeFile(AccessibilityNodeInfo row,AccessibilityNodeInfo label){this.row=row;this.label=label;}
     }
+    /** A third independent picker snapshot must still contain the same
+     * exact provider, row and label, and both actual handles must refresh.
+     * Never click a retained node or accept a changed file or source. */
+    NativeFile refreshedNativeFile(String root,String file,NativeFile prior){
+        if(prior==null)return null;
+        NativeFile actual=uniqueNativeFile(file,rootVerified(root));
+        if(actual==null||!actual.row.equals(prior.row)||!actual.label.equals(prior.label)
+                ||actual.row.getWindowId()!=prior.row.getWindowId())return null;
+        try{
+            if(!actual.row.refresh()||!actual.label.refresh())return null;
+            NativeFile still=uniqueNativeFile(file,rootVerified(root));
+            return still!=null&&still.row.equals(actual.row)&&still.label.equals(actual.label)?actual:null;
+        }catch(RuntimeException ignored){return null;}
+    }
     /** Only one exact approved filename within the native dir_list/item_root.
      * A TextView label need not itself be clickable. No search results, other
      * roots, arbitrary filenames, coordinates or guessed ancestor allowed. */
