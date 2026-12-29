@@ -286,6 +286,15 @@ final class FormAssistPolicy {
         return sameScope&&!used&&defaultPrimary&&single&&count>0&&matches==0&&attempted==0&&!contradiction&&!cacheDisabled
                 &&approved&&!uncertain&&now>=0&&now<deadline&&now<expires;
     }
+    /** Missing id is negative evidence for either list source and either
+     * form phase. It can authorize ONLY a later bounded read, never action.
+     * An exact id with conflicting metadata is not a missing-id case. */
+    static boolean formWindowMetadataRetryAllowed(boolean sameScope,boolean used,boolean ordinary,boolean allDisplays,
+            boolean single,int count,int matches,int attempted,boolean contradiction,boolean cacheDisabled,
+            boolean approved,boolean uncertain,long now,long deadline,long expires){
+        return sameScope&&!used&&(ordinary||allDisplays)&&single&&count>0&&matches==0&&attempted==0
+            &&!contradiction&&!cacheDisabled&&approved&&!uncertain&&now>=0&&now<deadline&&now<expires;
+    }
     static boolean postWriteWindowMetadataPairAllowed(boolean ordinary,boolean all,boolean single,boolean sameScope,
             long now,long deadline,long expires){
         return ordinary&&all&&single&&sameScope&&now>=0&&now<deadline&&now<expires;

@@ -200,13 +200,32 @@ public final class FormContinuationDeviceTest {
             inst.runOnMainSync(()->{dialog[0].dismiss();dialog[0]=null;});inst.waitForIdleSync();
             AccessibilityNodeInfo unchanged=await(a,LABELS[0],"");assertEquals(preWindow,unchanged.getWindowId());unchanged.recycle();
             long preDeadline=SystemClock.elapsedRealtime()+30000;
+            // The 200198 failure is not a foreign-root response: the actual
+            // all-display list misses the original id before any dispatch.
+            // Inject only this missing-id policy boundary; wait across a new
+            // scan and require both actual Android metadata APIs.
+            assertTrue(FormAssistPolicy.formWindowMetadataRetryAllowed(true,false,false,true,true,3,0,0,
+                    false,false,true,false,SystemClock.elapsedRealtime(),preDeadline,preDeadline));
+            PostWriteWindowRetry beforeDispatch=new PostWriteWindowRetry();beforeDispatch.consume();
+            long beforeTime=SystemClock.elapsedRealtime();
+            assertTrue(beforeDispatch.arm(beforeTime,preDeadline,1));
+            assertFalse(beforeDispatch.begin(beforeTime,preDeadline,preDeadline,1));
+            SystemClock.sleep(PostWriteWindowRetry.DELAY+100);
+            assertFalse(beforeDispatch.begin(SystemClock.elapsedRealtime(),preDeadline,preDeadline,1));
+            assertTrue(beforeDispatch.begin(SystemClock.elapsedRealtime(),preDeadline,preDeadline,2));
             boolean preFirst=proveFixtureWindow(inst,a,preWindow,preBounds.centerX(),preBounds.centerY(),false);
+            boolean preAll=proveFixtureWindow(inst,a,preWindow,preBounds.centerX(),preBounds.centerY(),true);
+            assertTrue(FormAssistPolicy.postWriteWindowMetadataPairAllowed(preFirst,preAll,singleFixtureDisplay(inst),true,
+                    SystemClock.elapsedRealtime(),preDeadline,preDeadline));
             AccessibilityNodeInfo preRoot=fixtureWindowRoot(a,preWindow,prePackage);
             assertNotNull(preRoot);AccessibilityNodeInfo preField=find(preRoot,LABELS[0],0);assertNotNull(preField);
             try{assertEquals("",preField.getText()==null?"":preField.getText().toString());}finally{preField.recycle();}
             boolean preLast=proveFixtureWindow(inst,a,preWindow,preBounds.centerX(),preBounds.centerY(),false);
             assertTrue(FormAssistPolicy.preWriteScopedWindowCaptureAllowed(preFirst,false,true,preLast,singleFixtureDisplay(inst),true,
                     SystemClock.elapsedRealtime(),preDeadline,preDeadline));
+            beforeDispatch.finish();assertFalse(beforeDispatch.pending());
+            assertFalse(beforeDispatch.arm(SystemClock.elapsedRealtime(),preDeadline,3));
+            assertFalse(FormAssistPolicy.nativeRowAdvanceAllowed(true,false));
             // Independent current field read before the first and only title request.
             unchanged=await(a,LABELS[0],"");unchanged.recycle();
             write(a,0);
