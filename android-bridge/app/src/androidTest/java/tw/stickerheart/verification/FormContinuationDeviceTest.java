@@ -77,7 +77,29 @@ public final class FormContinuationDeviceTest {
             assertTrue(FormAssistPolicy.postWriteRootRecoveryAllowed(true,false,true,true,false,true,false,1,100,3000));
             assertFalse(FormAssistPolicy.nativeRowAdvanceAllowed(true,false));
             inst.runOnMainSync(()->{dialog[0].dismiss();dialog[0]=null;});
-            read(a,0);SystemClock.sleep(1500);read(a,0);
+            read(a,0);
+            // The fixture uses real Android roots, not a LINE session. The
+            // window-root providers are intentionally unavailable; the exact
+            // ordinary active provider must supply a newly refreshed root.
+            AccessibilityNodeInfo expected=await(a,LABELS[0],VALUES[0]);
+            final int expectedWindow=expected.getWindowId();
+            final String expectedPackage=expected.getPackageName().toString();expected.recycle();
+            NativeRootRoutes.Result<AccessibilityNodeInfo> route=NativeRootRoutes.read(true,true,true,
+                SystemClock::elapsedRealtime,SystemClock.elapsedRealtime()+5000,kind->{
+                    if(kind!=NativeRootRoutes.Route.STANDARD_ACTIVE)return new NativeRootRoutes.Read<>(null,false,false,false);
+                    AccessibilityNodeInfo root=a.getRootInActiveWindow();
+                    if(root==null)return new NativeRootRoutes.Read<>(null,false,false,false);
+                    boolean same=root.getWindowId()==expectedWindow&&expectedPackage.contentEquals(root.getPackageName());
+                    boolean fresh=same&&root.refresh();
+                    if(!fresh){root.recycle();return new NativeRootRoutes.Read<>(null,true,false,!same);}
+                    return new NativeRootRoutes.Read<>(root,true,true,false);
+                });
+            assertEquals(NativeRootRoutes.Route.STANDARD_ACTIVE,route.accepted);
+            assertEquals(1,route.attempted);assertNotNull(route.root);
+            AccessibilityNodeInfo actual=find(route.root,LABELS[0],0);
+            assertNotNull(actual);
+            try{assertEquals(VALUES[0],actual.getText().toString());}finally{actual.recycle();}
+            SystemClock.sleep(1500);read(a,0);
             assertEquals(FormAssistPolicy.FillAction.WRITE_DESCRIPTION,FormAssistPolicy.fillPlan(7,1,0,0,1));
             write(a,1);read(a,1);SystemClock.sleep(1500);read(a,1);
             assertEquals(FormAssistPolicy.FillAction.WRITE_COPYRIGHT,FormAssistPolicy.fillPlan(7,3,0,0,3));

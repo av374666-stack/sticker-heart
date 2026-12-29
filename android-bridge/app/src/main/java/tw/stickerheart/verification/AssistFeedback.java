@@ -221,6 +221,10 @@ final class AssistFeedback {
     synchronized void nativeRootFallbackProbe(boolean defaultOnly,boolean standardActive,long now){
         expire(now);if(active)nativeWindowRootProbe+="；單螢幕視窗備援 "+(defaultOnly?1:0)+"；常規活動根 "+(standardActive?1:0);
     }
+    synchronized void nativeRootOrderProbe(boolean postWriteOrder,int attempted,int returned,int refreshed,long now){
+        expire(now);if(active)nativeWindowRootProbe+="；寫後常規優先 "+(postWriteOrder?1:0)
+            +"；路徑嘗試 "+attempted+"／取得 "+returned+"／刷新 "+refreshed;
+    }
     synchronized void nativeRootRouteProbe(boolean normalWindow,boolean contradiction,long now){
         expire(now);if(active)nativeWindowRootProbe+="；常規視窗根備援 "+(normalWindow?1:0)+"；異窗拒絕 "+(contradiction?1:0);
     }
