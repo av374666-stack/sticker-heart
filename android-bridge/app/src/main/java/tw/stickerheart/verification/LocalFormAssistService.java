@@ -3034,6 +3034,35 @@ public final class LocalFormAssistService extends AccessibilityService {
      * require all original row identities/proofs and values to match, and
      * refresh the actual input handles before returning to the normal gate. */
     private FormAssistPolicy.NativeLiveGate reproveNativeRows(NativeRowField[] prior){
+        final int pack=pending;
+        final int requested=fillRequestedMask;
+        final int originalStage=stage;
+        final AccessibilityNodeInfo document=verifiedDocument;
+        final String address=verifiedAddress;
+        final long deadline=Math.min(expires,SystemClock.elapsedRealtime()+8000);
+        FormAssistPolicy.NativeLiveGate gate=reproveNativeRowsOnce(prior,deadline,false);
+        // A missing child in a cache-disabled snapshot is not evidence of a
+        // changed row. Discard that entire capture before trying the ordinary
+        // Android child provider. Only this one specific failure can retry.
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(Build.VERSION.SDK_INT>=33&&NativeRowCapture.retryAllowed(
+                gate==FormAssistPolicy.NativeLiveGate.EVIDENCE_MISSING_CHILD,
+                !cacheDisabledThisScan, !nativeRootContradictionThisScan,
+                document!=null&&document==verifiedDocument&&address!=null&&address.equals(verifiedAddress),
+                pending==pack&&fillRequestedMask==requested&&stage==originalStage
+                    &&smart&&!verifyOnly&&approved(this,pack)&&!state.uncertain(pack)&&!state.observed(pack),
+                SystemClock.elapsedRealtime(),deadline)){
+            try{
+                // The failed nodes are recycled in reproveNativeRowsOnce.
+                // Clear the normal cache before independently obtaining a
+                // new same-window root. Never splice the two captures.
+                if(!clearCache())return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
+            }catch(RuntimeException ignored){return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;}
+            return reproveNativeRowsOnce(prior,deadline,true);
+        }
+        return gate;
+    }
+    private FormAssistPolicy.NativeLiveGate reproveNativeRowsOnce(NativeRowField[] prior,long deadline,boolean normalCache){
         AccessibilityNodeInfo document=verifiedDocument;
         if(document==null||verifiedAddress==null)return FormAssistPolicy.NativeLiveGate.DOCUMENT;
         int window=document.getWindowId();
@@ -3042,7 +3071,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         if(viewport.isEmpty())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
         int x=viewport.centerX(),y=viewport.centerY();
         if(anchor!=null&&viewport.contains(anchor)){x=anchor.centerX();y=anchor.centerY();}
-        long deadline=Math.min(expires,SystemClock.elapsedRealtime()+8000);
+        if(SystemClock.elapsedRealtime()>=deadline)return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
         AccessibilityNodeInfo root=currentNativeRootAt(x,y,deadline);
         if(root==null)return FormAssistPolicy.NativeLiveGate.ROOT;
         ArrayList<AccessibilityNodeInfo> all=new ArrayList<>();
@@ -3055,13 +3084,26 @@ public final class LocalFormAssistService extends AccessibilityService {
             // The live root was obtained using the working foreground route.
             // Disable the cache only for the independent descendant capture,
             // not for the initial foreground-root retrieval.
-            if(Build.VERSION.SDK_INT>=33&&!cacheDisabledThisScan){
+            if(!normalCache&&Build.VERSION.SDK_INT>=33&&!cacheDisabledThisScan){
                 if(!setCacheEnabled(false))return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
                 disabledHere=true;cacheDisabledThisScan=true;
             }
             scanParents.clear();captureNodeLimit=FormAssistPolicy.MAX_FORM_NODES;
-            if(!sameNativeChromeWindow(root,window)||!root.refresh()||
-                    !collectUploadRecheck(root,all,null,window,0,deadline))
+            if(!sameNativeChromeWindow(root,window)||!root.refresh())
+                return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
+            NativeRowCapture.Result captured=NativeRowCapture.capture(root,all,scanParents,
+                FormAssistPolicy.MAX_FORM_NODES,FormAssistPolicy.MAX_DEPTH,
+                new NativeRowCapture.Access<AccessibilityNodeInfo>(){
+                    @Override public boolean current(){return SystemClock.elapsedRealtime()<deadline;}
+                    @Override public boolean inScope(AccessibilityNodeInfo n){return sameNativeChromeWindow(n,window);}
+                    @Override public int childCount(AccessibilityNodeInfo n){return n.getChildCount();}
+                    @Override public AccessibilityNodeInfo child(AccessibilityNodeInfo n,int i){
+                        return !normalCache&&Build.VERSION.SDK_INT>=33?n.getChild(i,0):n.getChild(i);
+                    }
+                });
+            if(captured==NativeRowCapture.Result.MISSING_CHILD)
+                return FormAssistPolicy.NativeLiveGate.EVIDENCE_MISSING_CHILD;
+            if(captured!=NativeRowCapture.Result.COMPLETE)
                 return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
             if(Build.VERSION.SDK_INT>=33&&disabledHere){
                 if(!setCacheEnabled(true))return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
