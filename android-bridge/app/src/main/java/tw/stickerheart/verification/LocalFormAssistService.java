@@ -232,7 +232,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private AccessibilityNodeInfo postWriteDocument;
     private String postWriteAddress;
     private int postWritePack=-1,postWriteMask;
-    private boolean postWriteInterrupted,postWriteResumeUsed;
+    private boolean postWriteInterrupted,postWriteResumeUsed,postWriteWindowRetryUsed;
     private boolean nativeRootContradictionThisScan;
     // A missing active root may select a fresh window-root retrieval route
     // for subsequent scans of the very same verified document. This stores
@@ -256,7 +256,7 @@ public final class LocalFormAssistService extends AccessibilityService {
     private void clearPostWriteScope(){
         if(postWriteDocument!=null)postWriteDocument.recycle();
         postWriteDocument=null;postWriteAddress=null;postWritePack=-1;postWriteMask=0;
-        postWriteInterrupted=false;postWriteResumeUsed=false;
+        postWriteInterrupted=false;postWriteResumeUsed=false;postWriteWindowRetryUsed=false;
     }
     private boolean postWriteScope(int pack){
         return smart&&!verifyOnly&&stage==2&&fillRequestedMask!=0&&pending==pack&&postWritePack==pack
@@ -3073,7 +3073,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         Rect anchor=nativeRowProofAnchor(prior);
         if(viewport.isEmpty())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
         int x=viewport.centerX(),y=viewport.centerY();
-        if(anchor!=null&&viewport.contains(anchor)){x=anchor.centerX();y=anchor.centerY();}
+        if(anchor!=null&&FormAssistPolicy.nativeShellAnchorAllowed(anchor.left,anchor.top,anchor.right,anchor.bottom,
+                viewport.left,viewport.top,viewport.right,viewport.bottom)){x=anchor.centerX();y=anchor.centerY();}
         if(SystemClock.elapsedRealtime()>=deadline)return FormAssistPolicy.NativeLiveGate.EVIDENCE_TREE;
         AccessibilityNodeInfo root=currentNativeRootAt(x,y,deadline);
         if(root==null)return FormAssistPolicy.NativeLiveGate.ROOT;
@@ -3265,9 +3266,9 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static final class NativeWindowRead {
         boolean proven,returned,refreshed,contradiction,normalWindow,defaultDisplayFallback;
-        boolean standardActive,alternateActive,postWriteOrder,defaultPrimary;
+        boolean standardActive,alternateActive,postWriteOrder,defaultPrimary,allDisplayList;
         int routesAttempted,routesReturned,routesRefreshed;
-        int metadataWindows,metadataMatches,metadataOtherApps,metadataOverlays;
+        int metadataWindows,metadataMatches,metadataOtherApps,metadataOverlays,metadataActiveApps;
         boolean metadataApp,metadataDisplay,metadataActive,metadataFocused,metadataPoint,metadataTopology;
         AccessibilityNodeInfo root;
     }
@@ -3310,6 +3311,9 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     /** Independent current window metadata, including competing displays. */
     private NativeWindowRead readExactNativeWindow(int window,int x,int y,boolean requestRoot,long deadline){
+        return readExactNativeWindow(window,x,y,requestRoot,deadline,false);
+    }
+    private NativeWindowRead readExactNativeWindow(int window,int x,int y,boolean requestRoot,long deadline,boolean requireAllDisplays){
         NativeWindowRead result=new NativeWindowRead();
         ArrayList<AccessibilityWindowInfo> windows=new ArrayList<>();
         try{
@@ -3323,7 +3327,7 @@ public final class LocalFormAssistService extends AccessibilityService {
                 // write, bracketing the list with independent topology checks.
                 // No nonempty conflicting list is replaced by another API.
                 boolean singleBefore=singleCurrentDefaultDisplay();
-                if(FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(result.postWriteOrder,singleBefore,
+                if(!requireAllDisplays&&FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(result.postWriteOrder,singleBefore,
                         SystemClock.elapsedRealtime(),deadline)){
                     List<AccessibilityWindowInfo> list=null;
                     try{list=getWindows();}catch(RuntimeException ignored){}
@@ -3341,10 +3345,12 @@ public final class LocalFormAssistService extends AccessibilityService {
                 if(all!=null)for(int i=0;i<all.size();i++){
                     List<AccessibilityWindowInfo> list=all.valueAt(i);if(list!=null)windows.addAll(list);
                 }
+                result.allDisplayList=!windows.isEmpty();
                 // Only an unavailable/empty all-display result may use the
                 // default-only API, and only on a proved single default display.
-                // Any nonempty conflicting list remains authoritative.
+                // An independent all-display proof may never use that fallback.
                 if(windows.isEmpty()){
+                    if(requireAllDisplays)return result;
                     boolean before=singleCurrentDefaultDisplay();
                     if(!before)return result;
                     List<AccessibilityWindowInfo> list=getWindows();
@@ -3357,7 +3363,10 @@ public final class LocalFormAssistService extends AccessibilityService {
             }else{List<AccessibilityWindowInfo> list=getWindows();if(list!=null)windows.addAll(list);}
             result.metadataWindows=windows.size();
             AccessibilityWindowInfo own=null;int matches=0,otherApps=0,overlays=0;
-            for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()==window){matches++;own=w;}
+            for(AccessibilityWindowInfo w:windows)if(w!=null){
+                if(w.getId()==window){matches++;own=w;}
+                if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&(w.isActive()||w.isFocused()))result.metadataActiveApps++;
+            }
             result.metadataMatches=matches;
             if(own==null||matches!=1)return result;
             boolean display=Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY;
@@ -3407,6 +3416,45 @@ public final class LocalFormAssistService extends AccessibilityService {
         }catch(RuntimeException ignored){result.proven=false;if(result.root!=null){result.root.recycle();result.root=null;}return result;}
         finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
     }
+    /** A complete post-write scan may have an exact document id absent from
+     * the current window list (OEM transition or stale Android metadata).
+     * Discard that failed list. Never rebind a dispatch to another window or
+     * authorize anything from it. Clear the ordinary accessibility cache once
+     * per requested mask, and require BOTH independently acquired lists to
+     * prove the original exclusive foreground before trying a new root. */
+    private NativeWindowRead recoverMissingPostWriteWindow(NativeWindowRead failed,int window,int x,int y,long deadline){
+        if(Build.VERSION.SDK_INT<33||!postWriteScope(pending)||postWriteWindowRetryUsed
+                ||!failed.defaultPrimary||failed.metadataMatches!=0||failed.metadataWindows<=0)return failed;
+        long now=SystemClock.elapsedRealtime();
+        SaleCheckpoint state=new SaleCheckpoint(this);
+        if(!FormAssistPolicy.postWriteWindowMetadataRetryAllowed(
+                postWriteScope(pending),postWriteWindowRetryUsed,failed.defaultPrimary,failed.metadataTopology,
+                failed.metadataWindows,failed.metadataMatches,failed.routesAttempted,failed.contradiction||nativeRootContradictionThisScan,
+                cacheDisabledThisScan,approved(this,pending),state.uncertain(pending)||state.observed(pending),now,deadline,expires))
+            return failed;
+        postWriteWindowRetryUsed=true;
+        boolean cleared=false,ordinary=false,all=false,proven=false;
+        NativeWindowRead fresh=failed;
+        try{
+            cleared=clearCache();
+            if(!cleared||!singleCurrentDefaultDisplay())return failed;
+            NativeWindowRead normal=readExactNativeWindow(window,x,y,false,deadline);
+            ordinary=normal.defaultPrimary&&normal.metadataTopology&&normal.proven;
+            if(!ordinary)return failed;
+            NativeWindowRead full=readExactNativeWindow(window,x,y,false,deadline,true);
+            all=full.allDisplayList&&full.proven;
+            if(!FormAssistPolicy.postWriteWindowMetadataPairAllowed(ordinary,all,singleCurrentDefaultDisplay(),
+                    postWriteScope(pending),SystemClock.elapsedRealtime(),deadline,expires))return failed;
+            // Reacquire the root only after both new window lists proved the
+            // original id. The caller still brackets it with another current
+            // exclusive-window proof and independently refreshes all rows.
+            fresh=readExactNativeWindow(window,x,y,true,deadline);
+            proven=fresh.proven&&fresh.root!=null;
+            nativeRootContradictionThisScan|=fresh.contradiction;
+            return fresh;
+        }catch(RuntimeException ignored){return failed;}
+        finally{feedback.nativeMissingWindowProbe(cleared,ordinary,all,proven,SystemClock.elapsedRealtime());}
+    }
     private AccessibilityNodeInfo currentNativeRootAt(int x,int y,long deadline){
         if(verifiedDocument==null||verifiedAddress==null||SystemClock.elapsedRealtime()>=deadline||nativeRootContradictionThisScan)return null;
         int window=verifiedDocument.getWindowId();
@@ -3426,6 +3474,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         }
         NativeWindowRead first=readExactNativeWindow(window,x,y,true,deadline);
         nativeRootContradictionThisScan|=first.contradiction;
+        first=recoverMissingPostWriteWindow(first,window,x,y,deadline);
+        nativeRootContradictionThisScan|=first.contradiction;
         AccessibilityNodeInfo candidate=first.root;
         // The first proof tried each provider at most once. A contradictory
         // result cannot be overwritten by another provider or by the next proof.
@@ -3443,7 +3493,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         feedback.nativeRootOrderProbe(first.postWriteOrder,first.routesAttempted,first.routesReturned,first.routesRefreshed,SystemClock.elapsedRealtime());
         feedback.nativeWindowMetadataProbe(first.defaultPrimary,first.defaultDisplayFallback,first.metadataTopology,
                 first.metadataWindows,first.metadataMatches,first.metadataApp,first.metadataDisplay,first.metadataActive,
-                first.metadataFocused,first.metadataPoint,first.metadataOtherApps,first.metadataOverlays,
+                first.metadataFocused,first.metadataPoint,first.metadataOtherApps,first.metadataOverlays,first.metadataActiveApps,
                 last.defaultPrimary,last.proven,SystemClock.elapsedRealtime());
         if(!second){if(candidate!=null)candidate.recycle();return null;}
         return candidate;
