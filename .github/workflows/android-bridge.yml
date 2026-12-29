@@ -79,6 +79,8 @@ jobs:
           name: android-unit-test-results
           path: android-bridge/app/build/test-results/testDebugUnitTest/TEST-*.xml
           if-no-files-found: error
+      - name: Verify bounded fresh-screen capture policy
+        run: python3 -m unittest discover -s android-bridge/ci -p 'test_verify_visible_screen.py' -v
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -92,12 +94,7 @@ jobs:
           script: |
             adb install -r android-bridge/app/build/outputs/apk/debug/app-debug.apk
             adb shell am start -W -n tw.stickerheart.verification/.MainActivity
-            adb shell pidof tw.stickerheart.verification
-            adb shell uiautomator dump /sdcard/stickerbridge.xml
-            adb pull /sdcard/stickerbridge.xml /tmp/stickerbridge.xml
-            grep -q 'LINE 官方管理頁' /tmp/stickerbridge.xml
-            grep -q '本機填表／上傳輔助' /tmp/stickerbridge.xml
-            grep -q '核准 ZIP 0/4' /tmp/stickerbridge.xml
+            python3 android-bridge/ci/verify_visible_screen.py tw.stickerheart.verification 'LINE 官方管理頁' '本機填表／上傳輔助' '核准 ZIP 0/4'
             adb shell dumpsys package tw.stickerheart.verification | grep -q 'LocalFormAssistService'
             adb shell dumpsys package tw.stickerheart.verification | grep -q 'tw.stickerheart.verification.approved'
 
