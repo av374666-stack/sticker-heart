@@ -257,9 +257,22 @@ final class FormAssistPolicy {
     static long assistDuration(boolean confirmedBatch){return (confirmedBatch?15L:5L)*60L*1000L;}
     /** Default-only window metadata is safe solely when the all-display API
      * yielded no windows and independent topology reads prove one default display. */
+    /** Post-write default window list is authoritative only on an independently
+     * confirmed single default display. The after-list and after-root topology
+     * checks plus exclusive window proof remain mandatory. */
+    static boolean nativeDefaultWindowPrimaryAllowed(boolean samePostWriteScope,boolean beforeSingleDefault,long now,long deadline){
+        return samePostWriteScope&&beforeSingleDefault&&now>=0&&now<deadline;
+    }
+    static boolean nativeShellAnchorAllowed(int l,int t,int r,int b,int vl,int vt,int vr,int vb){
+        return scopedNativeCenter(l,t,r,b,vl,vt,vr,vb);
+    }
     static boolean nativeDefaultWindowFallbackAllowed(boolean allUnavailable,boolean beforeSingleDefault,
             boolean afterSingleDefault,boolean defaultWindowsPresent,long now,long deadline){
-        return allUnavailable&&beforeSingleDefault&&afterSingleDefault&&defaultWindowsPresent&&now>=0&&now<deadline;
+        return allUnavailable&&nativeDefaultWindowListAllowed(beforeSingleDefault,afterSingleDefault,defaultWindowsPresent,now,deadline);
+    }
+    static boolean nativeDefaultWindowListAllowed(boolean beforeSingleDefault,boolean afterSingleDefault,
+            boolean defaultWindowsPresent,long now,long deadline){
+        return beforeSingleDefault&&afterSingleDefault&&defaultWindowsPresent&&now>=0&&now<deadline;
     }
     static boolean scopedNativeWindowRootAllowed(int matches,boolean application,boolean display,boolean active,
             boolean focused,boolean touchable,int otherApps,int overlays,long now,long deadline){
