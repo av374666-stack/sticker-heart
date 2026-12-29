@@ -3262,6 +3262,8 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static final class NativeWindowRead {
         boolean proven,returned,refreshed,contradiction,normalWindow,defaultDisplayFallback;
+        boolean standardActive,alternateActive,postWriteOrder;
+        int routesAttempted,routesReturned,routesRefreshed;
         AccessibilityNodeInfo root;
     }
     /** Treat provider failure as unavailable, not as a write permit. */
@@ -3337,15 +3339,34 @@ public final class LocalFormAssistService extends AccessibilityService {
             result.proven=FormAssistPolicy.scopedNativeWindowRootAllowed(matches,own.getType()==AccessibilityWindowInfo.TYPE_APPLICATION,
                 display,own.isActive(),own.isFocused(),touchablePoint(own,x,y),otherApps,overlays,SystemClock.elapsedRealtime(),deadline);
             if(!result.proven||!requestRoot)return result;
-            NativeRootRead read=queryWindowNativeRoot(own,window,true,deadline);
-            result.returned=read.returned;result.refreshed=read.refreshed;
-            result.contradiction=read.contradiction;result.root=read.root;
-            if(Build.VERSION.SDK_INT>=33&&FormAssistPolicy.nativeRootAlternateAllowed(result.proven,
-                    result.contradiction,result.root!=null,SystemClock.elapsedRealtime(),deadline)){
-                NativeRootRead alternate=queryWindowNativeRoot(own,window,false,deadline);
-                result.normalWindow=true;result.returned|=alternate.returned;result.refreshed|=alternate.refreshed;
-                result.contradiction=alternate.contradiction;result.root=alternate.root;
-            }
+            // Keep the proof of exclusive foreground, but use the same normal
+            // active provider as the complete independent scan FIRST after a
+            // dispatched write. No extra root queries or relaxed refresh gates.
+            result.postWriteOrder=postWriteScope(pending);
+            final AccessibilityWindowInfo provenWindow=own;
+            NativeRootRoutes.Result<AccessibilityNodeInfo> reads=NativeRootRoutes.read(
+                result.proven,result.postWriteOrder,Build.VERSION.SDK_INT>=33,
+                SystemClock::elapsedRealtime,deadline,route->{
+                    NativeRootRead read;
+                    switch(route){
+                        case STANDARD_ACTIVE: read=queryActiveNativeRoot(window,false,deadline,true);break;
+                        case ACTIVE_NO_PREFETCH: read=queryActiveNativeRoot(window,true,deadline,true);break;
+                        case WINDOW_NO_PREFETCH: read=queryWindowNativeRoot(provenWindow,window,true,deadline);break;
+                        case WINDOW_STANDARD: read=queryWindowNativeRoot(provenWindow,window,false,deadline);break;
+                        default: throw new IllegalStateException();
+                    }
+                    return new NativeRootRoutes.Read<>(read.root,read.returned,read.refreshed,read.contradiction);
+                });
+            result.root=reads.root;result.contradiction=reads.contradiction;
+            result.routesAttempted=reads.attempted;result.routesReturned=reads.returned;
+            result.routesRefreshed=reads.refreshed;
+            int windowsMask=(1<<NativeRootRoutes.Route.WINDOW_NO_PREFETCH.ordinal())
+                |(1<<NativeRootRoutes.Route.WINDOW_STANDARD.ordinal());
+            result.returned=(reads.returned&windowsMask)!=0;
+            result.refreshed=(reads.refreshed&windowsMask)!=0;
+            result.normalWindow=reads.attempted(NativeRootRoutes.Route.WINDOW_STANDARD);
+            result.standardActive=reads.accepted==NativeRootRoutes.Route.STANDARD_ACTIVE;
+            result.alternateActive=result.standardActive||reads.accepted==NativeRootRoutes.Route.ACTIVE_NO_PREFETCH;
             return result;
         }catch(RuntimeException ignored){result.proven=false;if(result.root!=null){result.root.recycle();result.root=null;}return result;}
         finally{for(AccessibilityWindowInfo w:windows)if(w!=null)w.recycle();}
@@ -3370,25 +3391,8 @@ public final class LocalFormAssistService extends AccessibilityService {
         NativeWindowRead first=readExactNativeWindow(window,x,y,true,deadline);
         nativeRootContradictionThisScan|=first.contradiction;
         AccessibilityNodeInfo candidate=first.root;
-        boolean alternateActive=false;
-        if(Build.VERSION.SDK_INT>=33&&FormAssistPolicy.nativeRootAlternateAllowed(first.proven,
-                nativeRootContradictionThisScan,candidate!=null,SystemClock.elapsedRealtime(),deadline)){
-            NativeRootRead alternate=queryActiveNativeRoot(window,true,deadline,true);
-            nativeRootContradictionThisScan|=alternate.contradiction;
-            candidate=alternate.root;alternateActive=candidate!=null;
-        }
-        // Window-first recovery must not get stuck permanently on Android's
-        // no-prefetch API. After independently proving the foreground window,
-        // also try the ordinary ACTIVE root API once if all prior root reads
-        // were unavailable (never if any returned a contradictory root).
-        boolean standardActive=false;
-        if(FormAssistPolicy.nativeRootAlternateAllowed(first.proven,nativeRootContradictionThisScan,
-                candidate!=null,SystemClock.elapsedRealtime(),deadline)){
-            NativeRootRead alternate=queryActiveNativeRoot(window,false,deadline,true);
-            nativeRootContradictionThisScan|=alternate.contradiction;
-            candidate=alternate.root;standardActive=candidate!=null;
-            alternateActive|=standardActive;
-        }
+        // The first proof tried each provider at most once. A contradictory
+        // result cannot be overwritten by another provider or by the next proof.
         NativeWindowRead last=candidate!=null&&!nativeRootContradictionThisScan
                 ?readExactNativeWindow(window,x,y,false,deadline):new NativeWindowRead();
         boolean second=last.proven;
@@ -3397,9 +3401,10 @@ public final class LocalFormAssistService extends AccessibilityService {
             // newly obtained root. No stale/list-only proof can grant a write.
             second=second&&singleCurrentDefaultDisplay()&&SystemClock.elapsedRealtime()<deadline;
         }
-        feedback.nativeWindowRootProbe(preferred,first.proven,first.returned,first.refreshed,alternateActive,second,SystemClock.elapsedRealtime());
+        feedback.nativeWindowRootProbe(preferred,first.proven,first.returned,first.refreshed,first.alternateActive,second,SystemClock.elapsedRealtime());
         feedback.nativeRootRouteProbe(first.normalWindow,nativeRootContradictionThisScan,SystemClock.elapsedRealtime());
-        feedback.nativeRootFallbackProbe(first.defaultDisplayFallback||last.defaultDisplayFallback,standardActive,SystemClock.elapsedRealtime());
+        feedback.nativeRootFallbackProbe(first.defaultDisplayFallback||last.defaultDisplayFallback,first.standardActive,SystemClock.elapsedRealtime());
+        feedback.nativeRootOrderProbe(first.postWriteOrder,first.routesAttempted,first.routesReturned,first.routesRefreshed,SystemClock.elapsedRealtime());
         if(!second){if(candidate!=null)candidate.recycle();return null;}
         return candidate;
     }
