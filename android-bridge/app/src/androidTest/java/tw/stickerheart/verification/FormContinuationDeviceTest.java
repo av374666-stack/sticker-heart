@@ -76,7 +76,7 @@ public final class FormContinuationDeviceTest {
     /** Real default-window metadata in the disposable Android fixture, not a
      * simulated LINE origin. Use exact window id, center, focus and overlays;
      * the same production policy must prove it before any root route. */
-    private static void proveDefaultFixtureWindow(Instrumentation inst,UiAutomation a,int window,int x,int y){
+    private static boolean proveFixtureWindow(Instrumentation inst,UiAutomation a,int window,int x,int y,boolean allDisplays){
         android.accessibilityservice.AccessibilityServiceInfo info=a.getServiceInfo();
         assertNotNull(info);
         int oldFlags=info.flags;
@@ -90,7 +90,17 @@ public final class FormContinuationDeviceTest {
                 if(!FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(true,before,SystemClock.elapsedRealtime(),deadline)){
                     diagnostic="single default before="+before;break;
                 }
-                java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=a.getWindows();
+                java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows;
+                if(allDisplays){
+                    windows=new java.util.ArrayList<>();
+                    if(android.os.Build.VERSION.SDK_INT>=30){
+                        android.util.SparseArray<java.util.List<android.view.accessibility.AccessibilityWindowInfo>> displays=a.getWindowsOnAllDisplays();
+                        if(displays!=null)for(int j=0;j<displays.size();j++){
+                            java.util.List<android.view.accessibility.AccessibilityWindowInfo> list=displays.valueAt(j);
+                            if(list!=null)windows.addAll(list);
+                        }
+                    }
+                }else windows=a.getWindows();
                 try{
                     boolean after=singleFixtureDisplay(inst);
                     if(windows==null||!FormAssistPolicy.nativeDefaultWindowListAllowed(before,after,!windows.isEmpty(),
@@ -130,7 +140,8 @@ public final class FormContinuationDeviceTest {
                 }finally{if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
                 if(!proven)SystemClock.sleep(150);
             }
-            assertTrue("real single-display default foreground window proof: "+diagnostic,proven);
+            assertTrue("real "+(allDisplays?"all-display":"default")+" foreground window proof: "+diagnostic,proven);
+            return proven;
         }finally{info.flags=oldFlags;a.setServiceInfo(info);}
     }
     @Test public void acceptedWriteSurvivesForegroundInterruptionAndIndependentReadback(){
@@ -172,7 +183,18 @@ public final class FormContinuationDeviceTest {
             final int expectedWindow=expected.getWindowId();
             final String expectedPackage=expected.getPackageName().toString();
             android.graphics.Rect fieldBounds=new android.graphics.Rect();expected.getBoundsInScreen(fieldBounds);expected.recycle();
-            proveDefaultFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY());
+            // Inject only the observed missing-id metadata result at the
+            // policy boundary. Both subsequent lists are actual Android
+            // observations of the original field/window; no substitute id.
+            long proofDeadline=SystemClock.elapsedRealtime()+30000;
+            assertTrue(FormAssistPolicy.postWriteWindowMetadataRetryAllowed(true,false,true,true,3,0,0,
+                    false,false,true,false,SystemClock.elapsedRealtime(),proofDeadline,proofDeadline));
+            assertFalse(FormAssistPolicy.postWriteWindowMetadataRetryAllowed(true,true,true,true,3,0,0,
+                    false,false,true,false,SystemClock.elapsedRealtime(),proofDeadline,proofDeadline));
+            boolean ordinary=proveFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY(),false);
+            boolean all=proveFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY(),true);
+            assertTrue(FormAssistPolicy.postWriteWindowMetadataPairAllowed(ordinary,all,singleFixtureDisplay(inst),true,
+                    SystemClock.elapsedRealtime(),proofDeadline,proofDeadline));
             read(a,0);
             NativeRootRoutes.Result<AccessibilityNodeInfo> route=NativeRootRoutes.read(true,true,true,
                 SystemClock::elapsedRealtime,SystemClock.elapsedRealtime()+5000,kind->{

@@ -278,6 +278,18 @@ final class FormAssistPolicy {
             boolean focused,boolean touchable,int otherApps,int overlays,long now,long deadline){
         return matches==1&&application&&display&&active&&focused&&touchable&&otherApps==0&&overlays==0&&now>=0&&now<deadline;
     }
+    /** A missing exact id is never a grant. Permit just one entirely fresh
+     * ordinary/all-display metadata pair, within the same dispatch and consent. */
+    static boolean postWriteWindowMetadataRetryAllowed(boolean sameScope,boolean used,boolean defaultPrimary,boolean single,
+            int count,int matches,int attempted,boolean contradiction,boolean cacheDisabled,boolean approved,boolean uncertain,
+            long now,long deadline,long expires){
+        return sameScope&&!used&&defaultPrimary&&single&&count>0&&matches==0&&attempted==0&&!contradiction&&!cacheDisabled
+                &&approved&&!uncertain&&now>=0&&now<deadline&&now<expires;
+    }
+    static boolean postWriteWindowMetadataPairAllowed(boolean ordinary,boolean all,boolean single,boolean sameScope,
+            long now,long deadline,long expires){
+        return ordinary&&all&&single&&sameScope&&now>=0&&now<deadline&&now<expires;
+    }
     static boolean nativeRootReplacementAllowed(boolean firstWindow,boolean currentWindow,boolean freshSameDocumentShell,
             boolean exclusiveForeground,long now,long deadline){
         return firstWindow&&currentWindow&&freshSameDocumentShell&&exclusiveForeground&&now>=0&&now<deadline;
