@@ -158,12 +158,12 @@ final class AssistFeedback {
     private String probe="";
     private String windowProbe="";
     private String formProbe="",uploadProbe="",uploadCaptureProbe="",treeProbe="",missingTreeProbe="";
-    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="",nativeForegroundProbe="",nativePostWriteProbe="",nativePreWriteProbe="",nativeWindowRootProbe="",nativeMissingWindowProbe="";
+    private String visualProbe="",visualGate="",copyrightProbe="",nativeLiveProbe="",nativePairProbe="",nativeDispatchProbe="",nativeShellProbe="",nativeForegroundProbe="",nativePostWriteProbe="",nativePreWriteProbe="",nativeWindowRootProbe="",nativeMissingWindowProbe="",nativePreWriteRouteProbe="";
     private long deadline;
     private boolean active;
     synchronized void start(long now,long duration) {
         if(duration<=0 || now<0 || now>Long.MAX_VALUE-duration) throw new IllegalArgumentException();
-        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";uploadCaptureProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";nativeForegroundProbe="";nativePostWriteProbe="";nativePreWriteProbe="";nativeWindowRootProbe="";nativeMissingWindowProbe="";
+        deadline=now+duration; active=true; step=Step.WAITING;lastSpecific=Step.IDLE;probe="";windowProbe="";formProbe="";uploadProbe="";uploadCaptureProbe="";treeProbe="";missingTreeProbe="";visualProbe="";visualGate="";copyrightProbe="";nativeLiveProbe="";nativePairProbe="";nativeDispatchProbe="";nativeShellProbe="";nativeForegroundProbe="";nativePostWriteProbe="";nativePreWriteProbe="";nativeWindowRootProbe="";nativeMissingWindowProbe="";nativePreWriteRouteProbe="";
     }
     synchronized void note(Step next,long now) {
         expire(now);
@@ -234,6 +234,10 @@ final class AssistFeedback {
             +"；應用 "+(app?1:0)+"/主螢幕 "+(display?1:0)+"/活動 "+(activeWindow?1:0)+"/焦點 "+(focused?1:0)
             +"/錨點 "+(point?1:0)+"；其他前景 "+otherApps+"/遮擋 "+overlays
             +"；清單活動應用 "+activeApps+"；第二清單主路 "+(secondPrimary?1:0)+"/證明 "+(secondProven?1:0);
+    }
+    synchronized void nativePreWriteRouteProbe(int phase,boolean first,boolean root,boolean last,long now){
+        expire(now);if(active)nativePreWriteRouteProbe="\n寫前異窗續接："+(phase==1?"拒絕本次；記住原文件":phase==2?"限次獨立快照":"同文件視窗優先")
+            +"；首證 "+(first?1:0)+"/新根 "+(root?1:0)+"/末證 "+(last?1:0)+"；不以異窗寫入";
     }
     synchronized void nativeMissingWindowProbe(boolean cache,boolean ordinary,boolean all,boolean root,long now){
         expire(now);if(active)nativeMissingWindowProbe="\n同文件視窗ID缺失續接：限次新讀 1；清快取 "+(cache?1:0)
@@ -393,8 +397,8 @@ final class AssistFeedback {
         Step current=snapshot(now);
         if((current==Step.WINDOW_TRANSITION||current==Step.LINE_LOGIN_WAIT||current==Step.LINE_LOGIN_NAV_WAIT||current==Step.LINE_LOGIN_REQUIRED||current==Step.LINE_LOGIN_REPEATED||current==Step.EXPIRED||current==Step.CONNECTION_LOST||current==Step.INTERRUPTED||current==Step.CANCELLED||current==Step.WINDOW_ERROR)
             &&lastSpecific!=Step.IDLE&&lastSpecific!=current)
-            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+nativeWindowRootProbe+nativeMissingWindowProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+uploadCaptureProbe+treeProbe+missingTreeProbe;
-        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+nativeWindowRootProbe+nativeMissingWindowProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+uploadCaptureProbe+treeProbe+missingTreeProbe;
+            return current.message+"\n最後具體辨識狀態："+lastSpecific.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+nativeWindowRootProbe+nativeMissingWindowProbe+nativePreWriteRouteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+uploadCaptureProbe+treeProbe+missingTreeProbe;
+        return current.message+(probe.isEmpty()?"":"\n"+probe)+nativeLiveProbe+nativeShellProbe+nativeForegroundProbe+nativePairProbe+nativeDispatchProbe+nativePostWriteProbe+nativePreWriteProbe+nativeWindowRootProbe+nativeMissingWindowProbe+nativePreWriteRouteProbe+windowProbe+formProbe+visualProbe+visualGate+copyrightProbe+uploadProbe+uploadCaptureProbe+treeProbe+missingTreeProbe;
     }
     private void expire(long now) {
         if(active && now>=deadline){active=false;step=Step.EXPIRED;}
