@@ -3265,8 +3265,10 @@ public final class LocalFormAssistService extends AccessibilityService {
     }
     private static final class NativeWindowRead {
         boolean proven,returned,refreshed,contradiction,normalWindow,defaultDisplayFallback;
-        boolean standardActive,alternateActive,postWriteOrder;
+        boolean standardActive,alternateActive,postWriteOrder,defaultPrimary;
         int routesAttempted,routesReturned,routesRefreshed;
+        int metadataWindows,metadataMatches,metadataOtherApps,metadataOverlays;
+        boolean metadataApp,metadataDisplay,metadataActive,metadataFocused,metadataPoint,metadataTopology;
         AccessibilityNodeInfo root;
     }
     /** Treat provider failure as unavailable, not as a write permit. */
@@ -3312,7 +3314,28 @@ public final class LocalFormAssistService extends AccessibilityService {
         ArrayList<AccessibilityWindowInfo> windows=new ArrayList<>();
         try{
             if(SystemClock.elapsedRealtime()>=deadline)return result;
+            // Record the same-dispatch intention even if the window metadata
+            // rejects the request before any root provider can be queried.
+            result.postWriteOrder=postWriteScope(pending);
             if(Build.VERSION.SDK_INT>=30){
+                // Android's default list is the ordinary foreground provider.
+                // On a verified single default display use it first after a
+                // write, bracketing the list with independent topology checks.
+                // No nonempty conflicting list is replaced by another API.
+                boolean singleBefore=singleCurrentDefaultDisplay();
+                if(FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(result.postWriteOrder,singleBefore,
+                        SystemClock.elapsedRealtime(),deadline)){
+                    List<AccessibilityWindowInfo> list=null;
+                    try{list=getWindows();}catch(RuntimeException ignored){}
+                    if(list!=null)windows.addAll(list);
+                    if(!windows.isEmpty()){
+                        result.defaultPrimary=true;result.metadataWindows=windows.size();
+                        result.metadataTopology=singleCurrentDefaultDisplay();
+                        if(!FormAssistPolicy.nativeDefaultWindowListAllowed(singleBefore,
+                                result.metadataTopology,true,SystemClock.elapsedRealtime(),deadline))return result;
+                    }
+                }
+                if(windows.isEmpty()){
                 android.util.SparseArray<List<AccessibilityWindowInfo>> all=null;
                 try{all=getWindowsOnAllDisplays();}catch(RuntimeException ignored){}
                 if(all!=null)for(int i=0;i<all.size();i++){
@@ -3328,24 +3351,34 @@ public final class LocalFormAssistService extends AccessibilityService {
                     if(list!=null)windows.addAll(list);
                     if(!FormAssistPolicy.nativeDefaultWindowFallbackAllowed(true,before,
                             singleCurrentDefaultDisplay(),!windows.isEmpty(),SystemClock.elapsedRealtime(),deadline))return result;
-                    result.defaultDisplayFallback=true;
+                    result.defaultDisplayFallback=true;result.metadataTopology=true;
+                }
                 }
             }else{List<AccessibilityWindowInfo> list=getWindows();if(list!=null)windows.addAll(list);}
+            result.metadataWindows=windows.size();
             AccessibilityWindowInfo own=null;int matches=0,otherApps=0,overlays=0;
             for(AccessibilityWindowInfo w:windows)if(w!=null&&w.getId()==window){matches++;own=w;}
+            result.metadataMatches=matches;
             if(own==null||matches!=1)return result;
             boolean display=Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY;
             for(AccessibilityWindowInfo w:windows)if(w!=null&&w!=own){
                 if(w.getType()==AccessibilityWindowInfo.TYPE_APPLICATION&&(w.isActive()||w.isFocused()))otherApps++;
                 if((Build.VERSION.SDK_INT<30||w.getDisplayId()==own.getDisplayId())&&w.getLayer()>=own.getLayer()&&touchablePoint(w,x,y))overlays++;
             }
-            result.proven=FormAssistPolicy.scopedNativeWindowRootAllowed(matches,own.getType()==AccessibilityWindowInfo.TYPE_APPLICATION,
-                display,own.isActive(),own.isFocused(),touchablePoint(own,x,y),otherApps,overlays,SystemClock.elapsedRealtime(),deadline);
+            result.metadataApp=own.getType()==AccessibilityWindowInfo.TYPE_APPLICATION;
+            result.metadataDisplay=display;result.metadataActive=own.isActive();result.metadataFocused=own.isFocused();
+            result.metadataPoint=touchablePoint(own,x,y);result.metadataOtherApps=otherApps;result.metadataOverlays=overlays;
+            // Recheck topology after inspecting the returned list as well.
+            if(result.defaultPrimary||result.defaultDisplayFallback){
+                result.metadataTopology=singleCurrentDefaultDisplay();
+                if(!result.metadataTopology)return result;
+            }
+            result.proven=FormAssistPolicy.scopedNativeWindowRootAllowed(matches,result.metadataApp,
+                display,result.metadataActive,result.metadataFocused,result.metadataPoint,otherApps,overlays,SystemClock.elapsedRealtime(),deadline);
             if(!result.proven||!requestRoot)return result;
             // Keep the proof of exclusive foreground, but use the same normal
             // active provider as the complete independent scan FIRST after a
             // dispatched write. No extra root queries or relaxed refresh gates.
-            result.postWriteOrder=postWriteScope(pending);
             final AccessibilityWindowInfo provenWindow=own;
             NativeRootRoutes.Result<AccessibilityNodeInfo> reads=NativeRootRoutes.read(
                 result.proven,result.postWriteOrder,Build.VERSION.SDK_INT>=33,
@@ -3399,7 +3432,7 @@ public final class LocalFormAssistService extends AccessibilityService {
         NativeWindowRead last=candidate!=null&&!nativeRootContradictionThisScan
                 ?readExactNativeWindow(window,x,y,false,deadline):new NativeWindowRead();
         boolean second=last.proven;
-        if(first.defaultDisplayFallback||last.defaultDisplayFallback){
+        if(first.defaultDisplayFallback||last.defaultDisplayFallback||first.defaultPrimary||last.defaultPrimary){
             // Reaffirm the display topology immediately before accepting the
             // newly obtained root. No stale/list-only proof can grant a write.
             second=second&&singleCurrentDefaultDisplay()&&SystemClock.elapsedRealtime()<deadline;
@@ -3408,6 +3441,10 @@ public final class LocalFormAssistService extends AccessibilityService {
         feedback.nativeRootRouteProbe(first.normalWindow,nativeRootContradictionThisScan,SystemClock.elapsedRealtime());
         feedback.nativeRootFallbackProbe(first.defaultDisplayFallback||last.defaultDisplayFallback,first.standardActive,SystemClock.elapsedRealtime());
         feedback.nativeRootOrderProbe(first.postWriteOrder,first.routesAttempted,first.routesReturned,first.routesRefreshed,SystemClock.elapsedRealtime());
+        feedback.nativeWindowMetadataProbe(first.defaultPrimary,first.defaultDisplayFallback,first.metadataTopology,
+                first.metadataWindows,first.metadataMatches,first.metadataApp,first.metadataDisplay,first.metadataActive,
+                first.metadataFocused,first.metadataPoint,first.metadataOtherApps,first.metadataOverlays,
+                last.defaultPrimary,last.proven,SystemClock.elapsedRealtime());
         if(!second){if(candidate!=null)candidate.recycle();return null;}
         return candidate;
     }
@@ -3433,7 +3470,13 @@ public final class LocalFormAssistService extends AccessibilityService {
         try{
             if(snapshotBounds.isEmpty())return FormAssistPolicy.NativeLiveGate.DOCUMENT;
             int x=snapshotBounds.centerX(),y=snapshotBounds.centerY();
-            if(anchor!=null&&!anchor.isEmpty()&&snapshotBounds.contains(anchor)){x=anchor.centerX();y=anchor.centerY();}
+            // Only the exact visible field center is required to be inside the
+            // document. A partially clipped desktop-form input is not a reason
+            // to replace that proved center with the unrelated WebView center.
+            if(anchor!=null&&FormAssistPolicy.nativeShellAnchorAllowed(anchor.left,anchor.top,anchor.right,anchor.bottom,
+                    snapshotBounds.left,snapshotBounds.top,snapshotBounds.right,snapshotBounds.bottom)){
+                x=anchor.centerX();y=anchor.centerY();
+            }
             root=currentNativeRootAt(x,y,deadline);
             firstPresent=root!=null;
             firstChrome=firstPresent&&FormAssistPolicy.CHROME.equals(value(root.getPackageName()));

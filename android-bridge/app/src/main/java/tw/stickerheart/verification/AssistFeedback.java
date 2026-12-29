@@ -226,6 +226,15 @@ final class AssistFeedback {
         expire(now);if(active)nativeWindowRootProbe+="；寫後常規優先 "+(postWriteOrder?1:0)
             +"；路徑嘗試 "+attempted+"／取得 "+returned+"／刷新 "+refreshed;
     }
+    synchronized void nativeWindowMetadataProbe(boolean primary,boolean fallback,boolean topology,int windows,int matches,
+            boolean app,boolean display,boolean activeWindow,boolean focused,boolean point,int otherApps,int overlays,
+            boolean secondPrimary,boolean secondProven,long now){
+        expire(now);if(active)nativeWindowRootProbe+="；視窗清單主路 "+(primary?1:0)+"；備援 "+(fallback?1:0)
+            +"；單螢幕重證 "+(topology?1:0)+"；清單 "+windows+"/相符 "+matches
+            +"；應用 "+(app?1:0)+"/主螢幕 "+(display?1:0)+"/活動 "+(activeWindow?1:0)+"/焦點 "+(focused?1:0)
+            +"/錨點 "+(point?1:0)+"；其他前景 "+otherApps+"/遮擋 "+overlays
+            +"；第二清單主路 "+(secondPrimary?1:0)+"/證明 "+(secondProven?1:0);
+    }
     synchronized void nativeRootRouteProbe(boolean normalWindow,boolean contradiction,long now){
         expire(now);if(active)nativeWindowRootProbe+="；常規視窗根備援 "+(normalWindow?1:0)+"；異窗拒絕 "+(contradiction?1:0);
     }

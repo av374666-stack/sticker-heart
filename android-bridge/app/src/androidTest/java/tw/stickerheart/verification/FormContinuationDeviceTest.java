@@ -66,6 +66,64 @@ public final class FormContinuationDeviceTest {
         AccessibilityNodeInfo fresh=await(a,LABELS[field],"");
         try{assertTrue(fresh.isEditable());}finally{fresh.recycle();}
     }
+    private static boolean singleFixtureDisplay(Instrumentation inst){
+        android.hardware.display.DisplayManager manager=(android.hardware.display.DisplayManager)inst.getTargetContext()
+                .getSystemService(android.content.Context.DISPLAY_SERVICE);
+        android.view.Display[] displays=manager==null?null:manager.getDisplays();
+        return displays!=null&&displays.length==1&&displays[0]!=null&&displays[0].isValid()
+                &&displays[0].getDisplayId()==android.view.Display.DEFAULT_DISPLAY;
+    }
+    /** Real default-window metadata in the disposable Android fixture, not a
+     * simulated LINE origin. Use exact window id, center, focus and overlays;
+     * the same production policy must prove it before any root route. */
+    private static void proveDefaultFixtureWindow(Instrumentation inst,UiAutomation a,int window,int x,int y){
+        android.accessibilityservice.AccessibilityServiceInfo info=a.getServiceInfo();
+        assertNotNull(info);
+        int oldFlags=info.flags;
+        info.flags|=android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+        a.setServiceInfo(info);
+        try{
+            long deadline=SystemClock.elapsedRealtime()+12000;
+            boolean proven=false;
+            while(!proven&&SystemClock.elapsedRealtime()<deadline){
+                boolean before=singleFixtureDisplay(inst);
+                if(!FormAssistPolicy.nativeDefaultWindowPrimaryAllowed(true,before,SystemClock.elapsedRealtime(),deadline))break;
+                java.util.List<android.view.accessibility.AccessibilityWindowInfo> windows=a.getWindows();
+                try{
+                    boolean after=singleFixtureDisplay(inst);
+                    if(windows==null||!FormAssistPolicy.nativeDefaultWindowListAllowed(before,after,!windows.isEmpty(),
+                            SystemClock.elapsedRealtime(),deadline)){SystemClock.sleep(150);continue;}
+                    android.view.accessibility.AccessibilityWindowInfo own=null;
+                    int matches=0,other=0,overlay=0;
+                    for(android.view.accessibility.AccessibilityWindowInfo w:windows)
+                        if(w.getId()==window){matches++;own=w;}
+                    if(own!=null&&matches==1){
+                        android.graphics.Rect bounds=new android.graphics.Rect();own.getBoundsInScreen(bounds);
+                        boolean point=bounds.contains(x,y);
+                        if(android.os.Build.VERSION.SDK_INT>=30){
+                            android.graphics.Region region=new android.graphics.Region();own.getRegionInScreen(region);point=region.contains(x,y);
+                        }
+                        for(android.view.accessibility.AccessibilityWindowInfo w:windows)if(w!=own){
+                            if(w.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION&&(w.isActive()||w.isFocused()))other++;
+                            android.graphics.Rect b=new android.graphics.Rect();w.getBoundsInScreen(b);
+                            boolean covers=b.contains(x,y);
+                            if(android.os.Build.VERSION.SDK_INT>=30){
+                                android.graphics.Region region=new android.graphics.Region();w.getRegionInScreen(region);covers=region.contains(x,y);
+                            }
+                            if(w.getLayer()>=own.getLayer()&&covers)overlay++;
+                        }
+                        proven=FormAssistPolicy.scopedNativeWindowRootAllowed(matches,
+                                own.getType()==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION,
+                                android.os.Build.VERSION.SDK_INT<30||own.getDisplayId()==android.view.Display.DEFAULT_DISPLAY,
+                                own.isActive(),own.isFocused(),point,other,overlay,SystemClock.elapsedRealtime(),deadline)
+                                &&singleFixtureDisplay(inst);
+                    }
+                }finally{if(windows!=null)for(android.view.accessibility.AccessibilityWindowInfo w:windows)w.recycle();}
+                if(!proven)SystemClock.sleep(150);
+            }
+            assertTrue("real single-display default foreground window proof",proven);
+        }finally{info.flags=oldFlags;a.setServiceInfo(info);}
+    }
     @Test public void acceptedWriteSurvivesForegroundInterruptionAndIndependentReadback(){
         Instrumentation inst=InstrumentationRegistry.getInstrumentation();UiAutomation a=inst.getUiAutomation();
         Intent start=new Intent(inst.getTargetContext(),MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK);
@@ -97,7 +155,10 @@ public final class FormContinuationDeviceTest {
             // ordinary active provider must supply a newly refreshed root.
             AccessibilityNodeInfo expected=await(a,LABELS[0],VALUES[0]);
             final int expectedWindow=expected.getWindowId();
-            final String expectedPackage=expected.getPackageName().toString();expected.recycle();
+            final String expectedPackage=expected.getPackageName().toString();
+            android.graphics.Rect fieldBounds=new android.graphics.Rect();expected.getBoundsInScreen(fieldBounds);expected.recycle();
+            proveDefaultFixtureWindow(inst,a,expectedWindow,fieldBounds.centerX(),fieldBounds.centerY());
+            read(a,0);
             NativeRootRoutes.Result<AccessibilityNodeInfo> route=NativeRootRoutes.read(true,true,true,
                 SystemClock::elapsedRealtime,SystemClock.elapsedRealtime()+5000,kind->{
                     if(kind!=NativeRootRoutes.Route.STANDARD_ACTIVE)return new NativeRootRoutes.Read<>(null,false,false,false);
