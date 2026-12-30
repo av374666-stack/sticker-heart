@@ -80,7 +80,7 @@ adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeDictat
 grep -q 'OK (2 tests)' "$D/creative-dictation.txt"
 # Real rasterized transparent/dpi PNGs, static ZIP contents, digest and native preview UI.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeStaticPackDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-static-pack.txt"
-grep -q 'OK (3 tests)' "$D/creative-static-pack.txt"
+grep -q 'OK (5 tests)' "$D/creative-static-pack.txt"
 adb shell dumpsys package tw.stickerheart.verification.stable > "$D/package1.txt"
 grep -q "versionCode=$((V+1))" "$D/package1.txt"
 adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "$D/legacy-marker.txt"

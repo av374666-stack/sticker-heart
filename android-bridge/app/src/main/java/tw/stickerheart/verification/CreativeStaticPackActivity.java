@@ -16,12 +16,17 @@ public final class CreativeStaticPackActivity extends Activity {
     static final String ASSET_NAME="visualSource",DRAFT="captionDraft";
     private static final int EXPORT=84,BG=0xff101014,TEXT=0xfffff0df;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
-    private TextView status;
+    private TextView status,draftStatus,sourceHint;
     private EditText captions;
-    private Button render,export;
+    private Button render,export,saveDraft,resumeDraft;
     private LinearLayout gallery;
     private File folder;
     private CreativeAssetStore store;
+    private CreativeStaticDraftStore draftStore;
+    private String draftId;
+    private boolean draftDirty,draftSaved,restoringDraft;
+    private final android.os.Handler draftHandler=new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable delayedSave=()->persistDraft(false);
     private String source,previewName,previewText,previewPlan,exportName;
     private final Map<String,String> overrides=new HashMap<>();
     private int previewCount,exportCount;
@@ -31,10 +36,12 @@ public final class CreativeStaticPackActivity extends Activity {
         super.onCreate(state);
         folder=new File(getCacheDir(),"creative-static-preview-v1");
         store=new CreativeAssetStore(new File(getNoBackupFilesDir(),"creative-case-assets-v1"));
-        source=getIntent().getStringExtra(ASSET_NAME);
+        draftStore=new CreativeStaticDraftStore(new File(getNoBackupFilesDir(),"creative-static-drafts-v1"));
+        source=getIntent().getStringExtra(ASSET_NAME);draftId=UUID.randomUUID().toString();
         String initial=getIntent().getStringExtra(DRAFT);
         if(initial==null||initial.length()>CreativeStaticPack.MAX_INPUT)initial="";
         if(state!=null){
+            String recoveredId=state.getString("draftId");if(CreativeStaticDraftCodec.validId(recoveredId)){draftId=recoveredId;draftSaved=state.getBoolean("draftSaved");draftDirty=state.getBoolean("draftDirty");source=state.getString("defaultSource",source);}
             initial=state.getString("captions",initial);previewName=state.getString("previewName");previewText=state.getString("previewText");
             previewCount=state.getInt("previewCount");previewPlan=state.getString("previewPlan");exportName=state.getString("exportName");exportCount=state.getInt("exportCount");awaiting=state.getBoolean("awaiting");
             Bundle saved=state.getBundle("overrides");if(saved!=null&&saved.size()<=40)for(String key:saved.keySet()){
@@ -47,25 +54,29 @@ public final class CreativeStaticPackActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(body);
         scroll.setOnApplyWindowInsetsListener((v,i)->{body.setPadding(pad+i.getSystemWindowInsetLeft(),pad+i.getSystemWindowInsetTop(),pad+i.getSystemWindowInsetRight(),pad+i.getSystemWindowInsetBottom());return i;});
         TextView title=label("製作靜態貼圖草稿",28);title.setTextColor(0xffe7bf82);body.addView(title);
-        body.addView(label(source==null?"純文字貼圖｜每行一款，8／16／24／32／40 款、每款最多24字、不可重複。":
-            "選取的原始圖片／手寫筆跡搭配文字｜每行一款，8／16／24／32／40 款、每款最多24字。照片不會自動去背。",20));
+        sourceHint=label(hint(),20);body.addView(sourceHint);
         captions=new EditText(this);captions.setTextColor(TEXT);captions.setHintTextColor(0xffd2c3cd);captions.setTextSize(22);
         captions.setHint("每行輸入自己創作的一句文字");captions.setMinLines(6);captions.setGravity(android.view.Gravity.TOP);
         captions.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         captions.setFilters(new InputFilter[]{(s,b,e,d,ds,de)->{
             if(d.length()-(de-ds)+(e-b)>CreativeStaticPack.MAX_INPUT){if(status!=null)status.setText("文字超限，保留既有內容");return d.subSequence(ds,de);}return null;
         }});captions.setText(initial);body.addView(captions);
+        saveDraft=button("保存本機創作草稿");resumeDraft=button("續接已存草稿");body.addView(saveDraft);body.addView(resumeDraft);
+        draftStatus=label(draftSaved?"已續接本機草稿":"文字及單張素材變更後自動保存，最多24份；不會刪除舊草稿。",18);body.addView(draftStatus);
         render=button("產生貼圖並預覽");export=button("另存已檢查 ZIP");body.addView(render);body.addView(export);
         status=label("尚未產生貼圖。僅限您有權使用的素材；不是 AI 自動繪圖或官方審核。",20);body.addView(status);
         gallery=new LinearLayout(this);gallery.setOrientation(LinearLayout.VERTICAL);body.addView(gallery);setContentView(scroll);
         captions.addTextChangedListener(new TextWatcher(){
             public void beforeTextChanged(CharSequence s,int st,int c,int a){}
             public void onTextChanged(CharSequence s,int st,int b,int c){
+                if(!restoringDraft)markDraftDirty();
                 if(!s.toString().equals(previewText)){invalidatePreview();status.setText("文字已變更，請重新產生及預覽");}
                 controls();
             }
             public void afterTextChanged(Editable e){}
         });
+        saveDraft.setOnClickListener(v->{if(resumed&&!busy&&!awaiting)persistDraft(true);});
+        resumeDraft.setOnClickListener(v->showDrafts());
         render.setOnClickListener(v->generate());
         export.setOnClickListener(v->{
             if(!eligible())return;
@@ -75,6 +86,59 @@ public final class CreativeStaticPackActivity extends Activity {
         });
         controls();
         if(!awaiting&&previewName!=null&&initial.equals(previewText)&&planMatches())restorePreview();
+    }
+    private String hint(){return source==null||source.isEmpty()?"純文字貼圖｜每行一款，8／16／24／32／40 款、每款最多24字、不可重複。":
+        "選取的原始圖片／手寫筆跡搭配文字｜每行一款，8／16／24／32／40 款、每款最多24字。照片不會自動去背。";}
+    private void markDraftDirty(){
+        draftDirty=true;draftHandler.removeCallbacks(delayedSave);
+        if(draftStatus!=null)draftStatus.setText("正在保存文字與單張素材…");
+        draftHandler.postDelayed(delayedSave,400);
+    }
+    private boolean persistDraft(boolean explicit){
+        draftHandler.removeCallbacks(delayedSave);
+        if(closed||captions==null)return false;
+        if(!draftDirty&&!explicit)return true;
+        try{
+            CreativeStaticDraftCodec.Snapshot snapshot=new CreativeStaticDraftCodec.Snapshot(draftId,captions.getText().toString(),source,overrides,System.currentTimeMillis());
+            draftStore.save(snapshot);draftDirty=false;draftSaved=true;
+            draftStatus.setText("本機草稿已保存並讀回核對；可退出後續接，不含上傳或送審。");return true;
+        }catch(IOException|RuntimeException e){
+            draftDirty=true;draftStatus.setText("草稿未能保存；原有記錄保留。請勿直接切換草稿；可重試保存。");return false;
+        }
+    }
+    private void showDrafts(){
+        if(!resumed||busy||awaiting||!persistDraft(false))return;
+        busy=true;controls();
+        worker.execute(()->{
+            try{
+                CreativeStaticDraftStore.Catalog catalog=draftStore.catalog();
+                runOnUiThread(()->{
+                    if(closed)return;busy=false;controls();if(!resumed)return;
+                    if(catalog.drafts.isEmpty()){draftStatus.setText(catalog.unreadable>0?"有無法核對的舊草稿；原檔保留。":"尚未保存本機創作草稿");return;}
+                    List<String> labels=new ArrayList<>();
+                    for(CreativeStaticDraftCodec.Snapshot s:catalog.drafts){
+                        String first=s.text.trim().replaceAll("[\\r\\n]+"," ");
+                        if(first.length()>36)first=first.substring(0,36)+"…";
+                        labels.add((first.isEmpty()?"未命名草稿":first)+"｜"+new java.text.SimpleDateFormat("MM/dd HH:mm",Locale.TAIWAN).format(new Date(s.updated)));
+                    }
+                    AlertDialog.Builder builder=new AlertDialog.Builder(this).setTitle(catalog.unreadable>0?"續接草稿（部分舊檔無法核對，已保留）":"選擇要續接的本機草稿")
+                        .setItems(labels.toArray(new String[0]),(d,i)->resumeSavedDraft(catalog.drafts.get(i).id)).setNegativeButton("取消",null);
+                    builder.show();
+                });
+            }catch(IOException|RuntimeException e){runOnUiThread(()->{if(!closed){busy=false;draftStatus.setText("無法讀取私密草稿清單；既有資料保留");controls();}});}
+        });
+    }
+    // Shared by the actual resume selection and the Android instrumentation test.
+    void resumeSavedDraft(String id){
+        if(!resumed||busy||awaiting||!persistDraft(false))return;
+        try{
+            CreativeStaticDraftCodec.Snapshot snapshot=draftStore.read(id);
+            restoringDraft=true;invalidatePreview();draftId=snapshot.id;source=snapshot.source;overrides.clear();overrides.putAll(snapshot.overrides);
+            captions.setText(snapshot.text);sourceHint.setText(hint());draftDirty=false;draftSaved=true;
+            draftStatus.setText("已續接本機草稿；請重新產生並核對預覽後另存。");
+            status.setText("先前草稿文字與每張素材已恢復，未自動使用舊ZIP。");
+        }catch(IOException|RuntimeException e){draftStatus.setText("無法核對指定草稿；此刻編輯內容保留");}
+        finally{restoringDraft=false;controls();}
     }
     private TextView label(String s,int size){TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(TEXT);t.setPadding(0,12,0,12);return t;}
     private Button button(String s){Button b=new Button(this);b.setText(s);b.setTextSize(24);b.setTextColor(TEXT);
@@ -87,6 +151,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private void invalidatePreview(){previewName=null;previewText=null;previewPlan=null;previewCount=0;clearGallery();}
     private void controls(){
         render.setEnabled(resumed&&!busy&&!awaiting);export.setEnabled(eligible());captions.setEnabled(!busy&&!awaiting);
+        saveDraft.setEnabled(resumed&&!busy&&!awaiting);resumeDraft.setEnabled(resumed&&!busy&&!awaiting);
     }
     private Bitmap loadSource(String name)throws IOException{
         if(name==null||name.isEmpty())return null;
@@ -107,7 +172,7 @@ public final class CreativeStaticPackActivity extends Activity {
         final List<String> names;final String key;
         try{names=CreativeStaticPackPlan.resolve(labels,source,overrides);key=CreativeStaticPackPlan.identity(labels,names);}
         catch(IllegalArgumentException e){status.setText("圖像來源無法核對，保留既有素材");return;}
-        overrides.keySet().retainAll(labels);invalidatePreview();busy=true;controls();status.setText("本機製作每張 PNG、ZIP 與完整規格檢查…");
+        overrides.keySet().retainAll(labels);draftDirty=true;persistDraft(false);invalidatePreview();busy=true;controls();status.setText("本機製作每張 PNG、ZIP 與完整規格檢查…");
         worker.execute(()->{
             final Bitmap[] loaded={null};final String[] previous={null};
             try{
@@ -193,7 +258,7 @@ public final class CreativeStaticPackActivity extends Activity {
             StringBuilder text=new StringBuilder();for(String s:updated){if(text.length()>0)text.append('\n');text.append(s);}
             try{if(!CreativeStaticPack.captions(text.toString()).equals(updated))throw new IllegalArgumentException();}
             catch(IllegalArgumentException e){warning.setText("文字不得空白、重複、超過24字或使用多行；原預覽保留");return;}
-            overrides.remove(labels.get(index));overrides.put(replacement,ids.get(choice));overrides.keySet().retainAll(updated);
+            overrides.remove(labels.get(index));overrides.put(replacement,ids.get(choice));overrides.keySet().retainAll(updated);markDraftDirty();
             invalidatePreview();captions.setText(text.toString());dialog.dismiss();controls();generate();
         }));dialog.show();
     }
@@ -233,13 +298,15 @@ public final class CreativeStaticPackActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();resumed=true;controls();}
-    @Override protected void onPause(){resumed=false;controls();super.onPause();}
+    @Override protected void onPause(){persistDraft(false);resumed=false;controls();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle out){
-        super.onSaveInstanceState(out);out.putString("captions",captions.getText().toString());out.putString("previewName",previewName);
+        super.onSaveInstanceState(out);out.putString("draftId",draftId);out.putBoolean("draftDirty",draftDirty);out.putBoolean("draftSaved",draftSaved);out.putString("defaultSource",source);out.putString("captions",captions.getText().toString());out.putString("previewName",previewName);
         out.putString("previewText",previewText);out.putString("previewPlan",previewPlan);Bundle saved=new Bundle();for(Map.Entry<String,String> e:overrides.entrySet())saved.putString(e.getKey(),e.getValue());out.putBundle("overrides",saved);out.putInt("previewCount",previewCount);out.putString("exportName",exportName);out.putInt("exportCount",exportCount);out.putBoolean("awaiting",awaiting);
     }
     @Override public void onBackPressed(){
-        if(busy||awaiting){status.setText("正在處理 ZIP，請等候；原始素材保留");return;}finish();
+        if(busy||awaiting){status.setText("正在處理 ZIP，請等候；原始素材保留");return;}
+        if(persistDraft(false)){finish();return;}
+        new AlertDialog.Builder(this).setTitle("本次草稿未保存").setMessage("先前保存的草稿與原始素材仍保留。離開會失去本次未保存編輯。").setNegativeButton("繼續編輯",null).setPositiveButton("仍要返回",(d,w)->finish()).show();
     }
-    @Override protected void onDestroy(){closed=true;clearGallery();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);clearGallery();worker.shutdown();super.onDestroy();}
 }
