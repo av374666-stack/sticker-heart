@@ -78,9 +78,9 @@ grep -q 'OK (2 tests)' "$D/creative-photo.txt"
 # Installed-only dictation policy and actual Android UI; no simulated speech success or remote fallback.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeDictationDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-dictation.txt"
 grep -q 'OK (2 tests)' "$D/creative-dictation.txt"
-# Real rasterized transparent/dpi PNGs, static ZIP contents, digest and native preview UI.
+# Real rasterized PNGs and APNG motion, ZIP contents, digest and native preview UI.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeStaticPackDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-static-pack.txt"
-grep -q 'OK (6 tests)' "$D/creative-static-pack.txt"
+grep -q 'OK (7 tests)' "$D/creative-static-pack.txt"
 adb shell dumpsys package tw.stickerheart.verification.stable > "$D/package1.txt"
 grep -q "versionCode=$((V+1))" "$D/package1.txt"
 adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "$D/legacy-marker.txt"
@@ -92,3 +92,4 @@ adb uninstall tw.stickerheart.localsigner.rescue
 adb install deliver/StickerBridge_Secure_Updater_bootstrap.apk
 adb shell am start -W -n tw.stickerheart.localsigner.rescue/tw.stickerheart.localsigner.MainActivity
 python3 android-bridge/ci/verify_visible_screen.py tw.stickerheart.localsigner.rescue '建立固定簽章'
+

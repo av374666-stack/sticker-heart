@@ -18,7 +18,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private TextView status,draftStatus,sourceHint;
     private EditText captions;
-    private Button render,export,saveDraft,resumeDraft,prepareSale,revokeSale;
+    private Button render,export,saveDraft,resumeDraft,prepareSale,revokeSale,animated;
     private LinearLayout gallery;
     private AlertDialog sourceDialog;
     private File folder;
@@ -65,6 +65,7 @@ public final class CreativeStaticPackActivity extends Activity {
         saveDraft=button("保存本機創作草稿");resumeDraft=button("續接已存草稿");body.addView(saveDraft);body.addView(resumeDraft);
         draftStatus=label(draftSaved?"已續接本機草稿":"文字及單張素材變更後自動保存，最多24份；不會刪除舊草稿。",18);body.addView(draftStatus);
          render=button("產生貼圖並預覽");export=button("另存已檢查 ZIP");body.addView(render);body.addView(export);
+        animated=button("製作動態貼圖草稿");body.addView(animated);
         prepareSale=button("準備新創作販售");revokeSale=button("撤回新創作交接");body.addView(prepareSale);body.addView(revokeSale);
         status=label("尚未產生貼圖。僅限您有權使用的素材；不是 AI 自動繪圖或官方審核。",20);body.addView(status);
         gallery=new LinearLayout(this);gallery.setOrientation(LinearLayout.VERTICAL);body.addView(gallery);setContentView(scroll);
@@ -85,6 +86,11 @@ public final class CreativeStaticPackActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("確認素材使用權")
                 .setMessage("確認這些文字及圖像是自己創作或已取得必要授權。另存的是靜態貼圖 ZIP 草稿，不會上傳、送審或開始販售。")
                 .setNegativeButton("取消",null).setPositiveButton("確認另存",(d,w)->chooseDestination()).show();
+        });
+        animated.setOnClickListener(v->{
+            if(!eligible()||!CreativeAnimatedPack.supported(previewCount))return;
+            startActivity(new Intent(this,CreativeAnimatedPackActivity.class)
+                .putExtra(CreativeAnimatedPackActivity.SOURCE,previewName).putExtra(CreativeAnimatedPackActivity.COUNT,previewCount));
         });
         prepareSale.setOnClickListener(v->confirmCreativeSale());
         revokeSale.setOnClickListener(v->{
@@ -160,6 +166,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private void controls(){
         render.setEnabled(resumed&&!busy&&!awaiting);export.setEnabled(eligible());captions.setEnabled(!busy&&!awaiting);
         saveDraft.setEnabled(resumed&&!busy&&!awaiting);resumeDraft.setEnabled(resumed&&!busy&&!awaiting);
+        animated.setEnabled(eligible()&&CreativeAnimatedPack.supported(previewCount));
         prepareSale.setEnabled(eligible());revokeSale.setEnabled(resumed&&!busy&&!awaiting&&CreativeDraftZipProvider.activeFiles(this,System.currentTimeMillis()).length>0);
     }
     private Bitmap loadSource(String name)throws IOException{
@@ -372,3 +379,4 @@ public final class CreativeStaticPackActivity extends Activity {
     }
     @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);if(sourceDialog!=null)sourceDialog.dismiss();clearGallery();worker.shutdown();super.onDestroy();}
 }
+
