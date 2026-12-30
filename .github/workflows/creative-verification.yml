@@ -270,6 +270,9 @@ jobs:
               browser.close()
           PY
 
+      - name: Verify five-modal private case, provenance and plan invalidation
+        run: python tools/test_multimodal_case.py
+
       - name: Verify real local multi-track audio export and reject invalid output
         run: python tools/test_local_audio_mix.py
 
