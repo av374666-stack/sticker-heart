@@ -46,6 +46,9 @@ public class StableUpgradeTest {
         byte[] wav=CreativeAssetDeviceTest.wavFixture();
         CreativeAssetStore.Asset sound=creative.importOriginal(CreativeAssetStore.Kind.AUDIO,new java.io.ByteArrayInputStream(wav),CreativeMedia::validateAudio);
         assertArrayEquals(wav,CreativeAssetDeviceTest.read(creative,sound));
+        byte[] ink=CreativeInkDeviceTest.fixture();
+        CreativeAssetStore.Asset pen=creative.importOriginal(CreativeAssetStore.Kind.INK,new java.io.ByteArrayInputStream(ink),CreativeInkDocument::validateFile);
+        assertArrayEquals(ink,CreativeAssetDeviceTest.read(creative,pen));
         // Full-count screen evidence must preserve the upload ambiguity bit,
         // survive the same-signature update, and never act as a review receipt.
         SaleCheckpoint checkpoint=new SaleCheckpoint(c);
@@ -85,9 +88,13 @@ public class StableUpgradeTest {
             assertArrayEquals(expectedBytes,got);
         }
         CreativeAssetStore creative=new CreativeAssetStore(new File(c.getNoBackupFilesDir(),"ci-creative-upgrade"));
-        assertEquals(1,creative.list().size());CreativeAssetStore.Asset sound=creative.list().get(0);
-        assertArrayEquals(CreativeAssetDeviceTest.wavFixture(),CreativeAssetDeviceTest.read(creative,sound));
-        creative.remove(sound);assertTrue(creative.list().isEmpty());
+        assertEquals(2,creative.list().size());
+        for(CreativeAssetStore.Asset asset:creative.list()){
+            assertTrue(asset.kind==CreativeAssetStore.Kind.AUDIO||asset.kind==CreativeAssetStore.Kind.INK);
+            assertArrayEquals(asset.kind==CreativeAssetStore.Kind.AUDIO?CreativeAssetDeviceTest.wavFixture():CreativeInkDeviceTest.fixture(),CreativeAssetDeviceTest.read(creative,asset));
+            creative.remove(asset);
+        }
+        assertTrue(creative.list().isEmpty());
         SaleCheckpoint checkpoint=new SaleCheckpoint(c);
         assertTrue(checkpoint.uploadedScreen(0));
         assertTrue(checkpoint.uncertain(0));

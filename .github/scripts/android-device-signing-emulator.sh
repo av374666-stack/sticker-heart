@@ -62,6 +62,9 @@ grep -q 'OK (2 tests)' "$D/creative-input.txt"
 # Original image/audio files are preserved, previewed, verified and removed in a private case.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeAssetDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-assets.txt"
 grep -q 'OK (2 tests)' "$D/creative-assets.txt"
+# Native touch capture plus immutable coordinate storage, rendering and editing.
+adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeInkDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-ink.txt"
+grep -q 'OK (2 tests)' "$D/creative-ink.txt"
 adb shell dumpsys package tw.stickerheart.verification.stable > "$D/package1.txt"
 grep -q "versionCode=$((V+1))" "$D/package1.txt"
 adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "$D/legacy-marker.txt"

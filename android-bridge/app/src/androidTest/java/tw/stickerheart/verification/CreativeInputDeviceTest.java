@@ -65,8 +65,10 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(draft);assertNotNull(ocr);assertNotNull(merge);
                 assertNotNull(findButton(root,"照片／筆跡圖片辨識"));
                 assertNotNull(findButton(root,"加入原音檔"));
+                assertNotNull(findButton(root,"直接手寫／畫圖"));
+                assertNotNull(findButton(root,"再編輯選取筆跡"));
                 assertNotNull(findButton(root,"預覽選取素材"));
-                assertNotNull(findButton(root,"辨識選取圖片"));
+                assertNotNull(findButton(root,"辨識選取圖片／筆跡"));
                 assertNotNull(findButton(root,"移除選取副本"));
                 assertNotNull(findButton(root,"保存本機創作文字"));
                 draft.setText("保留原文");ocr.setText("新辨識結果");
