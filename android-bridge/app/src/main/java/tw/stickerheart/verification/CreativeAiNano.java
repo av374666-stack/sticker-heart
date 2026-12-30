@@ -1,0 +1,58 @@
+package tw.stickerheart.verification;
+
+import android.graphics.Bitmap;
+import com.google.mlkit.genai.common.FeatureStatus;
+import com.google.mlkit.genai.common.DownloadCallback;
+import com.google.mlkit.genai.prompt.Content;
+import com.google.mlkit.genai.prompt.Generation;
+import com.google.mlkit.genai.prompt.GenerateContentRequest;
+import com.google.mlkit.genai.prompt.GenerateContentResponse;
+import com.google.mlkit.genai.prompt.ImagePart;
+import com.google.mlkit.genai.prompt.TextPart;
+import com.google.mlkit.genai.prompt.java.GenerativeModelFutures;
+import java.util.concurrent.*;
+
+/** Actual Android AICore / Gemini Nano inference. No remote API, fabricated output or automatic download. */
+final class CreativeAiNano {
+    enum State { READY, DOWNLOADABLE, DOWNLOADING, UNAVAILABLE }
+    static final class NotReady extends Exception {
+        final State state;
+        NotReady(State state){super("model not ready");this.state=state;}
+    }
+    private CreativeAiNano(){}
+    private static GenerativeModelFutures model(){return GenerativeModelFutures.from(Generation.INSTANCE.getClient());}
+    static State classify(int status){
+        switch(status){
+            case FeatureStatus.AVAILABLE:return State.READY;
+            case FeatureStatus.DOWNLOADABLE:return State.DOWNLOADABLE;
+            case FeatureStatus.DOWNLOADING:return State.DOWNLOADING;
+            default:return State.UNAVAILABLE;
+        }
+    }
+    private static <T> T await(Future<T> future,int seconds) throws Exception {
+        try{return future.get(seconds,TimeUnit.SECONDS);}
+        catch(TimeoutException|InterruptedException e){future.cancel(true);throw e;}
+    }
+    static String generate(String brief,Bitmap image) throws Exception {
+        String prompt=CreativeAiCaptionPolicy.prompt(brief,image!=null);
+        GenerativeModelFutures nano=model();
+        State state=classify(await(nano.checkStatus(),20));
+        if(state!=State.READY)throw new NotReady(state);
+        GenerateContentRequest.Builder request=image==null
+            ?new GenerateContentRequest.Builder(new TextPart(prompt))
+            :new GenerateContentRequest.Builder(new Content.Builder().addPart(new ImagePart(image)).addPart(new TextPart(prompt)).build());
+        request.setCandidateCount(1);
+        request.setMaxOutputTokens(512);
+        request.setTemperature(0.6f);
+        GenerateContentResponse response=await(nano.generateContent(request.build()),90);
+        if(response==null||response.getCandidates().size()!=1)throw new IllegalArgumentException("model response");
+        return CreativeAiCaptionPolicy.verify(response.getCandidates().get(0).getText());
+    }
+    static State downloadWithConsent() throws Exception {
+        GenerativeModelFutures nano=model();
+        State state=classify(await(nano.checkStatus(),20));
+        if(state!=State.DOWNLOADABLE)return state;
+        await(nano.download(new DownloadCallback(){}),120);
+        return classify(await(nano.checkStatus(),20));
+    }
+}

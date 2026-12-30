@@ -69,6 +69,7 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(findButton(root,"照片／筆跡圖片辨識"));
                 assertNotNull(findButton(root,"一次加入多張圖片"));
                 assertNotNull(findButton(root,"匯入文字檔"));
+                assertNotNull(findButton(root,"AI 創作 8 句貼圖"));
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
                 assertNotNull(findButton(root,"本機語音聽寫"));
@@ -129,6 +130,21 @@ public final class CreativeInputDeviceTest {
         }
         byte[] tooLong=new byte[CreativeTextDraft.LIMIT+1];Arrays.fill(tooLong,(byte)'a');
         try{CreativeTextDraft.readImported(new ByteArrayInputStream(tooLong));fail("oversize text");}catch(IOException expected){}
+    }
+    @Test public void actualAiIntegrationPolicyNeverFabricates() {
+        String result="早安\n晚安\n謝謝\n辛苦了\n加油\n平安\n真棒\n祝福你";
+        assertEquals(result,CreativeAiCaptionPolicy.verify(result));
+        assertTrue(CreativeAiCaptionPolicy.prompt("生活祝福",false).contains("生活祝福"));
+        assertTrue(CreativeAiCaptionPolicy.prompt("",true).contains("圖片"));
+        try{CreativeAiCaptionPolicy.prompt("",false);fail("empty prompt accepted");}catch(IllegalArgumentException expected){}
+        for(String invalid:new String[]{"",result+"\n多一行",result.replace("晚安","早安"),result.replace("晚安","2. 晚安"),result.replace("晚安","https://example.invalid")}){
+            try{CreativeAiCaptionPolicy.verify(invalid);fail("invalid model output accepted");}catch(IllegalArgumentException expected){}
+        }
+        assertEquals(CreativeAiNano.State.READY,CreativeAiNano.classify(com.google.mlkit.genai.common.FeatureStatus.AVAILABLE));
+        assertEquals(CreativeAiNano.State.DOWNLOADABLE,CreativeAiNano.classify(com.google.mlkit.genai.common.FeatureStatus.DOWNLOADABLE));
+        assertEquals(CreativeAiNano.State.UNAVAILABLE,CreativeAiNano.classify(-1));
+        assertTrue(CreativeInputActivity.aiStateText(CreativeAiNano.State.UNAVAILABLE).contains("不支援"));
+        // This emulator policy test deliberately does not claim an AICore model generated anything.
     }
     private static byte[] png(int color){
         Bitmap image=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);
