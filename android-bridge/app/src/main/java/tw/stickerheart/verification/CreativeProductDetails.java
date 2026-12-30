@@ -12,8 +12,9 @@ final class CreativeProductDetails {
     final String draftId,pack,title,description,copyright;
     final int count,ai;
     CreativeProductDetails(String draftId,String pack,int count,String title,String description,String copyright,int ai){
-        if(!CreativeStaticDraftCodec.validId(draftId)||pack==null||!pack.matches("pack-[0-9a-f]{64}\\.zip")
-            ||!(count==8||count==16||count==24||count==32||count==40)||(ai!=AI_USED&&ai!=AI_NOT_USED))
+        boolean staticPack=pack!=null&&pack.matches("pack-[0-9a-f]{64}\\.zip")&&(count==8||count==16||count==24||count==32||count==40);
+        boolean animatedPack=pack!=null&&pack.matches("animated-[0-9a-f]{64}\\.zip")&&(count==8||count==16||count==24);
+        if(!CreativeStaticDraftCodec.validId(draftId)||(!staticPack&&!animatedPack)||(ai!=AI_USED&&ai!=AI_NOT_USED))
             throw new IllegalArgumentException("product identity");
         if(!validText(title,MAX_TITLE,false)||!validText(description,MAX_DESCRIPTION,true)||!validText(copyright,MAX_COPYRIGHT,false))
             throw new IllegalArgumentException("product text");

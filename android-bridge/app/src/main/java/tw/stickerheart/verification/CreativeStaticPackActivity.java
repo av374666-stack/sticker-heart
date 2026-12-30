@@ -91,9 +91,10 @@ public final class CreativeStaticPackActivity extends Activity {
                 .setNegativeButton("取消",null).setPositiveButton("確認另存",(d,w)->chooseDestination()).show();
         });
         animated.setOnClickListener(v->{
-            if(!eligible()||!CreativeAnimatedPack.supported(previewCount))return;
+            if(!eligible()||!CreativeAnimatedPack.supported(previewCount)||!persistDraft(true))return;
             startActivity(new Intent(this,CreativeAnimatedPackActivity.class)
-                .putExtra(CreativeAnimatedPackActivity.SOURCE,previewName).putExtra(CreativeAnimatedPackActivity.COUNT,previewCount));
+                .putExtra(CreativeAnimatedPackActivity.SOURCE,previewName).putExtra(CreativeAnimatedPackActivity.COUNT,previewCount)
+                .putExtra(CreativeAnimatedPackActivity.DRAFT_ID,draftId));
         });
         productDetails.setOnClickListener(v->showProductDetails(false));
         prepareSale.setOnClickListener(v->showProductDetails(true));
