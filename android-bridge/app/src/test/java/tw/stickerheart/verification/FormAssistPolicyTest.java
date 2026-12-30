@@ -211,6 +211,30 @@ public class FormAssistPolicyTest {
   assertEquals(FormAssistPolicy.SmartAction.UPLOAD,FormAssistPolicy.smartAction(false,true,false));
   assertEquals(FormAssistPolicy.SmartAction.WAIT,FormAssistPolicy.smartAction(true,true,true));
  }
+ @Test public void fragmentedExistingManagerTitlesAreDenyOnly(){
+  String[] cards={"Sticker Heart - Religious Tr aditions NT$42+ Editing",
+   "Sticker Heart - Every day Life NT$42+ Editing",
+   "Sticker Heart - D eities 1 NT$42+ Editing",
+   "image of main Sticker Heart - D eities 2 NT$42+ Editing"};
+  for(int p=0;p<4;p++){
+   assertTrue(FormAssistPolicy.possibleExistingSeries(p,cards[p]));
+   assertTrue(FormAssistPolicy.possibleExistingSeries(p,FormAssistPolicy.SERIES[p]));
+   assertTrue(FormAssistPolicy.possibleExistingSeries(p,FormAssistPolicy.TITLES[p].replace(" ","\u200B")));
+   assertTrue(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,0,0,false,false,cards[p],""));
+   assertTrue(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,1,0,false,false,"",cards[p]));
+   assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,2,0,false,false,cards[p],""));
+   assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,0,2,false,false,cards[p],""));
+   assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,0,0,true,false,cards[p],""));
+   assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,0,0,false,true,cards[p],""));
+   assertFalse(FormAssistPolicy.possibleExistingSeries(p,"Manage Items"));
+   assertFalse(FormAssistPolicy.possibleExistingSeries(p,cards[(p+1)%4]));
+   // Fragmented composite text is never positive evidence of an exact card.
+   assertFalse(FormAssistPolicy.actionLabel(cards[p],FormAssistPolicy.TITLES[p],FormAssistPolicy.SERIES[p]));
+  }
+  assertFalse(FormAssistPolicy.possibleExistingSeries(-1,cards[0]));
+  assertFalse(FormAssistPolicy.possibleExistingSeries(4,cards[0]));
+  assertFalse(FormAssistPolicy.possibleExistingSeries(0,null));
+ }
  @Test public void exactPendingPackAndDraft(){
   for(int i=0;i<4;i++){
    assertTrue(FormAssistPolicy.uploadAllowed(i,FormAssistPolicy.TITLES[i],"編輯中",FormAssistPolicy.COUNTS[i]+"張"));

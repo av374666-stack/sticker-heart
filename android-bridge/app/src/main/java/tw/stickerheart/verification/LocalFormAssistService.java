@@ -1498,7 +1498,7 @@ public final class LocalFormAssistService extends AccessibilityService {
             if(!n.isEditable()){
                 String t=value(n.getText()),d=value(n.getContentDescription());
                 markers|=FormAssistPolicy.detailMarker(t)|FormAssistPolicy.detailMarker(d);
-                existing|=structuralLabel(n,FormAssistPolicy.TITLES[pack],FormAssistPolicy.SERIES[pack]);
+                existing|=FormAssistPolicy.possibleExistingSeries(pack,t)||FormAssistPolicy.possibleExistingSeries(pack,d);
                 chooser|=structuralLabel(n,"選擇商品類型","Select item type");
                 Rect bounds=new Rect();
                 if(structuralLabel(n,"項目管理","Manage Items")&&structuralHeading(n)){
@@ -1873,6 +1873,16 @@ public final class LocalFormAssistService extends AccessibilityService {
                 (box.right+scale-1)/scale,(box.bottom+scale-1)/scale));
     }
     private boolean navigate(List<AccessibilityNodeInfo> nodes,int pack){
+        // This is a deny-only guard for the initial/uncertain manager entry.
+        // Include under-reported structural nodes within the trusted document;
+        // no positive action proof is inferred from a fragmented title.
+        for(AccessibilityNodeInfo n:nodes){
+            if(n.isPassword()||n.isEditable())continue;
+            if(FormAssistPolicy.existingSeriesBlocksSmartEntry(pack,navigationStage,stage,false,false,
+                    value(n.getText()),value(n.getContentDescription()))){
+                finish(AssistFeedback.Step.EXISTING_DRAFT);return true;
+            }
+        }
         boolean managerLabel=hasReadableLabel(nodes,"項目管理","Manage Items");
         int managerTitles=unlinkedPageTitles(nodes,"項目管理","Manage Items");
         boolean traffic=false,military=false,search=false,filterSticker=false,filterEmoji=false,filterTheme=false;
@@ -1967,17 +1977,11 @@ public final class LocalFormAssistService extends AccessibilityService {
             return navigateDirectChooser(chooser,nodes,pack,existing);
         }
         if(action==FormAssistPolicy.Navigation.EXISTING){
-            if(navigationStage!=0||!manager||type){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
-            AccessibilityNodeInfo edit=uniqueDraftEdit(nodes,pack);
-            if(edit==null){note(AssistFeedback.Step.EXISTING_DRAFT);return true;}
-            try{
-                if(!approved(this,pack)){finish(AssistFeedback.Step.ZIP_EXPIRED);return true;}
-                if(SystemClock.elapsedRealtime()>=expires){finish(AssistFeedback.Step.EXPIRED);return true;}
-                navigationStage=3;resetNavigationRecovery();navigationRequestedAt=SystemClock.elapsedRealtime();
-                note(AssistFeedback.Step.EXISTING_REQUESTED);
-                if(!edit.performAction(AccessibilityNodeInfo.ACTION_CLICK))finish(AssistFeedback.Step.ACTION_FAILED);
-            }finally{edit.recycle();}
-            return true;
+            // Existing draft content may have been uploaded elsewhere. An
+            // ordinary smart arm never authorizes entering/editing that draft.
+            // The owner can inspect the official manager without a write or
+            // picker request. Never infer a review receipt from its presence.
+            finish(AssistFeedback.Step.EXISTING_DRAFT);return true;
         }
         if(action==FormAssistPolicy.Navigation.WAIT){
             if(!manager&&!type&&!existing&&(requestExpandedTree()||recoverUnknownTree(pack)))return true;

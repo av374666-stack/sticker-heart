@@ -360,6 +360,47 @@ public final class FormContinuationDeviceTest {
         });
         inst.waitForIdleSync();
     }
+    /** Observed manager title fragmentation reproduced with disposable native
+     * accessibility nodes. The production guard is deny-only; no real LINE
+     * item, edit button, upload or review state is touched. */
+    @Test public void fragmentedExistingCardsDenyInitialSmartEntry(){
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();UiAutomation automation=inst.getUiAutomation();
+        Activity activity=inst.startActivitySync(new Intent(inst.getTargetContext(),MainActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        String[] cards={"Sticker Heart - Religious Tr aditions NT$42+ Editing",
+            "Sticker Heart - Every day Life NT$42+ Editing",
+            "Sticker Heart - D eities 1 NT$42+ Editing",
+            "Sticker Heart - D eities 2 NT$42+ Editing"};
+        try{
+            for(int p=0;p<cards.length;p++){
+                renderEvidence(inst,activity,"ci-manager","ci-existing-card",cards[p]);
+                AccessibilityNodeInfo card=await(automation,"ci-existing-card",cards[p]);
+                try{
+                    String raw=card.getText().toString();
+                    assertTrue(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,0,0,card.isEditable(),card.isPassword(),raw,""));
+                    assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry((p+1)%4,0,0,card.isEditable(),card.isPassword(),raw,""));
+                    assertFalse(FormAssistPolicy.actionLabel(raw,FormAssistPolicy.TITLES[p],FormAssistPolicy.SERIES[p]));
+                }finally{card.recycle();}
+                // An official management card can expose its composite title
+                // through contentDescription instead of the visible text.
+                // Recreate the node and require the same deny-only result.
+                renderEvidence(inst,activity,"ci-manager",cards[p],"Editing");
+                AccessibilityNodeInfo descriptionCard=await(automation,cards[p],null);
+                try{
+                    String description=descriptionCard.getContentDescription().toString();
+                    String label=descriptionCard.getText()==null?"":descriptionCard.getText().toString();
+                    assertEquals(cards[p],description);
+                    assertTrue(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,0,0,
+                        descriptionCard.isEditable(),descriptionCard.isPassword(),label,description));
+                    assertTrue(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,1,0,
+                        descriptionCard.isEditable(),descriptionCard.isPassword(),label,description));
+                    assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry((p+1)%4,0,0,
+                        descriptionCard.isEditable(),descriptionCard.isPassword(),label,description));
+                    assertFalse(FormAssistPolicy.actionLabel(description,FormAssistPolicy.TITLES[p],FormAssistPolicy.SERIES[p]));
+                }finally{descriptionCard.recycle();}
+            }
+        }finally{inst.runOnMainSync(activity::finish);}
+    }
     /** Exercise the four-pack form-to-upload boundary with actual Android
      * fields and the production pack-specific texts. No LINE or Save action. */
     private static void fillFourPackFixture(Instrumentation inst,Activity activity,UiAutomation a,int pack){
