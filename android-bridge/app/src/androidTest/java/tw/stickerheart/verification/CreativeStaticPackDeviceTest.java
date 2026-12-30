@@ -330,11 +330,40 @@ public final class CreativeStaticPackDeviceTest {
             try(InputStream a=zip.getInputStream(zip.getEntry("tab.png"));InputStream b=old.getInputStream(old.getEntry("tab.png"))){assertArrayEquals(read(a),read(b));}
         }
         try{CreativeAnimatedPack.build(source,32,output);fail("unsupported count");}catch(IOException expected){}
+        // Distinct animated SAF root exposes only verified APNG copies, never the static or original four-pack root.
+        String animatedAuthority=CreativeAnimatedDraftZipProvider.authority(c);
+        String animatedDigest=CreativeStaticPack.digest(pack);
+        Set<String> priorStatic=new HashSet<>();for(File file:CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()))priorStatic.add(file.getName());
+        try{
+            assertFalse(CreativeAnimatedDraftZipProvider.publish(c,source,8));
+            assertTrue(CreativeAnimatedDraftZipProvider.publish(c,pack,8));
+            String animatedDocument=onlyDocument(c,animatedAuthority,CreativeAnimatedDraftZipProvider.ROOT,"StickerHeart-animated-8-draft.zip");
+            assertFalse(FormAssistPolicy.pickerAllowed(0,c.getPackageName(),CreativeAnimatedDraftZipProvider.ROOT_TITLE,"StickerHeart-animated-8-draft.zip"));
+            android.net.Uri exact=android.provider.DocumentsContract.buildDocumentUri(animatedAuthority,animatedDocument);
+            try(InputStream in=c.getContentResolver().openInputStream(exact)){assertNotNull(in);assertEquals(animatedDigest,CreativeStaticPack.digest(in));}
+            try(android.os.ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(exact,"w")){if(fd!=null)fail("animated ZIP writable");}
+            catch(FileNotFoundException|SecurityException expected){}
+            assertFalse(CreativeAnimatedDraftZipProvider.publish(c,source,8));
+            assertEquals(animatedDocument,onlyDocument(c,animatedAuthority,CreativeAnimatedDraftZipProvider.ROOT,"StickerHeart-animated-8-draft.zip"));
+            File active=CreativeAnimatedDraftZipProvider.activeFiles(c,System.currentTimeMillis())[0];assertTrue(active.setLastModified(System.currentTimeMillis()-ApprovedHandoff.TTL_MS-1000));
+            deniedRead(c,exact);
+        }finally{CreativeAnimatedDraftZipProvider.clear(c);}
+        Set<String> remainingStatic=new HashSet<>();for(File file:CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()))remainingStatic.add(file.getName());
+        assertEquals(priorStatic,remainingStatic);assertEquals(sourceHash,CreativeStaticPack.digest(source));
         try(FileOutputStream append=new FileOutputStream(pack,true)){append.write(1);}
         try{CreativeAnimatedPack.verify(pack,8);fail("changed ZIP accepted");}catch(IOException expected){}
+        assertFalse(CreativeAnimatedDraftZipProvider.publish(c,pack,8));
         android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        String draftId=UUID.randomUUID().toString();
+        File draftRoot=new File(c.getNoBackupFilesDir(),"creative-static-drafts-v1");
+        CreativeStaticDraftStore drafts=new CreativeStaticDraftStore(draftRoot);
+        drafts.save(new CreativeStaticDraftCodec.Snapshot(draftId,CAPTIONS,"",Collections.emptyMap(),System.currentTimeMillis()));
+        CreativeProductDetails animatedDetails=new CreativeProductDetails(draftId,pack.getName(),8,"動態標題","動態說明","© Own Artist",CreativeProductDetails.AI_USED);
+        assertFalse(animatedDetails.matches(draftId,source.getName(),8));assertTrue(animatedDetails.matches(draftId,pack.getName(),8));
+        try{new CreativeProductDetails(draftId,pack.getName(),32,"動態標題","動態說明","© Own Artist",0);fail("animated product count mismatch");}catch(IllegalArgumentException expected){}
         Activity screen=inst.startActivitySync(new Intent(c,CreativeAnimatedPackActivity.class)
-            .putExtra(CreativeAnimatedPackActivity.SOURCE,source.getName()).putExtra(CreativeAnimatedPackActivity.COUNT,8).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            .putExtra(CreativeAnimatedPackActivity.SOURCE,source.getName()).putExtra(CreativeAnimatedPackActivity.COUNT,8)
+            .putExtra(CreativeAnimatedPackActivity.DRAFT_ID,draftId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
             inst.runOnMainSync(()->{
                 View root=screen.findViewById(android.R.id.content);
@@ -347,9 +376,22 @@ public final class CreativeStaticPackDeviceTest {
                 if(!ready.get())android.os.SystemClock.sleep(100);
             }
             assertTrue("actual decoded animation failed to load",ready.get());
-            inst.runOnMainSync(()->assertTrue(find(screen.findViewById(android.R.id.content),"播放本張動畫").performClick()));
+            inst.runOnMainSync(()->{
+                View root=screen.findViewById(android.R.id.content);
+                assertTrue(find(root,"播放本張動畫").performClick());
+                assertTrue(find(root,"動態商品資料／複製").isEnabled());assertTrue(find(root,"準備動態貼圖販售").isEnabled());
+                android.app.AlertDialog dialog=((CreativeAnimatedPackActivity)screen).showAnimatedProduct(true);assertNotNull(dialog);
+                try{
+                    View form=dialog.getWindow().getDecorView();
+                    RadioButton yes=(RadioButton)find(form,"有使用 AI"),no=(RadioButton)find(form,"未使用 AI");
+                    assertNotNull(yes);assertNotNull(no);assertFalse(yes.isChecked());assertFalse(no.isChecked());
+                    assertNotNull(find(form,"複製動態商品說明"));
+                    dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+                    assertTrue("blank or unchecked animated product must not hand off",dialog.isShowing());
+                }finally{dialog.dismiss();}
+            });
             assertEquals(sourceHash,CreativeStaticPack.digest(source));
-        }finally{inst.runOnMainSync(screen::finish);}
+        }finally{inst.runOnMainSync(screen::finish);new File(draftRoot,"draft-"+draftId+".bin").delete();}
     }
 }
 
