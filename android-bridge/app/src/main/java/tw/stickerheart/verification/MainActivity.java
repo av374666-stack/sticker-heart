@@ -85,6 +85,16 @@ public class MainActivity extends FragmentActivity {
         assistReadiness.setTextSize(20);
         layout.addView(assistReadiness);
         refreshAssistReadiness();
+        Button creative=new Button(this);
+        creative.setTextSize(28);
+        creative.setText("本機創作／圖片文字辨識");
+        creative.setOnClickListener(v->{
+            if(checking||LocalFormAssistService.consentActive()||resumeChoiceUntil!=0){
+                status.setText("既有販售流程進行中，請先安全完成或等待授權結束。");return;
+            }
+            startActivity(new Intent(this,CreativeInputActivity.class));
+        });
+        layout.addView(creative);
         Button button = new Button(this);
         button.setTextSize(28);
         button.setText("本機安全授權");
