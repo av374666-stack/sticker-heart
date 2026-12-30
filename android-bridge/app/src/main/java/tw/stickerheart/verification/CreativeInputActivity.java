@@ -134,7 +134,7 @@ public final class CreativeInputActivity extends Activity {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(mime).addCategory(Intent.CATEGORY_OPENABLE);
         if(request==PICK_BATCH)intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
         openingDocument=true;updateControls();
-        try{startActivityForResult(intent,request);}catch(android.content.ActivityNotFoundException missing){openingDocument=false;updateControls();status.setText("本機素材選擇器無法使用");}
+        try{startActivityForResult(intent,request);}catch(android.content.ActivityNotFoundException|SecurityException missing){openingDocument=false;updateControls();status.setText("本機素材選擇器無法使用");}
     }
     private void openInk(CreativeAssetStore.Asset asset){
         stopAudio();Intent intent=new Intent(this,CreativeInkActivity.class);
