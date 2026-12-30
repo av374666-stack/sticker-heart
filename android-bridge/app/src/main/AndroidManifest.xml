@@ -5,7 +5,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-feature android:name="android.hardware.microphone" android:required="false"/>
     <uses-feature android:name="android.hardware.camera.any" android:required="false"/>
-    <queries><package android:name="com.android.chrome" /></queries>
+    <queries><package android:name="com.android.chrome" /><intent><action android:name="android.speech.RecognitionService"/></intent></queries>
     <application android:label="${bridgeAppLabel}" android:theme="@android:style/Theme.Material.Light.NoActionBar" android:allowBackup="false">
         <provider android:name=".ApprovedZipProvider" android:authorities="${applicationId}.approved"
             android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
@@ -20,6 +20,7 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/creative_camera_paths"/>
         </provider>
+        <activity android:name=".CreativeDictationActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
         <activity android:name=".CreativeCameraActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
         <activity android:name=".CreativeRecordActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
         <activity android:name=".CreativeInkActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
