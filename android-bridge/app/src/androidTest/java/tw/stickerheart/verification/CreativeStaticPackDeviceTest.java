@@ -137,7 +137,7 @@ public final class CreativeStaticPackDeviceTest {
             assertTrue("real composed/resized PNG ZIP preview not ready",ready.get());
             inst.runOnMainSync(()->{
                 View root=screen.findViewById(android.R.id.content);assertNotNull(find(root,"編輯本張"));
-                assertTrue(find(root,"準備新創作販售").isEnabled());assertTrue(find(root,"商品資料／複製").isEnabled());
+                assertTrue(find(root,"準備新創作販售").isEnabled());assertTrue(find(root,"商品資料／複製").isEnabled());assertTrue(find(root,"製作動態貼圖草稿").isEnabled());
                 // Actual native dialog: AI and rights must not be preselected for a new product.
                 android.app.AlertDialog dialog=((CreativeStaticPackActivity)screen).showProductDetails(true);
                 assertNotNull(dialog);
@@ -290,4 +290,55 @@ public final class CreativeStaticPackDeviceTest {
             CreativeStaticPack.verify(pack,8);assertEquals(hash,CreativeStaticPack.digest(pack));
         }finally{CreativeDraftZipProvider.clear(c);if(originalPublished)ApprovedZipProvider.clear(c);}
     }
+
+    @Test public void actualAnimatedApngPixelsZipAndNativePreview()throws Exception{
+        Context c=context();
+        File originals=new File(c.getCacheDir(),"creative-static-preview-v1");
+        File source=CreativeStaticPack.build(originals,null,CreativeStaticPack.captions(CAPTIONS));
+        String sourceHash=CreativeStaticPack.digest(source);
+        File output=new File(c.getCacheDir(),"animated-test-"+UUID.randomUUID());
+        assertFalse(CreativeAnimatedPack.supported(40));assertTrue(CreativeAnimatedPack.supported(24));
+        File pack=CreativeAnimatedPack.build(source,8,output);
+        CreativeAnimatedPack.verify(pack,8);
+        assertEquals(sourceHash,CreativeStaticPack.digest(source));
+        try(ZipFile zip=new ZipFile(pack);ZipFile old=new ZipFile(source)){
+            assertEquals(10,zip.size());
+            for(int i=1;i<=9;i++){
+                String name=i<=8?String.format(Locale.ROOT,"%02d.png",i):"main.png";
+                byte[] data;try(InputStream in=zip.getInputStream(zip.getEntry(name))){data=read(in);}
+                int w=i<=8?320:240,h=i<=8?270:240;
+                List<int[]> frames=CreativeAnimatedPack.readFrames(data,w,h,true);
+                assertEquals(5,frames.size());assertFalse(Arrays.equals(frames.get(0),frames.get(1)));
+                assertFalse(Arrays.equals(frames.get(1),frames.get(2)));assertEquals(0,frames.get(0)[0]);
+                assertTrue(data.length<1000000);
+                Bitmap defaultImage=BitmapFactory.decodeByteArray(data,0,data.length);assertNotNull(defaultImage);
+                try{assertEquals(w,defaultImage.getWidth());assertEquals(h,defaultImage.getHeight());}finally{defaultImage.recycle();}
+                byte[] corrupt=data.clone();corrupt[corrupt.length-1]^=1;
+                try{CreativeAnimatedPack.readFrames(corrupt,w,h,false);fail("corrupt CRC accepted");}catch(IOException expected){}
+            }
+            try(InputStream a=zip.getInputStream(zip.getEntry("tab.png"));InputStream b=old.getInputStream(old.getEntry("tab.png"))){assertArrayEquals(read(a),read(b));}
+        }
+        try{CreativeAnimatedPack.build(source,32,output);fail("unsupported count");}catch(IOException expected){}
+        try(FileOutputStream append=new FileOutputStream(pack,true)){append.write(1);}
+        try{CreativeAnimatedPack.verify(pack,8);fail("changed ZIP accepted");}catch(IOException expected){}
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        Activity screen=inst.startActivitySync(new Intent(c,CreativeAnimatedPackActivity.class)
+            .putExtra(CreativeAnimatedPackActivity.SOURCE,source.getName()).putExtra(CreativeAnimatedPackActivity.COUNT,8).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            inst.runOnMainSync(()->{
+                View root=screen.findViewById(android.R.id.content);
+                assertFalse(find(root,"另存動態 ZIP").isEnabled());assertFalse(find(root,"播放本張動畫").isEnabled());
+                assertTrue(find(root,"產生動態 APNG 與 ZIP").performClick());
+            });
+            java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
+            for(int i=0;i<600&&!ready.get();i++){
+                inst.runOnMainSync(()->ready.set(find(screen.findViewById(android.R.id.content),"另存動態 ZIP").isEnabled()));
+                if(!ready.get())android.os.SystemClock.sleep(100);
+            }
+            assertTrue("actual decoded animation failed to load",ready.get());
+            inst.runOnMainSync(()->assertTrue(find(screen.findViewById(android.R.id.content),"播放本張動畫").performClick()));
+            assertEquals(sourceHash,CreativeStaticPack.digest(source));
+        }finally{inst.runOnMainSync(screen::finish);}
+    }
 }
+
