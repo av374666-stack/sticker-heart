@@ -21,7 +21,7 @@ public final class CreativeInputActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private EditText draft,ocr;
     private TextView status;
-    private Button choose,batchImages,importText,merge,save,addAudio,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
+    private Button choose,batchImages,importText,aiCreate,merge,save,addAudio,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
     private Spinner assetPicker;
     private CreativeAssetStore assetStore;
     private List<CreativeAssetStore.Asset> assets=Collections.emptyList();
@@ -31,7 +31,7 @@ public final class CreativeInputActivity extends Activity {
     private int pendingRequest;
     private String pendingInk,pendingVoice,pendingCameraAsset;
     private boolean openingVoice,openingCamera,openingDictation,openingPack,openingDocument;
-    private AlertDialog imageDialog;
+    private AlertDialog imageDialog,aiDialog;
     private boolean busy,closed,loaded,resumed,assetsReady;
     private String saved="";
     private AtomicFile file;
@@ -58,6 +58,7 @@ public final class CreativeInputActivity extends Activity {
         addAudio=button("加入原音檔");content.addView(addAudio);
         recordVoice=button("直接錄音");content.addView(recordVoice);
         dictate=button("本機語音聽寫");content.addView(dictate);
+        aiCreate=button("AI 創作 8 句貼圖");content.addView(aiCreate);
         makePack=button("製作靜態貼圖草稿");content.addView(makePack);
         newInk=button("直接手寫／畫圖");content.addView(newInk);
         assetPicker=new Spinner(this);assetPicker.setContentDescription("已保存的原始素材");assetPicker.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GOLD));assetPicker.setMinimumHeight((int)(56*getResources().getDisplayMetrics().density));content.addView(assetPicker);
@@ -97,6 +98,7 @@ public final class CreativeInputActivity extends Activity {
         save.setOnClickListener(v->saveDraft());
         save.setEnabled(loaded);
         addAudio.setOnClickListener(v->{if(!busy&&assetsReady)pick(PICK_AUDIO);});
+        aiCreate.setOnClickListener(v->chooseAiInput());
         makePack.setOnClickListener(v->{if(!busy&&assetsReady&&!openingPack){stopAudio();CreativeAssetStore.Asset asset=selected();Intent intent=new Intent(this,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,draft.getText().toString());if(asset!=null&&asset.kind!=CreativeAssetStore.Kind.AUDIO)intent.putExtra(CreativeStaticPackActivity.ASSET_NAME,asset.name());openingPack=true;updateControls();startActivityForResult(intent,PICK_PACK);}});
         dictate.setOnClickListener(v->{if(!busy&&assetsReady&&!openingDictation){stopAudio();openingDictation=true;updateControls();startActivityForResult(new Intent(this,CreativeDictationActivity.class).putExtra(CreativeDictationActivity.INITIAL_TEXT,ocr.getText().toString()),PICK_DICTATION);}});
         recordVoice.setOnClickListener(v->{if(!busy&&assetsReady&&!openingVoice){stopAudio();openingVoice=true;updateControls();startActivityForResult(new Intent(this,CreativeRecordActivity.class),PICK_VOICE);}});
@@ -122,6 +124,68 @@ public final class CreativeInputActivity extends Activity {
         return null;
     }});t.setGravity(android.view.Gravity.TOP);t.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);return t;}
     private Button button(String text){Button b=new Button(this);b.setText(text);b.setTextSize(24);b.setTextColor(TEXT);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff513044));b.setMinHeight((int)(64*getResources().getDisplayMetrics().density));return b;}
+    private void chooseAiInput(){
+        if(busy||!assetsReady||!resumed)return;
+        final String brief=draft.getText().toString();
+        final CreativeAssetStore.Asset chosen=selected();
+        final CreativeAssetStore.Asset visual=chosen!=null&&chosen.kind!=CreativeAssetStore.Kind.AUDIO?chosen:null;
+        if(brief.length()>CreativeAiCaptionPolicy.BRIEF_LIMIT|| (brief.trim().isEmpty()&&visual==null)){
+            status.setText("請先準備 1,200 字元以內的構想或選取圖片；原草稿保留");return;
+        }
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("本機 Gemini Nano AI 創作")
+            .setMessage("僅使用目前創作草稿"+(visual!=null?"；可同意包含目前選取的一張圖片／筆跡":"")+"。不使用原音、其他圖片、私密販售 ZIP 或登入資料。AI 只生成8句文案，不繪製新圖，不會自動送審。")
+            .setNegativeButton("取消",null);
+        if(visual!=null&&!brief.trim().isEmpty())dialog.setNeutralButton("只用文字",(d,w)->generateAi(brief,null));
+        if(visual!=null)dialog.setPositiveButton("使用文字／圖片",(d,w)->generateAi(brief,visual));
+        else if(!brief.trim().isEmpty())dialog.setPositiveButton("確認生成",(d,w)->generateAi(brief,null));
+        aiDialog=dialog.create();aiDialog.show();
+    }
+    private void generateAi(String brief,CreativeAssetStore.Asset visual){
+        if(busy||!resumed)return;stopAudio();setBusy(true);status.setText("核對本機 AI 模型並生成文案…");
+        worker.execute(()->{
+            Bitmap bitmap=null;
+            try{
+                if(visual!=null){
+                    try(FileInputStream in=assetStore.openVerified(visual)){bitmap=visualBitmap(visual,in);}
+                    int high=Math.max(bitmap.getWidth(),bitmap.getHeight());
+                    if(high>768){Bitmap resized=Bitmap.createScaledBitmap(bitmap,Math.max(1,bitmap.getWidth()*768/high),Math.max(1,bitmap.getHeight()*768/high),true);if(resized!=bitmap)bitmap.recycle();bitmap=resized;}
+                }
+                String result=CreativeAiNano.generate(brief,bitmap);
+                runOnUiThread(()->{if(!closed){complete("已取得本機 AI 文案，請核對後使用");if(resumed)reviewAi(result,visual);}});
+            }catch(CreativeAiNano.NotReady missing){runOnUiThread(()->{if(!closed){complete(aiStateText(missing.state));if(resumed&&missing.state==CreativeAiNano.State.DOWNLOADABLE)offerAiDownload();}});}
+            catch(Exception|LinkageError failure){runOnUiThread(()->{if(!closed)complete("本機 AI 未取得符合規格的8句結果；沒有替代假文案，原資料保留");});}
+            finally{if(bitmap!=null)bitmap.recycle();}
+        });
+    }
+    static String aiStateText(CreativeAiNano.State state){
+        switch(state){
+            case READY:return "本機 AI 已就緒；可按 AI 創作";
+            case DOWNLOADABLE:return "本機 AI 模型尚未下載；須本人確認才開始下載";
+            case DOWNLOADING:return "本機 AI 模型下載中，稍後再試";
+            default:return "此裝置目前不支援 Gemini Nano；既有創作功能仍可用";
+        }
+    }
+    private void offerAiDownload(){
+        aiDialog=new AlertDialog.Builder(this).setTitle("下載本機 AI 模型")
+            .setMessage("系統模型下載可能占用較多儲存空間及網路流量。請在 Wi-Fi 和電量足夠時自行確認。下載不會傳送創作內容。")
+            .setNegativeButton("暫不下載",null).setPositiveButton("確認下載",(d,w)->{
+                if(busy||!resumed)return;setBusy(true);status.setText("正在確認／下載本機 AI 模型…");
+                worker.execute(()->{
+                    try{CreativeAiNano.State state=CreativeAiNano.downloadWithConsent();runOnUiThread(()->{if(!closed)complete(aiStateText(state));});}
+                    catch(Exception|LinkageError error){runOnUiThread(()->{if(!closed)complete("模型下載未完成或暫時不可用；原素材保留，未自動重試");});}
+                });
+            }).create();aiDialog.show();
+    }
+    private void reviewAi(String result,CreativeAssetStore.Asset visual){
+        aiDialog=new AlertDialog.Builder(this).setTitle("AI 生成文案（8句）")
+            .setMessage(result+"\n\n請確認文案和使用權利。若採用此文案，官方商品資料須如實申報使用 AI；原創作草稿不變。")
+            .setNegativeButton("不使用",null).setPositiveButton("採用並製作貼圖",(d,w)->{
+                if(busy||!resumed||openingPack)return;
+                Intent intent=new Intent(this,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,result);
+                if(visual!=null)intent.putExtra(CreativeStaticPackActivity.ASSET_NAME,visual.name());
+                openingPack=true;updateControls();startActivityForResult(intent,PICK_PACK);
+            }).create();aiDialog.show();
+    }
     private void confirmOcr(Runnable action){
         if(ocr.length()==0){action.run();return;}
         new AlertDialog.Builder(this).setMessage("目前辨識文字尚未加入草稿。只有成功辨識才取代目前結果。")
@@ -146,7 +210,7 @@ public final class CreativeInputActivity extends Activity {
     }
     private void updateControls(){
         CreativeAssetStore.Asset a=selected();
-        choose.setEnabled(!busy&&assetsReady&&!openingDocument);batchImages.setEnabled(!busy&&assetsReady&&!openingDocument);importText.setEnabled(!busy&&assetsReady&&!openingDocument);addAudio.setEnabled(!busy&&assetsReady&&!openingDocument);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);takePhoto.setEnabled(!busy&&assetsReady&&!openingCamera);dictate.setEnabled(!busy&&assetsReady&&!openingDictation);makePack.setEnabled(!busy&&assetsReady&&!openingPack);
+        choose.setEnabled(!busy&&assetsReady&&!openingDocument);batchImages.setEnabled(!busy&&assetsReady&&!openingDocument);importText.setEnabled(!busy&&assetsReady&&!openingDocument);addAudio.setEnabled(!busy&&assetsReady&&!openingDocument);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);takePhoto.setEnabled(!busy&&assetsReady&&!openingCamera);dictate.setEnabled(!busy&&assetsReady&&!openingDictation);makePack.setEnabled(!busy&&assetsReady&&!openingPack);aiCreate.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument);
         editInk.setEnabled(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.INK);
         merge.setEnabled(!busy);ocr.setEnabled(!busy);
         assetPicker.setEnabled(!busy&&assetsReady&&!assets.isEmpty());
@@ -383,5 +447,5 @@ public final class CreativeInputActivity extends Activity {
                 .setNegativeButton("繼續編輯",null).setPositiveButton("離開",(d,w)->finish()).show();
         }else finish();
     }
-    @Override protected void onDestroy(){closed=true;stopAudio();if(imageDialog!=null)imageDialog.dismiss();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;stopAudio();if(imageDialog!=null)imageDialog.dismiss();if(aiDialog!=null)aiDialog.dismiss();worker.shutdown();super.onDestroy();}
 }

@@ -16,7 +16,8 @@ android {
     compileSdk = 35
     defaultConfig {
         applicationId = "tw.stickerheart.verification"
-        minSdk = 23
+        // Gemini Nano direct model access requires API 26+. Existing Android 16 device remains eligible.
+        minSdk = 26
         targetSdk = 35
         versionCode = stableVersion
         versionName = "3.0.${stableVersion}"
@@ -58,4 +59,6 @@ dependencies {
     implementation("androidx.biometric:biometric:1.1.0")
     // Bundled Chinese + Latin model; no remote model/download needed.
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
+    // Official on-device direct model API, no remote API key or app Internet permission.
+    implementation("com.google.mlkit:genai-prompt:1.0.0")
 }
