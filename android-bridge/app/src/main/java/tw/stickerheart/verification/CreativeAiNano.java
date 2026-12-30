@@ -34,7 +34,12 @@ final class CreativeAiNano {
         catch(TimeoutException|InterruptedException e){future.cancel(true);throw e;}
     }
     static String generate(String brief,Bitmap image) throws Exception {
-        String prompt=CreativeAiCaptionPolicy.prompt(brief,image!=null);
+        return CreativeAiCaptionPolicy.verify(raw(CreativeAiCaptionPolicy.prompt(brief,image!=null),image,512));
+    }
+    static java.util.List<CreativeAiDrawingPlan.Shape> draw(String brief,Bitmap image)throws Exception{
+        return CreativeAiDrawingPlan.parse(raw(CreativeAiDrawingPlan.prompt(brief,image!=null),image,1024));
+    }
+    private static String raw(String prompt,Bitmap image,int tokens)throws Exception{
         GenerativeModelFutures nano=model();
         State state=classify(await(nano.checkStatus(),20));
         if(state!=State.READY)throw new NotReady(state);
@@ -42,11 +47,11 @@ final class CreativeAiNano {
             ?new GenerateContentRequest.Builder(new TextPart(prompt))
             :new GenerateContentRequest.Builder(new Content.Builder().addPart(new ImagePart(image)).addPart(new TextPart(prompt)).build());
         request.setCandidateCount(1);
-        request.setMaxOutputTokens(512);
+        request.setMaxOutputTokens(tokens);
         request.setTemperature(0.6f);
         GenerateContentResponse response=await(nano.generateContent(request.build()),90);
         if(response==null||response.getCandidates().size()!=1)throw new IllegalArgumentException("model response");
-        return CreativeAiCaptionPolicy.verify(response.getCandidates().get(0).getText());
+        return response.getCandidates().get(0).getText();
     }
     static State downloadWithConsent() throws Exception {
         GenerativeModelFutures nano=model();

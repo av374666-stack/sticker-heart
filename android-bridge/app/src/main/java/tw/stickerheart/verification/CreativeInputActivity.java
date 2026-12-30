@@ -10,6 +10,7 @@ import android.os.Bundle;
 import android.util.AtomicFile;
 import android.widget.*;
 import java.io.*;
+import java.security.MessageDigest;
 import java.util.*;
 import android.media.MediaPlayer;
 import java.util.concurrent.ExecutorService;
@@ -21,9 +22,10 @@ public final class CreativeInputActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private EditText draft,ocr;
     private TextView status;
-    private Button choose,batchImages,importText,aiCreate,merge,save,addAudio,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
+    private Button choose,batchImages,importText,aiCreate,aiDraw,merge,save,addAudio,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
     private Spinner assetPicker;
     private CreativeAssetStore assetStore;
+    private CreativeAiProvenance provenance;
     private List<CreativeAssetStore.Asset> assets=Collections.emptyList();
     private MediaPlayer playing;
     private Uri pendingUri;
@@ -40,6 +42,7 @@ public final class CreativeInputActivity extends Activity {
         super.onCreate(state);
         file=new AtomicFile(new File(getNoBackupFilesDir(),"creative-text-v1.txt"));
         assetStore=new CreativeAssetStore(new File(getNoBackupFilesDir(),"creative-case-assets-v1"));
+        provenance=new CreativeAiProvenance(this);
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);
         content.setPadding(pad,pad,pad,pad);content.setBackgroundColor(BG);
@@ -59,6 +62,7 @@ public final class CreativeInputActivity extends Activity {
         recordVoice=button("直接錄音");content.addView(recordVoice);
         dictate=button("本機語音聽寫");content.addView(dictate);
         aiCreate=button("AI 創作 8 句貼圖");content.addView(aiCreate);
+        aiDraw=button("AI 自主繪圖");content.addView(aiDraw);
         makePack=button("製作靜態貼圖草稿");content.addView(makePack);
         newInk=button("直接手寫／畫圖");content.addView(newInk);
         assetPicker=new Spinner(this);assetPicker.setContentDescription("已保存的原始素材");assetPicker.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GOLD));assetPicker.setMinimumHeight((int)(56*getResources().getDisplayMetrics().density));content.addView(assetPicker);
@@ -99,6 +103,7 @@ public final class CreativeInputActivity extends Activity {
         save.setEnabled(loaded);
         addAudio.setOnClickListener(v->{if(!busy&&assetsReady)pick(PICK_AUDIO);});
         aiCreate.setOnClickListener(v->chooseAiInput());
+        aiDraw.setOnClickListener(v->chooseAiDrawing());
         makePack.setOnClickListener(v->{if(!busy&&assetsReady&&!openingPack){stopAudio();CreativeAssetStore.Asset asset=selected();Intent intent=new Intent(this,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,draft.getText().toString());if(asset!=null&&asset.kind!=CreativeAssetStore.Kind.AUDIO)intent.putExtra(CreativeStaticPackActivity.ASSET_NAME,asset.name());openingPack=true;updateControls();startActivityForResult(intent,PICK_PACK);}});
         dictate.setOnClickListener(v->{if(!busy&&assetsReady&&!openingDictation){stopAudio();openingDictation=true;updateControls();startActivityForResult(new Intent(this,CreativeDictationActivity.class).putExtra(CreativeDictationActivity.INITIAL_TEXT,ocr.getText().toString()),PICK_DICTATION);}});
         recordVoice.setOnClickListener(v->{if(!busy&&assetsReady&&!openingVoice){stopAudio();openingVoice=true;updateControls();startActivityForResult(new Intent(this,CreativeRecordActivity.class),PICK_VOICE);}});
@@ -181,10 +186,68 @@ public final class CreativeInputActivity extends Activity {
             .setMessage(result+"\n\n請確認文案和使用權利。若採用此文案，官方商品資料須如實申報使用 AI；原創作草稿不變。")
             .setNegativeButton("不使用",null).setPositiveButton("採用並製作貼圖",(d,w)->{
                 if(busy||!resumed||openingPack)return;
-                Intent intent=new Intent(this,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,result);
+                String id=UUID.randomUUID().toString();
+                try{provenance.markDraft(id);}catch(IOException|RuntimeException error){status.setText("AI 來源無法保存，未建立貼圖草稿");return;}
+                Intent intent=new Intent(this,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,result).putExtra(CreativeStaticPackActivity.AI_DRAFT_ID,id);
                 if(visual!=null)intent.putExtra(CreativeStaticPackActivity.ASSET_NAME,visual.name());
                 openingPack=true;updateControls();startActivityForResult(intent,PICK_PACK);
             }).create();aiDialog.show();
+    }
+    private void chooseAiDrawing(){
+        if(busy||!resumed||!assetsReady)return;
+        final String brief=draft.getText().toString();
+        final CreativeAssetStore.Asset chosen=selected(),visual=chosen!=null&&chosen.kind!=CreativeAssetStore.Kind.AUDIO?chosen:null;
+        if(brief.length()>CreativeAiDrawingPlan.MAX_BRIEF||(brief.trim().isEmpty()&&visual==null)){
+            status.setText("請準備1,200字元內的構想或選取參考圖片");return;
+        }
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("AI 自主繪圖｜簡約插畫")
+            .setMessage("本機 Gemini Nano 自主決定圖形、構圖與顏色，再繪製透明 PNG；不是寫實生圖。只使用目前文字及您明示選擇的一張參考圖，不讀販售 ZIP 或音檔。")
+            .setNegativeButton("取消",null);
+        if(visual!=null&&!brief.trim().isEmpty())dialog.setNeutralButton("只用文字",(d,w)->generateDrawing(brief,null));
+        if(visual!=null)dialog.setPositiveButton("使用文字／圖片",(d,w)->generateDrawing(brief,visual));
+        else dialog.setPositiveButton("確認繪圖",(d,w)->generateDrawing(brief,null));
+        aiDialog=dialog.create();aiDialog.show();
+    }
+    private void generateDrawing(String brief,CreativeAssetStore.Asset visual){
+        if(busy||!resumed)return;stopAudio();setBusy(true);status.setText("本機 AI 正在構圖與繪畫…");
+        worker.execute(()->{
+            Bitmap reference=null,drawing=null;
+            try{
+                if(visual!=null){
+                    try(FileInputStream in=assetStore.openVerified(visual)){reference=visualBitmap(visual,in);}
+                    int high=Math.max(reference.getWidth(),reference.getHeight());
+                    if(high>768){Bitmap resized=Bitmap.createScaledBitmap(reference,Math.max(1,reference.getWidth()*768/high),Math.max(1,reference.getHeight()*768/high),true);if(resized!=reference)reference.recycle();reference=resized;}
+                }
+                drawing=CreativeAiDrawingRenderer.render(CreativeAiNano.draw(brief,reference));
+                byte[] png=CreativeAiDrawingRenderer.png(drawing);Bitmap preview=drawing;drawing=null;
+                runOnUiThread(()->{if(closed||!resumed){preview.recycle();if(!closed)complete("離開預覽，AI 圖片未保存");return;}complete("AI 插畫已繪製，請核對後保存");reviewDrawing(preview,png);});
+            }catch(CreativeAiNano.NotReady missing){runOnUiThread(()->{if(!closed){complete(aiStateText(missing.state));if(resumed&&missing.state==CreativeAiNano.State.DOWNLOADABLE)offerAiDownload();}});}
+            catch(Exception|LinkageError failure){runOnUiThread(()->{if(!closed)complete("未取得有效 AI 插畫；無固定模板替代，原始資料保留");});}
+            finally{if(reference!=null)reference.recycle();if(drawing!=null)drawing.recycle();}
+        });
+    }
+    private void reviewDrawing(Bitmap bitmap,byte[] png){
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xffdddddd);
+        panel.addView(image,new LinearLayout.LayoutParams(-1,(int)(300*getResources().getDisplayMetrics().density)));
+        TextView note=new TextView(this);note.setTextSize(18);note.setText("採用後保存透明 PNG 及 AI 來源標記，商品須如實申報。");panel.addView(note);
+        aiDialog=new AlertDialog.Builder(this).setTitle("AI 原創插畫預覽").setView(panel)
+            .setNegativeButton("不採用",null).setPositiveButton("採用並保存私密素材",(d,w)->saveDrawing(png)).create();
+        aiDialog.setOnDismissListener(d->{image.setImageDrawable(null);bitmap.recycle();});aiDialog.show();
+    }
+    private void saveDrawing(byte[] png){
+        if(busy||!resumed)return;setBusy(true);status.setText("保存透明 PNG 及 AI 來源…");
+        worker.execute(()->{
+            try{
+                byte[] hash=MessageDigest.getInstance("SHA-256").digest(png);StringBuilder hex=new StringBuilder();
+                for(byte b:hash)hex.append(String.format(Locale.ROOT,"%02x",b&255));
+                String name="image-"+hex+".asset";
+                provenance.markAsset(name); // Mark before private image commit; never leave an unmarked AI image.
+                CreativeAssetStore.Asset asset=assetStore.importOriginal(CreativeAssetStore.Kind.IMAGE,new ByteArrayInputStream(png),CreativeMedia::validateImage);
+                if(!name.equals(asset.name()))throw new IOException("image identity");
+                refreshAssets(asset,"AI 插畫已保存，可接續製作貼圖；原資料保留");
+            }catch(Exception failure){refreshAssets(null,"AI 插畫保存未完成／容量不足；既有資料保留");}
+        });
     }
     private void confirmOcr(Runnable action){
         if(ocr.length()==0){action.run();return;}
@@ -210,7 +273,7 @@ public final class CreativeInputActivity extends Activity {
     }
     private void updateControls(){
         CreativeAssetStore.Asset a=selected();
-        choose.setEnabled(!busy&&assetsReady&&!openingDocument);batchImages.setEnabled(!busy&&assetsReady&&!openingDocument);importText.setEnabled(!busy&&assetsReady&&!openingDocument);addAudio.setEnabled(!busy&&assetsReady&&!openingDocument);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);takePhoto.setEnabled(!busy&&assetsReady&&!openingCamera);dictate.setEnabled(!busy&&assetsReady&&!openingDictation);makePack.setEnabled(!busy&&assetsReady&&!openingPack);aiCreate.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument);
+        choose.setEnabled(!busy&&assetsReady&&!openingDocument);batchImages.setEnabled(!busy&&assetsReady&&!openingDocument);importText.setEnabled(!busy&&assetsReady&&!openingDocument);addAudio.setEnabled(!busy&&assetsReady&&!openingDocument);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);takePhoto.setEnabled(!busy&&assetsReady&&!openingCamera);dictate.setEnabled(!busy&&assetsReady&&!openingDictation);makePack.setEnabled(!busy&&assetsReady&&!openingPack);aiCreate.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument);aiDraw.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument);
         editInk.setEnabled(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.INK);
         merge.setEnabled(!busy);ocr.setEnabled(!busy);
         assetPicker.setEnabled(!busy&&assetsReady&&!assets.isEmpty());
@@ -230,7 +293,7 @@ public final class CreativeInputActivity extends Activity {
                 assets=fresh;assetsReady=true;
                 List<String> labels=new ArrayList<>();int img=0,audio=0,ink=0,index=0,selected=0;
                 for(CreativeAssetStore.Asset asset:fresh){
-                    String type=asset.kind==CreativeAssetStore.Kind.IMAGE?"圖片 "+(++img):asset.kind==CreativeAssetStore.Kind.AUDIO?"原音 "+(++audio):"筆跡 "+(++ink);
+                    String type=asset.kind==CreativeAssetStore.Kind.IMAGE?(provenance.asset(asset.name())?"AI 圖片 ":"圖片 ")+(++img):asset.kind==CreativeAssetStore.Kind.AUDIO?"原音 "+(++audio):"筆跡 "+(++ink);
                     labels.add(type+"｜"+String.format(Locale.TAIWAN,"%.2f MiB",asset.size/(1024.0*1024.0)));
                     if(select!=null&&asset.name().equals(select.name()))selected=index;
                     index++;
