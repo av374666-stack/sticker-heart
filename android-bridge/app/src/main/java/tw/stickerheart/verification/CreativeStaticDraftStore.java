@@ -56,7 +56,7 @@ final class CreativeStaticDraftStore {
         synchronized(LOCK){
             List<CreativeStaticDraftCodec.Snapshot> good=new ArrayList<>();int unreadable=0;
             for(String id:ids())try{good.add(read(id));}catch(IOException|RuntimeException e){unreadable++;}
-            good.sort((a,b)->{int order=Long.compare(b.updated,a.updated);return order!=0?order:a.id.compareTo(b.id);});
+            Collections.sort(good,(a,b)->{int order=Long.compare(b.updated,a.updated);return order!=0?order:a.id.compareTo(b.id);});
             return new Catalog(good,unreadable);
         }
     }
