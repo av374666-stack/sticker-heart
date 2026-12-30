@@ -17,19 +17,19 @@ import java.util.concurrent.Executors;
 
 /** Independent private native creative input. Never touches LINE, an approved ZIP, or a signing key. */
 public final class CreativeInputActivity extends Activity {
-    private static final int PICK_IMAGE=71,PICK_AUDIO=72,PICK_INK=73,PICK_VOICE=74;
+    private static final int PICK_IMAGE=71,PICK_AUDIO=72,PICK_INK=73,PICK_VOICE=74,PICK_CAMERA=75;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private EditText draft,ocr;
     private TextView status;
-    private Button choose,merge,save,addAudio,preview,recognizeExisting,remove,newInk,editInk,recordVoice;
+    private Button choose,merge,save,addAudio,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto;
     private Spinner assetPicker;
     private CreativeAssetStore assetStore;
     private List<CreativeAssetStore.Asset> assets=Collections.emptyList();
     private MediaPlayer playing;
     private Uri pendingUri;
     private int pendingRequest;
-    private String pendingInk,pendingVoice;
-    private boolean openingVoice;
+    private String pendingInk,pendingVoice,pendingCameraAsset;
+    private boolean openingVoice,openingCamera;
     private AlertDialog imageDialog;
     private boolean busy,closed,loaded,resumed,assetsReady;
     private String saved="";
@@ -48,9 +48,10 @@ public final class CreativeInputActivity extends Activity {
             content.setPadding(pad+insets.getSystemWindowInsetLeft(),pad+insets.getSystemWindowInsetTop(),pad+insets.getSystemWindowInsetRight(),pad+insets.getSystemWindowInsetBottom());return insets;
         });
         TextView title=label("AI 本機創作案件",28);title.setTextColor(GOLD);content.addView(title);
-        content.addView(label("同一個本機案件：文字、選取圖片、原音檔、直接錄音及可編輯手寫筆跡。選取素材存私密原始副本。",18));
+        content.addView(label("同一個本機案件：文字、選取圖片、直接拍照、原音檔、直接錄音及可編輯手寫筆跡。選取素材存私密原始副本。",18));
         draft=editor("創作草稿");content.addView(draft);
         choose=button("照片／筆跡圖片辨識");content.addView(choose);
+        takePhoto=button("直接拍照／辨識");content.addView(takePhoto);
         addAudio=button("加入原音檔");content.addView(addAudio);
         recordVoice=button("直接錄音");content.addView(recordVoice);
         newInk=button("直接手寫／畫圖");content.addView(newInk);
@@ -70,7 +71,7 @@ public final class CreativeInputActivity extends Activity {
             loaded=!file.getBaseFile().exists();
         }catch(IOException failure){loaded=false;}
         draft.setText(state==null?saved:state.getString("draft",saved));
-        if(state!=null){ocr.setText(state.getString("ocr",""));String uri=state.getString("pendingUri");if(uri!=null){pendingUri=Uri.parse(uri);pendingRequest=state.getInt("pendingRequest");}pendingInk=state.getString("pendingInk");pendingVoice=state.getString("pendingVoice");openingVoice=state.getBoolean("openingVoice");}
+        if(state!=null){ocr.setText(state.getString("ocr",""));String uri=state.getString("pendingUri");if(uri!=null){pendingUri=Uri.parse(uri);pendingRequest=state.getInt("pendingRequest");}pendingInk=state.getString("pendingInk");pendingVoice=state.getString("pendingVoice");openingVoice=state.getBoolean("openingVoice");pendingCameraAsset=state.getString("pendingCameraAsset");openingCamera=state.getBoolean("openingCamera");}
         if(!loaded)status.setText("原草稿無法讀取；保留原檔，暫停保存");
         choose.setOnClickListener(v->{
             if(busy||!assetsReady)return;
@@ -83,6 +84,7 @@ public final class CreativeInputActivity extends Activity {
                 ocr.setText("");status.setText("已加入創作草稿，尚未保存");
             }catch(IllegalArgumentException over){status.setText("超過 12,000 字元；兩份文字均保留，請先整理。");}
         });
+        takePhoto.setOnClickListener(v->{if(!busy&&assetsReady&&!openingCamera)confirmOcr(()->{stopAudio();openingCamera=true;updateControls();startActivityForResult(new Intent(this,CreativeCameraActivity.class).putExtra(CreativeCameraActivity.OPEN_NOW,true),PICK_CAMERA);});});
         save.setOnClickListener(v->saveDraft());
         save.setEnabled(loaded);
         addAudio.setOnClickListener(v->{if(!busy&&assetsReady)pick(PICK_AUDIO);});
@@ -129,7 +131,7 @@ public final class CreativeInputActivity extends Activity {
     }
     private void updateControls(){
         CreativeAssetStore.Asset a=selected();
-        choose.setEnabled(!busy&&assetsReady);addAudio.setEnabled(!busy&&assetsReady);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);
+        choose.setEnabled(!busy&&assetsReady);addAudio.setEnabled(!busy&&assetsReady);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);takePhoto.setEnabled(!busy&&assetsReady&&!openingCamera);
         editInk.setEnabled(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.INK);
         merge.setEnabled(!busy);ocr.setEnabled(!busy);
         assetPicker.setEnabled(!busy&&assetsReady&&!assets.isEmpty());
@@ -162,12 +164,18 @@ public final class CreativeInputActivity extends Activity {
                 adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
                 assetPicker.setAdapter(adapter);assetPicker.setSelection(selected);
                 complete(message+"｜圖片 "+img+"、原音 "+audio+"、筆跡 "+ink+"（最多 12 份）"+(loaded?"":"；原文字草稿無法讀取"));
-                if(pendingVoice!=null)consumePendingVoice();else if(pendingInk!=null)consumePendingInk();else if(pendingUri!=null)consumePendingImport();
+                if(pendingCameraAsset!=null)consumePendingCamera();else if(pendingVoice!=null)consumePendingVoice();else if(pendingInk!=null)consumePendingInk();else if(pendingUri!=null)consumePendingImport();
             });
         }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){assetsReady=false;complete("無法讀取案件素材；保留原資料，停止素材操作。");}});}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
+        if(request==PICK_CAMERA){
+            openingCamera=false;updateControls();
+            if(result==RESULT_OK&&data!=null){String name=data.getStringExtra(CreativeCameraActivity.ASSET_NAME);if(name!=null&&name.matches("image-[0-9a-f]{64}\\.asset")){pendingCameraAsset=name;if(!busy)consumePendingCamera();return;}}
+            if(!busy){setBusy(true);worker.execute(()->refreshAssets(null,"本機案件素材已載入"));}
+            return;
+        }
         if(request==PICK_VOICE){
             openingVoice=false;updateControls();
             if(result==RESULT_OK&&data!=null){String name=data.getStringExtra(CreativeRecordActivity.ASSET_NAME);if(name!=null&&name.matches("audio-[0-9a-f]{64}\\.asset")){pendingVoice=name;if(!busy)consumePendingVoice();return;}}
@@ -184,6 +192,15 @@ public final class CreativeInputActivity extends Activity {
         pendingUri=uri;pendingRequest=request;
         // Activity recreation can deliver a picker result before the initial case scan completes.
         if(!busy)consumePendingImport();
+    }
+    private void consumePendingCamera(){
+        if(pendingCameraAsset==null||busy)return;String name=pendingCameraAsset;pendingCameraAsset=null;
+        setBusy(true);status.setText("核對並辨識原始相片…");worker.execute(()->{
+            try{CreativeAssetStore.Asset match=null;for(CreativeAssetStore.Asset a:assetStore.list())if(a.kind==CreativeAssetStore.Kind.IMAGE&&a.name().equals(name)){match=a;break;}
+                if(match==null){refreshAssets(null,"沒有找到新增相片；既有資料保留");return;}
+                recognizeOnWorker(match);
+            }catch(IOException|RuntimeException e){refreshAssets(null,"相片清單未能核對；既有資料保留");}
+        });
     }
     private void consumePendingVoice(){
         if(pendingVoice==null||busy)return;String name=pendingVoice;pendingVoice=null;
@@ -303,6 +320,7 @@ public final class CreativeInputActivity extends Activity {
         if(pendingUri!=null){out.putString("pendingUri",pendingUri.toString());out.putInt("pendingRequest",pendingRequest);}
         if(pendingInk!=null)out.putString("pendingInk",pendingInk);
         if(pendingVoice!=null)out.putString("pendingVoice",pendingVoice);out.putBoolean("openingVoice",openingVoice);
+        if(pendingCameraAsset!=null)out.putString("pendingCameraAsset",pendingCameraAsset);out.putBoolean("openingCamera",openingCamera);
     }
     @Override public void onBackPressed(){
         if(busy){status.setText("正在處理素材，請等候完成；既有資料不變。");return;}
