@@ -381,6 +381,23 @@ public final class FormContinuationDeviceTest {
                     assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry((p+1)%4,0,0,card.isEditable(),card.isPassword(),raw,""));
                     assertFalse(FormAssistPolicy.actionLabel(raw,FormAssistPolicy.TITLES[p],FormAssistPolicy.SERIES[p]));
                 }finally{card.recycle();}
+                // An official management card can expose its composite title
+                // through contentDescription instead of the visible text.
+                // Recreate the node and require the same deny-only result.
+                renderEvidence(inst,activity,"ci-manager",cards[p],"Editing");
+                AccessibilityNodeInfo descriptionCard=await(automation,cards[p],null);
+                try{
+                    String description=descriptionCard.getContentDescription().toString();
+                    String label=descriptionCard.getText()==null?"":descriptionCard.getText().toString();
+                    assertEquals(cards[p],description);
+                    assertTrue(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,0,0,
+                        descriptionCard.isEditable(),descriptionCard.isPassword(),label,description));
+                    assertTrue(FormAssistPolicy.existingSeriesBlocksSmartEntry(p,1,0,
+                        descriptionCard.isEditable(),descriptionCard.isPassword(),label,description));
+                    assertFalse(FormAssistPolicy.existingSeriesBlocksSmartEntry((p+1)%4,0,0,
+                        descriptionCard.isEditable(),descriptionCard.isPassword(),label,description));
+                    assertFalse(FormAssistPolicy.actionLabel(description,FormAssistPolicy.TITLES[p],FormAssistPolicy.SERIES[p]));
+                }finally{descriptionCard.recycle();}
             }
         }finally{inst.runOnMainSync(activity::finish);}
     }
