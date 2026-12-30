@@ -52,12 +52,22 @@ public final class CreativeInputDeviceTest {
         Intent intent=new Intent(context,CreativeInputActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
         Activity activity=inst.startActivitySync(intent);
         try{
+            java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
+            for(int i=0;i<100&&!ready.get();i++){
+                inst.runOnMainSync(()->{Button b=findButton(activity.findViewById(android.R.id.content),"加入原音檔");ready.set(b!=null&&b.isEnabled());});
+                if(!ready.get())android.os.SystemClock.sleep(50);
+            }
+            assertTrue("Native case not ready",ready.get());
             inst.runOnMainSync(()->{
                 View root=activity.findViewById(android.R.id.content);
                 EditText draft=findEditor(root,"創作草稿"),ocr=findEditor(root,"辨識結果（可修正）");
                 Button merge=findButton(root,"加入創作草稿");
                 assertNotNull(draft);assertNotNull(ocr);assertNotNull(merge);
                 assertNotNull(findButton(root,"照片／筆跡圖片辨識"));
+                assertNotNull(findButton(root,"加入原音檔"));
+                assertNotNull(findButton(root,"預覽選取素材"));
+                assertNotNull(findButton(root,"辨識選取圖片"));
+                assertNotNull(findButton(root,"移除選取副本"));
                 assertNotNull(findButton(root,"保存本機創作文字"));
                 draft.setText("保留原文");ocr.setText("新辨識結果");
                 assertEquals("保留原文",draft.getText().toString());

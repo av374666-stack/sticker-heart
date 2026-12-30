@@ -42,6 +42,10 @@ public class StableUpgradeTest {
         LocalSourceVault vault=new LocalSourceVault(new File(c.getNoBackupFilesDir(),"ci-source-vault"));
         assertTrue(vault.save(inputs,names,hashes));assertEquals(4,vault.ready().size());
         for(File f:inputs)assertTrue(f.delete());
+        CreativeAssetStore creative=new CreativeAssetStore(new File(c.getNoBackupFilesDir(),"ci-creative-upgrade"));
+        byte[] wav=CreativeAssetDeviceTest.wavFixture();
+        CreativeAssetStore.Asset sound=creative.importOriginal(CreativeAssetStore.Kind.AUDIO,new java.io.ByteArrayInputStream(wav),CreativeMedia::validateAudio);
+        assertArrayEquals(wav,CreativeAssetDeviceTest.read(creative,sound));
         // Full-count screen evidence must preserve the upload ambiguity bit,
         // survive the same-signature update, and never act as a review receipt.
         SaleCheckpoint checkpoint=new SaleCheckpoint(c);
@@ -80,6 +84,10 @@ public class StableUpgradeTest {
             }
             assertArrayEquals(expectedBytes,got);
         }
+        CreativeAssetStore creative=new CreativeAssetStore(new File(c.getNoBackupFilesDir(),"ci-creative-upgrade"));
+        assertEquals(1,creative.list().size());CreativeAssetStore.Asset sound=creative.list().get(0);
+        assertArrayEquals(CreativeAssetDeviceTest.wavFixture(),CreativeAssetDeviceTest.read(creative,sound));
+        creative.remove(sound);assertTrue(creative.list().isEmpty());
         SaleCheckpoint checkpoint=new SaleCheckpoint(c);
         assertTrue(checkpoint.uploadedScreen(0));
         assertTrue(checkpoint.uncertain(0));
