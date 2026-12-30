@@ -90,7 +90,12 @@ final class CreativeStaticPack {
     private static void entry(ZipOutputStream zip,String name,Bitmap bitmap)throws IOException{
         byte[] data=png(bitmap);ZipEntry e=new ZipEntry(name);e.setTime(0);zip.putNextEntry(e);zip.write(data);zip.closeEntry();
     }
+    interface SourceLoader {Bitmap load(int index)throws IOException;}
     static File build(File directory,Bitmap source,List<String> labels)throws IOException{
+        return buildWithSources(directory,labels,index->source);
+    }
+    /** The caller owns and reuses/recycles source bitmaps; the builder owns only sticker renders. */
+    static File buildWithSources(File directory,List<String> labels,SourceLoader sources)throws IOException{
         if(!directory.isDirectory()&&!directory.mkdirs())throw new IOException("preview folder");
         if(labels==null)throw new IOException("missing captions");
         StringBuilder text=new StringBuilder();for(String label:labels){if(text.length()>0)text.append('\n');text.append(label);}
@@ -99,7 +104,7 @@ final class CreativeStaticPack {
         try{
             try(FileOutputStream raw=new FileOutputStream(stage);ZipOutputStream zip=new ZipOutputStream(raw)){
                 for(int i=0;i<labels.size();i++){
-                    Bitmap sticker=compose(source,labels.get(i));
+                    Bitmap sticker=compose(sources.load(i),labels.get(i));
                     try{entry(zip,String.format(Locale.ROOT,"%02d.png",i+1),sticker);if(i==0){first=sticker;sticker=null;}}
                     finally{if(sticker!=null)sticker.recycle();}
                 }
@@ -109,6 +114,7 @@ final class CreativeStaticPack {
                 zip.finish();zip.flush();raw.getFD().sync();
             }
             if(!StaticZipValidator.INSTANCE.validate(stage,labels.size()))throw new IOException("static ZIP preflight");
+            verifyGeneratedContents(stage,labels.size());
             String hash=digest(stage);File result=new File(directory,"pack-"+hash+".zip");
             if(result.exists()){verify(result,labels.size());return result;}
             if(!stage.renameTo(result))throw new IOException("private preview commit");
@@ -127,6 +133,67 @@ final class CreativeStaticPack {
     static void verify(File f,int count)throws IOException{
         if(f==null||!f.isFile()||!f.getName().matches(NAME)||!f.getName().equals("pack-"+digest(f)+".zip")||
             !StaticZipValidator.INSTANCE.validate(f,count))throw new IOException("preview integrity");
+        verifyGeneratedContents(f,count);
+    }
+    /** Independent checks of actual PNGs, not merely dimensions or the archive filename. */
+    static void verifyGeneratedContents(File file,int count)throws IOException{
+        Set<String> seen=new HashSet<>();
+        try(ZipFile zip=new ZipFile(file)){
+            for(int i=1;i<=count+2;i++){
+                String name=i<=count?String.format(Locale.ROOT,"%02d.png",i):i==count+1?"main.png":"tab.png";
+                ZipEntry e=zip.getEntry(name);if(e==null||e.getSize()<1||e.getSize()>MAX_PNG)throw new IOException("missing/oversize PNG");
+                ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                try(InputStream in=zip.getInputStream(e)){
+                    byte[] buf=new byte[8192];int size;while((size=in.read(buf))!=-1){
+                        if(size<=0||bytes.size()+size>MAX_PNG)throw new IOException("PNG bounds");bytes.write(buf,0,size);
+                    }
+                }
+                byte[] data=bytes.toByteArray();verifyPng(data,i<=count?10:6);
+                if(i<=count&&!seen.add(digest(new ByteArrayInputStream(data))))throw new IOException("duplicate sticker image");
+            }
+        }
+    }
+    static void verifyPng(byte[] data,int margin)throws IOException{
+        byte[] magic={(byte)137,80,78,71,13,10,26,10};
+        if(data==null||data.length<33||data.length>MAX_PNG||!Arrays.equals(magic,Arrays.copyOf(data,8)))throw new IOException("PNG header");
+        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(data,8,data.length-8))){
+            int density=0;boolean first=true,ended=false,seenIdat=false;
+            while(in.available()>0){
+                int size=in.readInt();if(size<0||size>in.available()-8)throw new IOException("PNG chunk length");
+                byte[] type=new byte[4],body=new byte[size];in.readFully(type);in.readFully(body);int crc=in.readInt();
+                CRC32 check=new CRC32();check.update(type);check.update(body);if((int)check.getValue()!=crc)throw new IOException("PNG CRC");
+                String name=new String(type,java.nio.charset.StandardCharsets.US_ASCII);
+                if(first&&!"IHDR".equals(name))throw new IOException("PNG IHDR");
+                first=false;
+                if("IDAT".equals(name))seenIdat=true;
+                if("pHYs".equals(name)){
+                    if(++density!=1||seenIdat||size!=9)throw new IOException("PNG physical dimensions");
+                    try(DataInputStream d=new DataInputStream(new ByteArrayInputStream(body))){
+                        int x=d.readInt(),y=d.readInt(),unit=d.readUnsignedByte();
+                        if(x!=y||x<2835||unit!=1)throw new IOException("PNG resolution below 72dpi");
+                    }
+                }
+                if("IEND".equals(name)){if(size!=0)throw new IOException("PNG end size");ended=true;break;}
+            }
+            if(!ended||!seenIdat||density!=1||in.available()!=0)throw new IOException("PNG incomplete");
+        }
+        BitmapFactory.Options bounds=new BitmapFactory.Options();bounds.inJustDecodeBounds=true;BitmapFactory.decodeByteArray(data,0,data.length,bounds);
+        if(bounds.outWidth>370||bounds.outHeight>320||bounds.outWidth<=margin*2||bounds.outHeight<=margin*2)throw new IOException("PNG bounded decode");
+        Bitmap bmp=BitmapFactory.decodeByteArray(data,0,data.length);if(bmp==null)throw new IOException("PNG decode");
+        try{
+            int w=bmp.getWidth(),h=bmp.getHeight();if(w>370||h>320||w<=margin*2||h<=margin*2)throw new IOException("PNG image bounds");
+            int[] row=new int[w];boolean visible=false;
+            for(int y=0;y<h;y++){
+                bmp.getPixels(row,0,w,0,y,w,1);
+                for(int x=0;x<w;x++){
+                    int alpha=Color.alpha(row[x]);
+                    if(x<margin||y<margin||x>=w-margin||y>=h-margin){
+                        if(alpha!=0)throw new IOException("PNG transparent margin");
+                    }else if(alpha>0)visible=true;
+                }
+            }
+            if(!visible)throw new IOException("blank PNG");
+        }finally{bmp.recycle();}
     }
     static File exact(File directory,String name)throws IOException{
         if(name==null||!name.matches(NAME))throw new IOException("invalid preview name");

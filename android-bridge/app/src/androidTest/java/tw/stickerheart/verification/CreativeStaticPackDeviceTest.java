@@ -58,6 +58,54 @@ public final class CreativeStaticPackDeviceTest {
         try(FileOutputStream append=new FileOutputStream(pack,true)){append.write(1);}
         try{CreativeStaticPack.copyVerified(pack,8,new ByteArrayOutputStream());fail("tampered pack exported");}catch(IOException expected){}
     }
+    private static byte[] withoutDensity(byte[] bytes)throws IOException{
+        ByteArrayOutputStream out=new ByteArrayOutputStream();out.write(bytes,0,8);
+        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes,8,bytes.length-8));DataOutputStream data=new DataOutputStream(out)){
+            while(in.available()>0){int count=in.readInt();byte[] type=new byte[4],body=new byte[count];in.readFully(type);in.readFully(body);int crc=in.readInt();
+                if("pHYs".equals(new String(type,"US-ASCII")))continue;
+                data.writeInt(count);data.write(type);data.write(body);data.writeInt(crc);
+            }
+        }return out.toByteArray();
+    }
+    @Test public void independentSourcePlanAndStrictPngPreflight()throws Exception{
+        List<String> labels=CreativeStaticPack.captions(CAPTIONS);
+        String redId="image-"+String.format(Locale.ROOT,"%064d",1)+".asset",blueId="image-"+String.format(Locale.ROOT,"%064d",2)+".asset";
+        Map<String,String> sources=new HashMap<>();sources.put(labels.get(1),blueId);sources.put(labels.get(2),"");
+        List<String> plan=CreativeStaticPackPlan.resolve(labels,redId,sources);
+        assertEquals(redId,plan.get(0));assertEquals(blueId,plan.get(1));assertEquals("",plan.get(2));assertEquals(redId,plan.get(3));
+        String key=CreativeStaticPackPlan.identity(labels,plan);
+        sources.put(labels.get(1),redId);assertNotEquals(key,CreativeStaticPackPlan.identity(labels,CreativeStaticPackPlan.resolve(labels,redId,sources)));
+        try{CreativeStaticPackPlan.resolve(labels,"../../foreign",Collections.emptyMap());fail("invalid source accepted");}catch(IllegalArgumentException expected){}
+        Bitmap red=Bitmap.createBitmap(200,100,Bitmap.Config.ARGB_8888),blue=Bitmap.createBitmap(200,100,Bitmap.Config.ARGB_8888);red.eraseColor(Color.RED);blue.eraseColor(Color.BLUE);
+        File folder=new File(context().getCacheDir(),"mixed-pack-"+UUID.randomUUID());assertTrue(folder.mkdirs());
+        File pack;
+        try{pack=CreativeStaticPack.buildWithSources(folder,labels,index->plan.get(index).equals(redId)?red:plan.get(index).equals(blueId)?blue:null);}
+        finally{red.recycle();blue.recycle();}
+        CreativeStaticPack.verify(pack,8);
+        try(ZipFile zip=new ZipFile(pack)){
+            byte[] first,second;try(InputStream in=zip.getInputStream(zip.getEntry("01.png"))){first=read(in);}
+            try(InputStream in=zip.getInputStream(zip.getEntry("02.png"))){second=read(in);}
+            Bitmap a=BitmapFactory.decodeByteArray(first,0,first.length),b=BitmapFactory.decodeByteArray(second,0,second.length);
+            try{assertEquals(Color.RED,a.getPixel(185,110));assertEquals(Color.BLUE,b.getPixel(185,110));}finally{a.recycle();b.recycle();}
+            CreativeStaticPack.verifyPng(first,10);
+            try{CreativeStaticPack.verifyPng(withoutDensity(first),10);fail("missing physical resolution passed");}catch(IOException expected){}
+            Bitmap opaque=Bitmap.createBitmap(370,320,Bitmap.Config.ARGB_8888);opaque.eraseColor(Color.WHITE);
+            try{try{CreativeStaticPack.verifyPng(CreativeStaticPack.png(opaque),10);fail("opaque edges passed");}catch(IOException expected){}}finally{opaque.recycle();}
+            Bitmap blank=Bitmap.createBitmap(370,320,Bitmap.Config.ARGB_8888);
+            try{try{CreativeStaticPack.verifyPng(CreativeStaticPack.png(blank),10);fail("blank image passed");}catch(IOException expected){}}finally{blank.recycle();}
+            File stage=new File(folder,"modified.zip");
+            try(ZipOutputStream out=new ZipOutputStream(new FileOutputStream(stage))){
+                Enumeration<? extends ZipEntry> entries=zip.entries();while(entries.hasMoreElements()){
+                    ZipEntry entry=entries.nextElement();byte[] data;try(InputStream in=zip.getInputStream(entry)){data=read(in);}
+                    if("01.png".equals(entry.getName()))data=withoutDensity(data);
+                    out.putNextEntry(new ZipEntry(entry.getName()));out.write(data);out.closeEntry();
+                }
+            }
+            assertTrue("basic structural validator accepts this otherwise valid PNG archive",tw.stickerheart.StaticZipValidator.INSTANCE.validate(stage,8));
+            File renamed=new File(folder,"pack-"+CreativeStaticPack.digest(stage)+".zip");assertTrue(stage.renameTo(renamed));
+            try{CreativeStaticPack.verify(renamed,8);fail("strict preflight accepted self-consistent archive lacking DPI");}catch(IOException expected){}
+        }
+    }
     @Test public void actualNativeTextOnlyPreviewEnablesExportAfterRender(){
         android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         Activity screen=inst.startActivitySync(new Intent(context(),CreativeStaticPackActivity.class)
@@ -71,6 +119,7 @@ public final class CreativeStaticPackDeviceTest {
             java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
             for(int i=0;i<240&&!ready.get();i++){inst.runOnMainSync(()->ready.set(find(screen.findViewById(android.R.id.content),"另存已檢查 ZIP").isEnabled()));if(!ready.get())android.os.SystemClock.sleep(100);}
             assertTrue("real composed/resized PNG ZIP preview not ready",ready.get());
+            inst.runOnMainSync(()->assertNotNull(find(screen.findViewById(android.R.id.content),"編輯本張")));
         }finally{inst.runOnMainSync(screen::finish);}
     }
 }
