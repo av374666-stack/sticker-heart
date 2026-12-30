@@ -58,7 +58,7 @@ adb shell am instrument -w -e class 'tw.stickerheart.verification.HandoffIntegra
 grep -q 'OK (2 tests)' "$D/handoff-integration.txt"
 # Actual bundled OCR and non-overwriting text merge in the signed native creative screen.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeInputDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-input.txt"
-grep -q 'OK (2 tests)' "$D/creative-input.txt"
+grep -q 'OK (3 tests)' "$D/creative-input.txt"
 # Original image/audio files are preserved, previewed, verified and removed in a private case.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeAssetDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-assets.txt"
 grep -q 'OK (2 tests)' "$D/creative-assets.txt"

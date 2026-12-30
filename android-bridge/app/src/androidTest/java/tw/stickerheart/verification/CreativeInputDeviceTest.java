@@ -2,6 +2,8 @@ package tw.stickerheart.verification;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.ClipData;
+import android.net.Uri;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.*;
@@ -11,7 +13,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.google.android.gms.tasks.Tasks;
 import java.io.*;
-import java.util.Locale;
+import java.util.*;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.TimeUnit;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -64,6 +67,8 @@ public final class CreativeInputDeviceTest {
                 Button merge=findButton(root,"加入創作草稿");
                 assertNotNull(draft);assertNotNull(ocr);assertNotNull(merge);
                 assertNotNull(findButton(root,"照片／筆跡圖片辨識"));
+                assertNotNull(findButton(root,"一次加入多張圖片"));
+                assertNotNull(findButton(root,"匯入文字檔"));
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
                 assertNotNull(findButton(root,"本機語音聽寫"));
@@ -83,6 +88,52 @@ public final class CreativeInputDeviceTest {
                 // No save button click, no original ZIP or existing personal draft is changed.
             });
         }finally{inst.runOnMainSync(activity::finish);}
+    }
+    @Test public void boundedBatchDocumentsAndStrictTextImport() throws Exception {
+        Uri one=Uri.parse("content://test.documents/document/one");
+        Uri bad=Uri.parse("content://test.documents/document/bad");
+        Uri two=Uri.parse("content://test.documents/document/two");
+        ClipData clip=ClipData.newRawUri("images",one);clip.addItem(new ClipData.Item(bad));clip.addItem(new ClipData.Item(two));
+        Intent result=new Intent().setData(one);result.setClipData(clip);
+        List<Uri> selected=CreativeSourceSelection.fromResult(result,12);
+        assertEquals(Arrays.asList(one,bad,two),selected);
+        assertEquals(selected,CreativeSourceSelection.restore(Arrays.asList(one.toString(),bad.toString(),two.toString())));
+        try{CreativeSourceSelection.fromResult(result,1);fail("multiple accepted for single");}catch(IllegalArgumentException expected){}
+        try{CreativeSourceSelection.fromResult(new Intent().setData(Uri.parse("file:///tmp/x")),12);fail("file URL accepted");}catch(IllegalArgumentException expected){}
+        ClipData malformed=ClipData.newRawUri("images",one);malformed.addItem(new ClipData.Item("not a document"));
+        Intent malformedResult=new Intent();malformedResult.setClipData(malformed);
+        try{CreativeSourceSelection.fromResult(malformedResult,12);fail("text clip accepted");}catch(IllegalArgumentException expected){}
+        ClipData excess=ClipData.newRawUri("images",one);
+        for(int i=0;i<12;i++)excess.addItem(new ClipData.Item(Uri.parse("content://test.documents/document/"+i)));
+        Intent excessResult=new Intent();excessResult.setClipData(excess);
+        try{CreativeSourceSelection.fromResult(excessResult,12);fail("over-limit selection accepted");}catch(IllegalArgumentException expected){}
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File sandbox=new File(context.getCacheDir(),"batch-test-"+UUID.randomUUID());
+        assertTrue(sandbox.mkdirs());
+        try{
+            byte[] a=png(Color.RED),b=png(Color.BLUE);
+            CreativeAssetStore assets=new CreativeAssetStore(sandbox);
+            CreativeSourceSelection.Batch batch=CreativeSourceSelection.importImages(selected,assets,uri->new ByteArrayInputStream(uri.equals(one)?a:uri.equals(two)?b:new byte[]{1,2,3}));
+            assertEquals(2,batch.accepted);assertEquals(1,batch.failed);
+            assertEquals(2,assets.list().size());
+            assertNotNull(batch.last);
+            try(FileInputStream in=assets.openVerified(batch.last)){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buf=new byte[128];int n;while((n=in.read(buf))>=0)bytes.write(buf,0,n);assertArrayEquals(b,bytes.toByteArray());}
+            CreativeSourceSelection.Batch again=CreativeSourceSelection.importImages(Arrays.asList(one,two),assets,uri->new ByteArrayInputStream(uri.equals(one)?a:b));
+            assertEquals(2,again.accepted);assertEquals(0,again.failed);assertEquals(2,assets.list().size());
+        }finally{File[] items=sandbox.listFiles();if(items!=null)for(File item:items)item.delete();sandbox.delete();}
+        String imported=CreativeTextDraft.readImported(new ByteArrayInputStream("\uFEFF祝福\r\n平安\r喜樂".getBytes(StandardCharsets.UTF_8)));
+        assertEquals("祝福\n平安\n喜樂",imported);
+        assertEquals("原草稿\n"+imported,CreativeTextDraft.merge("原草稿",imported));
+        for(byte[] invalid:new byte[][]{new byte[]{(byte)0xc3,0x28},new byte[]{'a',0,'b'},new byte[0]}){
+            try{CreativeTextDraft.readImported(new ByteArrayInputStream(invalid));fail("invalid imported text");}catch(IOException expected){}
+        }
+        byte[] tooLong=new byte[CreativeTextDraft.LIMIT+1];Arrays.fill(tooLong,(byte)'a');
+        try{CreativeTextDraft.readImported(new ByteArrayInputStream(tooLong));fail("oversize text");}catch(IOException expected){}
+    }
+    private static byte[] png(int color){
+        Bitmap image=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);
+        try{image.eraseColor(color);ByteArrayOutputStream bytes=new ByteArrayOutputStream();assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,bytes));return bytes.toByteArray();}
+        finally{image.recycle();}
     }
     private static EditText findEditor(View v,String hint){
         if(v instanceof EditText&&hint.contentEquals(((EditText)v).getHint()))return (EditText)v;
