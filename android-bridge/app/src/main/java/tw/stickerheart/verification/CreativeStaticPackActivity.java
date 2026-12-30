@@ -18,12 +18,13 @@ public final class CreativeStaticPackActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private TextView status,draftStatus,sourceHint;
     private EditText captions;
-    private Button render,export,saveDraft,resumeDraft,prepareSale,revokeSale,animated;
+    private Button render,export,saveDraft,resumeDraft,productDetails,prepareSale,revokeSale,animated;
     private LinearLayout gallery;
-    private AlertDialog sourceDialog;
+    private AlertDialog sourceDialog,productDialog;
     private File folder;
     private CreativeAssetStore store;
     private CreativeStaticDraftStore draftStore;
+    private CreativeProductStore productStore;
     private String draftId;
     private boolean draftDirty,draftSaved,restoringDraft;
     private final android.os.Handler draftHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -38,6 +39,7 @@ public final class CreativeStaticPackActivity extends Activity {
         folder=new File(getCacheDir(),"creative-static-preview-v1");
         store=new CreativeAssetStore(new File(getNoBackupFilesDir(),"creative-case-assets-v1"));
         draftStore=new CreativeStaticDraftStore(new File(getNoBackupFilesDir(),"creative-static-drafts-v1"));
+        productStore=new CreativeProductStore(new File(getNoBackupFilesDir(),"creative-product-details-v1"));
         source=getIntent().getStringExtra(ASSET_NAME);draftId=UUID.randomUUID().toString();
         String initial=getIntent().getStringExtra(DRAFT);
         if(initial==null||initial.length()>CreativeStaticPack.MAX_INPUT)initial="";
@@ -65,6 +67,7 @@ public final class CreativeStaticPackActivity extends Activity {
         saveDraft=button("保存本機創作草稿");resumeDraft=button("續接已存草稿");body.addView(saveDraft);body.addView(resumeDraft);
         draftStatus=label(draftSaved?"已續接本機草稿":"文字及單張素材變更後自動保存，最多24份；不會刪除舊草稿。",18);body.addView(draftStatus);
          render=button("產生貼圖並預覽");export=button("另存已檢查 ZIP");body.addView(render);body.addView(export);
+        productDetails=button("商品資料／複製");body.addView(productDetails);
         animated=button("製作動態貼圖草稿");body.addView(animated);
         prepareSale=button("準備新創作販售");revokeSale=button("撤回新創作交接");body.addView(prepareSale);body.addView(revokeSale);
         status=label("尚未產生貼圖。僅限您有權使用的素材；不是 AI 自動繪圖或官方審核。",20);body.addView(status);
@@ -92,7 +95,8 @@ public final class CreativeStaticPackActivity extends Activity {
             startActivity(new Intent(this,CreativeAnimatedPackActivity.class)
                 .putExtra(CreativeAnimatedPackActivity.SOURCE,previewName).putExtra(CreativeAnimatedPackActivity.COUNT,previewCount));
         });
-        prepareSale.setOnClickListener(v->confirmCreativeSale());
+        productDetails.setOnClickListener(v->showProductDetails(false));
+        prepareSale.setOnClickListener(v->showProductDetails(true));
         revokeSale.setOnClickListener(v->{
             if(!resumed||busy||awaiting)return;
             new AlertDialog.Builder(this).setTitle("撤回新創作 ZIP 交接").setMessage("只撤回這次15分鐘的創作交接副本。原始素材、草稿、已另存ZIP及既有四套來源不變。已由其他應用程式讀取的資料無法收回。")
@@ -167,7 +171,7 @@ public final class CreativeStaticPackActivity extends Activity {
         render.setEnabled(resumed&&!busy&&!awaiting);export.setEnabled(eligible());captions.setEnabled(!busy&&!awaiting);
         saveDraft.setEnabled(resumed&&!busy&&!awaiting);resumeDraft.setEnabled(resumed&&!busy&&!awaiting);
         animated.setEnabled(eligible()&&CreativeAnimatedPack.supported(previewCount));
-        prepareSale.setEnabled(eligible());revokeSale.setEnabled(resumed&&!busy&&!awaiting&&CreativeDraftZipProvider.activeFiles(this,System.currentTimeMillis()).length>0);
+        productDetails.setEnabled(eligible());prepareSale.setEnabled(eligible());revokeSale.setEnabled(resumed&&!busy&&!awaiting&&CreativeDraftZipProvider.activeFiles(this,System.currentTimeMillis()).length>0);
     }
     private Bitmap loadSource(String name)throws IOException{
         if(name==null||name.isEmpty())return null;
@@ -309,24 +313,90 @@ public final class CreativeStaticPackActivity extends Activity {
         runOnUiThread(()->{if(closed)return;busy=false;awaiting=false;invalidatePreview();status.setText(message);controls();});
     }
     private void clearGallery(){gallery.removeAllViews();for(Bitmap b:thumbnails)if(!b.isRecycled())b.recycle();thumbnails=Collections.emptyList();}
-    private void confirmCreativeSale(){
-        if(!eligible())return;
-        new AlertDialog.Builder(this).setTitle("準備新創作販售｜"+previewCount+"張")
-            .setMessage("確認目前預覽的文字及圖像是自己創作或已取得授權。將這份已檢查ZIP獨立交接15分鐘，取代上一份新創作交接副本，不改既有四套核准ZIP。接著開啟LINE官方管理頁；請建立正確的新商品，在官方上傳欄位透過Android檔案選擇器選「貼圖傳心－新創作 ZIP」。不代您上傳、接受條款、送審或開始販售。若使用AI請如實申報。")
-            .setNegativeButton("取消",null).setPositiveButton("確認並開啟官方頁",(d,w)->prepareCreativeHandoff()).show();
+    /** Product text is prepared locally, with no inferred AI declaration or website write. */
+    AlertDialog showProductDetails(boolean sale){
+        if(!eligible()||productDialog!=null)return null;
+        final String targetDraft=draftId,targetPack=previewName;final int targetCount=previewCount;
+        final CreativeProductDetails prior;
+        try{prior=productStore.read(targetDraft);}
+        catch(IOException|RuntimeException unavailable){status.setText("商品資料無法核對，原資料保留；未交接或開啟官方頁。");return null;}
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(16*getResources().getDisplayMetrics().density);panel.setPadding(pad,pad,pad,pad);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        TextView warning=new TextView(this);warning.setTextSize(18);
+        EditText title=productField(panel,"商品標題",prior==null?"":prior.title,CreativeProductDetails.MAX_TITLE,false,warning);
+        EditText description=productField(panel,"商品說明",prior==null?"":prior.description,CreativeProductDetails.MAX_DESCRIPTION,true,warning);
+        EditText copyright=productField(panel,"版權聲明",prior==null?"":prior.copyright,CreativeProductDetails.MAX_COPYRIGHT,false,warning);
+        RadioGroup ai=new RadioGroup(this);ai.setOrientation(RadioGroup.VERTICAL);
+        TextView aiLabel=new TextView(this);aiLabel.setTextSize(20);aiLabel.setText("本次作品是否使用 AI（須本人如實選擇）");panel.addView(aiLabel);
+        RadioButton yes=new RadioButton(this),no=new RadioButton(this);
+        yes.setId(android.view.View.generateViewId());yes.setText("有使用 AI");yes.setTextSize(20);
+        no.setId(android.view.View.generateViewId());no.setText("未使用 AI");no.setTextSize(20);ai.addView(yes);ai.addView(no);panel.addView(ai);
+        if(prior!=null&&prior.matches(targetDraft,targetPack,targetCount))ai.check(prior.ai==CreativeProductDetails.AI_USED?yes.getId():no.getId());
+        TextView notice=new TextView(this);notice.setTextSize(18);
+        notice.setText("商品資料保存在本機；請在官方頁如實填寫及確認售價。若已建立草稿，只續接既有商品，不另建。本次交接僅取代上一份新創作交接副本，既有四套ZIP不變。");
+        panel.addView(notice);
+        CheckBox rights=new CheckBox(this);
+        if(sale){rights.setText("我確認這份預覽包含的文字及圖像皆有使用權，並同意只交接此 ZIP 15 分鐘，不代送審或販售。");rights.setTextSize(18);panel.addView(rights);}
+        warning.setText(prior!=null&&!prior.matches(targetDraft,targetPack,targetCount)?"作品已改變：請重新核對商品資料並選擇 AI 使用情形。":"請填寫資料，按個別複製鍵可帶到官方欄位。");panel.addView(warning);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle(sale?"準備新創作販售｜"+targetCount+"張":"本機商品資料｜"+targetCount+"張").setView(scroll)
+            .setNegativeButton("取消",null).setPositiveButton(sale?"保存並開啟官方頁":"保存商品資料",null).create();
+        productDialog=dialog;
+        dialog.setOnDismissListener(d->{if(productDialog==dialog)productDialog=null;});
+        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!eligible()||!targetDraft.equals(draftId)||!targetPack.equals(previewName)||targetCount!=previewCount){dialog.dismiss();return;}
+            int checked=ai.getCheckedRadioButtonId();
+            int choice=checked==yes.getId()?CreativeProductDetails.AI_USED:checked==no.getId()?CreativeProductDetails.AI_NOT_USED:-1;
+            CreativeProductDetails details;
+            try{details=new CreativeProductDetails(targetDraft,targetPack,targetCount,title.getText().toString(),description.getText().toString(),copyright.getText().toString(),choice);}
+            catch(IllegalArgumentException invalid){warning.setText("請填寫標題、說明、版權，並如實選擇是否使用AI；各欄不可空白或超過本機字數上限。");return;}
+            if(sale&&!rights.isChecked()){warning.setText("請本人先確認素材使用權及本次交接。");return;}
+            try{
+                if(!persistDraft(true))throw new IOException("draft unavailable");
+                productStore.save(details);
+            }catch(IOException|RuntimeException failure){warning.setText("本機保存未完成；原資料保留，未開啟官方頁。");return;}
+            dialog.dismiss();status.setText("商品資料已本機保存並讀回核對；未傳送LINE或送審。");
+            if(sale)prepareCreativeHandoff(details);
+        }));dialog.show();return dialog;
     }
-    private void prepareCreativeHandoff(){
-        if(!eligible())return;final String name=previewName;final int count=previewCount;
+    private EditText productField(LinearLayout panel,String field,String value,int limit,boolean multi,TextView warning){
+        TextView caption=new TextView(this);caption.setText(field+"（本機上限 "+limit+" 字）");caption.setTextSize(20);panel.addView(caption);
+        EditText input=new EditText(this);input.setTextSize(22);input.setSingleLine(!multi);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|(multi?android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE:0));
+        if(multi)input.setMinLines(2);
+        input.setFilters(new InputFilter[]{(src,start,end,dst,ds,de)->{
+            if(dst.length()-(de-ds)+(end-start)>limit){warning.setText(field+"超過本機上限，保留原內容。");return dst.subSequence(ds,de);}return null;
+        }});
+        input.setText(value);panel.addView(input);
+        Button copy=new Button(this);copy.setText("複製"+field);copy.setTextSize(20);panel.addView(copy);
+        copy.setOnClickListener(v->{
+            if(!resumed||!eligible())return;
+            String raw=input.getText().toString();
+            if(!CreativeProductDetails.validText(raw,limit,multi)){warning.setText("欄位不可空白或超過上限。");return;}
+            String text=raw.trim();
+            try{android.content.ClipboardManager clipboard=(android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+                if(clipboard==null){warning.setText("手機剪貼簿不可用");return;}
+                clipboard.setPrimaryClip(ClipData.newPlainText(field,text));warning.setText("已複製"+field+"；請本人貼到正確官方欄位。");
+            }catch(RuntimeException error){warning.setText("複製未完成；原資料保留。");}
+        });return input;
+    }
+    private void prepareCreativeHandoff(CreativeProductDetails details){
+        if(!eligible()||details==null||!details.matches(draftId,previewName,previewCount))return;
+        final String name=previewName;final int count=previewCount;
         busy=true;controls();status.setText("重新檢查並準備這份新創作ZIP…");
         worker.execute(()->{
             boolean published=false;
-            try{File pack=CreativeStaticPack.exact(folder,name);published=CreativeDraftZipProvider.publish(this,pack,count);}
+            try{
+                CreativeProductDetails saved=productStore.read(details.draftId);
+                if(!details.equals(saved))throw new IOException("product details changed");
+                File pack=CreativeStaticPack.exact(folder,name);published=CreativeDraftZipProvider.publish(this,pack,count);
+            }
             catch(IOException|RuntimeException ignored){}
             final boolean ready=published;
             runOnUiThread(()->{
                 if(closed)return;busy=false;controls();
                 if(!ready){status.setText("新創作交接未完成；舊交接與原始資料保留，未開啟官方頁");return;}
-                status.setText("新創作ZIP已核准交接15分鐘，請在官方新商品的上傳欄位選取；尚未上傳或送審。");
+                status.setText("商品資料與新創作ZIP已準備：請在LINE官方既有或新商品正確欄位填寫，並選「貼圖傳心－新創作 ZIP」。ZIP交接15分鐘；未上傳或送審。");
                 if(!resumed)return;
                 try{
                     Intent official=new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/my/")).setPackage("com.android.chrome");
@@ -377,6 +447,6 @@ public final class CreativeStaticPackActivity extends Activity {
         if(persistDraft(false)){finish();return;}
         new AlertDialog.Builder(this).setTitle("本次草稿未保存").setMessage("先前保存的草稿與原始素材仍保留。離開會失去本次未保存編輯。").setNegativeButton("繼續編輯",null).setPositiveButton("仍要返回",(d,w)->finish()).show();
     }
-    @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);if(sourceDialog!=null)sourceDialog.dismiss();clearGallery();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);if(sourceDialog!=null)sourceDialog.dismiss();if(productDialog!=null)productDialog.dismiss();clearGallery();worker.shutdown();super.onDestroy();}
 }
 

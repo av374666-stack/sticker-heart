@@ -135,7 +135,22 @@ public final class CreativeStaticPackDeviceTest {
             java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
             for(int i=0;i<240&&!ready.get();i++){inst.runOnMainSync(()->ready.set(find(screen.findViewById(android.R.id.content),"另存已檢查 ZIP").isEnabled()));if(!ready.get())android.os.SystemClock.sleep(100);}
             assertTrue("real composed/resized PNG ZIP preview not ready",ready.get());
-            inst.runOnMainSync(()->{View root=screen.findViewById(android.R.id.content);assertNotNull(find(root,"編輯本張"));assertTrue(find(root,"準備新創作販售").isEnabled());assertTrue(find(root,"製作動態貼圖草稿").isEnabled());});
+            inst.runOnMainSync(()->{
+                View root=screen.findViewById(android.R.id.content);assertNotNull(find(root,"編輯本張"));
+                assertTrue(find(root,"準備新創作販售").isEnabled());assertTrue(find(root,"商品資料／複製").isEnabled());assertTrue(find(root,"製作動態貼圖草稿").isEnabled());
+                // Actual native dialog: AI and rights must not be preselected for a new product.
+                android.app.AlertDialog dialog=((CreativeStaticPackActivity)screen).showProductDetails(true);
+                assertNotNull(dialog);
+                try{
+                    View form=dialog.getWindow().getDecorView();
+                    RadioButton yes=(RadioButton)find(form,"有使用 AI"),no=(RadioButton)find(form,"未使用 AI");
+                    assertNotNull(yes);assertNotNull(no);assertFalse(yes.isChecked());assertFalse(no.isChecked());
+                    assertNotNull(find(form,"複製商品標題"));assertNotNull(find(form,"複製商品說明"));assertNotNull(find(form,"複製版權聲明"));
+                    Button approval=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+                    assertNotNull(approval);approval.performClick();
+                    assertTrue("blank/unconfirmed product must not proceed",dialog.isShowing());
+                }finally{dialog.dismiss();}
+            });
         }finally{inst.runOnMainSync(screen::finish);}
     }
 
@@ -169,6 +184,28 @@ public final class CreativeStaticPackDeviceTest {
         byte[] encoded=CreativeStaticDraftCodec.encode(a);
         try{CreativeStaticDraftCodec.decode(new ByteArrayInputStream(encoded),second);fail("cross-record identity accepted");}catch(IOException expected){}
         try{new CreativeStaticDraftCodec.Snapshot(first,CAPTIONS,"../private",sources,0);fail("invalid source accepted");}catch(IllegalArgumentException expected){}
+        // Product details stay separate from the legacy draft and four-pack vault.
+        File products=new File(folder,"products");CreativeProductStore productStore=new CreativeProductStore(products);
+        String pack="pack-"+String.format(Locale.ROOT,"%064d",3)+".zip",otherPack="pack-"+String.format(Locale.ROOT,"%064d",4)+".zip";
+        assertNull(productStore.read(first));assertNull(productStore.read(second));
+        CreativeProductDetails details=new CreativeProductDetails(first,pack,8,"早安貼圖","每天問候","© Own Artist",CreativeProductDetails.AI_USED);
+        productStore.save(details);CreativeProductStore reopenedProduct=new CreativeProductStore(products);
+        assertEquals(details,reopenedProduct.read(first));assertNull(reopenedProduct.read(second));
+        assertTrue(details.matches(first,pack,8));assertFalse(details.matches(first,otherPack,8));
+        assertFalse(details.matches(second,pack,8));assertFalse(details.matches(first,pack,16));
+        try{new CreativeProductDetails(first,pack,8,"早安貼圖","說明","版權",-1);fail("unknown AI declaration accepted");}catch(IllegalArgumentException expected){}
+        try{new CreativeProductDetails(first,pack,8," ","說明","版權",0);fail("empty title accepted");}catch(IllegalArgumentException expected){}
+        assertFalse(CreativeProductDetails.validText("title\nextra",40,false));
+        assertFalse(CreativeProductDetails.validText("bad"+(char)0,40,false));
+        assertTrue(CreativeProductDetails.validText("兩行\n說明",160,true));
+        byte[] productBytes=CreativeProductDetails.encode(details);
+        try{CreativeProductDetails.decode(new ByteArrayInputStream(productBytes),second);fail("cross-draft metadata accepted");}catch(IOException expected){}
+        File productRecord=new File(products,"product-"+first+".bin");try(FileOutputStream out=new FileOutputStream(productRecord,true)){out.write(1);}
+        byte[] damaged;try(FileInputStream in=new FileInputStream(productRecord)){damaged=read(in);}
+        try{reopenedProduct.save(details);fail("corrupted product record overwritten");}catch(IOException expected){}
+        try(FileInputStream in=new FileInputStream(productRecord)){assertArrayEquals(damaged,read(in));}
+        // Existing legacy draft bytes are not modified by product sidecar writes.
+        assertEquals("未完成文字草稿",drafts.read(second).text);
     }
     @Test public void actualNativeDraftSaveAndResumeAfterActivityExit()throws Exception{
         android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
