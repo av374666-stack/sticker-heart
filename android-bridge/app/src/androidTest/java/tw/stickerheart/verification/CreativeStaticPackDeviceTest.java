@@ -122,4 +122,69 @@ public final class CreativeStaticPackDeviceTest {
             inst.runOnMainSync(()->assertNotNull(find(screen.findViewById(android.R.id.content),"編輯本張")));
         }finally{inst.runOnMainSync(screen::finish);}
     }
+
+    private static EditText findEdit(View view){
+        if(view instanceof EditText)return (EditText)view;
+        if(view instanceof ViewGroup){ViewGroup g=(ViewGroup)view;for(int i=0;i<g.getChildCount();i++){EditText e=findEdit(g.getChildAt(i));if(e!=null)return e;}}
+        return null;
+    }
+    @Test public void privateDraftAtomicReadbackAndCorruptionNeverOverwrites()throws Exception{
+        File folder=new File(context().getCacheDir(),"draft-store-"+UUID.randomUUID());
+        CreativeStaticDraftStore drafts=new CreativeStaticDraftStore(folder);
+        String first=UUID.randomUUID().toString(),second=UUID.randomUUID().toString();
+        String image="image-"+String.format(Locale.ROOT,"%064d",1)+".asset";
+        String ink="ink-"+String.format(Locale.ROOT,"%064d",2)+".asset";
+        Map<String,String> sources=new HashMap<>();sources.put("你好",ink);sources.put("謝謝","");
+        CreativeStaticDraftCodec.Snapshot a=new CreativeStaticDraftCodec.Snapshot(first,CAPTIONS,image,sources,100L);
+        drafts.save(a);drafts.save(new CreativeStaticDraftCodec.Snapshot(second,"未完成文字草稿","",Collections.emptyMap(),200L));
+        CreativeStaticDraftStore reopened=new CreativeStaticDraftStore(folder);
+        CreativeStaticDraftCodec.Snapshot r=reopened.read(first);
+        assertEquals(CAPTIONS,r.text);assertEquals(image,r.source);assertEquals(sources,r.overrides);
+        assertEquals(second,reopened.catalog().drafts.get(0).id);
+        String changed=CAPTIONS+"\n未完成";
+        reopened.save(new CreativeStaticDraftCodec.Snapshot(first,changed,image,sources,300L));
+        assertEquals(changed,drafts.read(first).text);assertEquals("未完成文字草稿",drafts.read(second).text);
+        File record=new File(folder,"draft-"+first+".bin");try(FileOutputStream out=new FileOutputStream(record,true)){out.write(7);}
+        byte[] corrupted;try(InputStream in=new FileInputStream(record)){corrupted=read(in);}
+        try{reopened.read(first);fail("corrupted draft read");}catch(IOException expected){}
+        try{reopened.save(a);fail("corrupted draft overwritten");}catch(IOException expected){}
+        try(InputStream in=new FileInputStream(record)){assertArrayEquals(corrupted,read(in));}
+        assertEquals(1,reopened.catalog().unreadable);assertEquals(second,reopened.catalog().drafts.get(0).id);
+        byte[] encoded=CreativeStaticDraftCodec.encode(a);
+        try{CreativeStaticDraftCodec.decode(new ByteArrayInputStream(encoded),second);fail("cross-record identity accepted");}catch(IOException expected){}
+        try{new CreativeStaticDraftCodec.Snapshot(first,CAPTIONS,"../private",sources,0);fail("invalid source accepted");}catch(IllegalArgumentException expected){}
+    }
+    @Test public void actualNativeDraftSaveAndResumeAfterActivityExit()throws Exception{
+        android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        File folder=new File(context().getNoBackupFilesDir(),"creative-static-drafts-v1");
+        CreativeStaticDraftStore drafts=new CreativeStaticDraftStore(folder);
+        String id=UUID.randomUUID().toString();
+        String image="image-"+String.format(Locale.ROOT,"%064d",71)+".asset";
+        String ink="ink-"+String.format(Locale.ROOT,"%064d",72)+".asset";
+        Map<String,String> overrides=new HashMap<>();overrides.put("你好",ink);overrides.put("謝謝","");
+        drafts.save(new CreativeStaticDraftCodec.Snapshot(id,CAPTIONS,image,overrides,100));
+        String edited=CAPTIONS+"\n未完成的第九張";
+        CreativeStaticPackActivity screen=(CreativeStaticPackActivity)inst.startActivitySync(new Intent(context(),CreativeStaticPackActivity.class)
+            .putExtra(CreativeStaticPackActivity.DRAFT,"新草稿").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            inst.runOnMainSync(()->{
+                View root=screen.findViewById(android.R.id.content);
+                assertNotNull(find(root,"續接已存草稿"));assertNotNull(find(root,"保存本機創作草稿"));
+                screen.resumeSavedDraft(id);assertEquals(CAPTIONS,findEdit(root).getText().toString());
+                assertFalse(find(root,"另存已檢查 ZIP").isEnabled());
+                findEdit(root).setText(edited);find(root,"保存本機創作草稿").performClick();
+            });
+            assertEquals(edited,drafts.read(id).text);assertEquals(overrides,drafts.read(id).overrides);
+        }finally{inst.runOnMainSync(screen::finish);}
+        inst.waitForIdleSync();
+        CreativeStaticPackActivity reopened=(CreativeStaticPackActivity)inst.startActivitySync(new Intent(context(),CreativeStaticPackActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try{
+            inst.runOnMainSync(()->{
+                View root=reopened.findViewById(android.R.id.content);
+                reopened.resumeSavedDraft(id);assertEquals(edited,findEdit(root).getText().toString());
+                assertFalse("restored draft cannot export stale ZIP",find(root,"另存已檢查 ZIP").isEnabled());
+            });
+            assertEquals(image,drafts.read(id).source);
+        }finally{inst.runOnMainSync(reopened::finish);}
+    }
 }
