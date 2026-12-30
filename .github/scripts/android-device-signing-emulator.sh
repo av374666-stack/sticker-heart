@@ -65,6 +65,13 @@ grep -q 'OK (2 tests)' "$D/creative-assets.txt"
 # Native touch capture plus immutable coordinate storage, rendering and editing.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeInkDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-ink.txt"
 grep -q 'OK (2 tests)' "$D/creative-ink.txt"
+# Grant microphone permission only to the disposable CI emulator. Native app uses runtime consent.
+adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeVoiceDeviceTest#denialAndLosslessWav' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/voice-denied.txt"
+grep -q 'OK (1 test)' "$D/voice-denied.txt"
+adb shell pm grant tw.stickerheart.verification.stable android.permission.RECORD_AUDIO
+adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeVoiceDeviceTest#realMicCaptureAndExplicitCaseSave' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/voice-capture.txt"
+grep -q 'OK (1 test)' "$D/voice-capture.txt"
+adb shell pm revoke tw.stickerheart.verification.stable android.permission.RECORD_AUDIO
 adb shell dumpsys package tw.stickerheart.verification.stable > "$D/package1.txt"
 grep -q "versionCode=$((V+1))" "$D/package1.txt"
 adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "$D/legacy-marker.txt"
