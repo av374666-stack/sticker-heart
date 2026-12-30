@@ -13,10 +13,16 @@ import java.util.concurrent.*;
 /** Private APNG preview, export and owner-controlled isolated handoff. No automatic official action. */
 public final class CreativeAnimatedPackActivity extends Activity {
     static final String SOURCE="verifiedStaticPreview",COUNT="stickerCount",DRAFT_ID="animatedSourceDraft";
-    private static final int EXPORT=87;
+    private static final int EXPORT=87,MOVIE_EXPORT=88;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private Button generate,play,export,product,sale,revoke;
+    private Button generate,play,export,product,sale,revoke,makeMovie,playMovie,exportMovie;
+    private AlertDialog movieDialog;
+    private VideoView movieVideo;
+    private CreativeAssetStore movieAssets;
+    private File movieFolder;
+    private String movieName,moviePack,movieExportName;
+    private int movieIndex;
     private AlertDialog productDialog;
     private CreativeProductStore productStore;
     private CreativeAiProvenance provenance;
@@ -40,12 +46,13 @@ public final class CreativeAnimatedPackActivity extends Activity {
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         sourceFolder=new File(getCacheDir(),"creative-static-preview-v1");folder=new File(getCacheDir(),"creative-animated-preview-v1");
+        movieFolder=new File(getCacheDir(),"creative-motion-movie-v1");movieAssets=new CreativeAssetStore(new File(getNoBackupFilesDir(),"creative-case-assets-v1"));
         sourceName=getIntent().getStringExtra(SOURCE);count=getIntent().getIntExtra(COUNT,0);
         draftId=getIntent().getStringExtra(DRAFT_ID);
         productStore=new CreativeProductStore(new File(getNoBackupFilesDir(),"creative-animated-product-details-v1"));
         provenance=new CreativeAiProvenance(this);
         draftStore=new CreativeStaticDraftStore(new File(getNoBackupFilesDir(),"creative-static-drafts-v1"));
-        if(state!=null){packName=state.getString("pack");exportName=state.getString("export");selected=state.getInt("selected");awaiting=state.getBoolean("awaiting");}
+        if(state!=null){packName=state.getString("pack");exportName=state.getString("export");selected=state.getInt("selected");awaiting=state.getBoolean("awaiting");movieName=state.getString("movieName");moviePack=state.getString("moviePack");movieIndex=state.getInt("movieIndex",-1);movieExportName=state.getString("movieExportName");}
         if(selected<0||selected>count)selected=0;
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setBackgroundColor(0xff101014);
         int pad=(int)(16*getResources().getDisplayMetrics().density);body.setPadding(pad,pad,pad,pad);
@@ -64,11 +71,15 @@ public final class CreativeAnimatedPackActivity extends Activity {
         image=new ImageView(this);image.setBackgroundColor(0xffcccccc);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setContentDescription("動態APNG實際畫格");body.addView(image,new LinearLayout.LayoutParams(-1,(int)(270*getResources().getDisplayMetrics().density)));
         play=button("播放本張動畫");body.addView(play);export=button("另存動態 ZIP");body.addView(export);
+        makeMovie=button("製作原音影音 MP4");body.addView(makeMovie);
+        playMovie=button("播放影音成品");body.addView(playMovie);
+        exportMovie=button("另存影音 MP4");body.addView(exportMovie);
         product=button("動態商品資料／複製");body.addView(product);
         sale=button("準備動態貼圖販售");body.addView(sale);
         revoke=button("撤回動態 ZIP 交接");body.addView(revoke);
         status=label("尚未產生。原始素材、靜態草稿及四套官方貼圖不變。",20);body.addView(status);setContentView(scroll);
         generate.setOnClickListener(v->build());play.setOnClickListener(v->startPlayback());
+        makeMovie.setOnClickListener(v->chooseMovieAudio());playMovie.setOnClickListener(v->showMovie());exportMovie.setOnClickListener(v->chooseMovieDestination());
         product.setOnClickListener(v->showAnimatedProduct(false));sale.setOnClickListener(v->showAnimatedProduct(true));
         revoke.setOnClickListener(v->{
             if(!resumed||busy||awaiting)return;
@@ -99,6 +110,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         boolean idle=resumed&&!busy&&!awaiting;
         generate.setEnabled(idle&&CreativeAnimatedPack.supported(count)&&sourceName!=null);
         select.setEnabled(idle&&packName!=null);play.setEnabled(ready());export.setEnabled(ready());
+        makeMovie.setEnabled(ready());playMovie.setEnabled(movieReady());exportMovie.setEnabled(movieReady());
         product.setEnabled(productReady());sale.setEnabled(productReady());
         revoke.setEnabled(idle&&CreativeAnimatedDraftZipProvider.activeFiles(this,System.currentTimeMillis()).length>0);
     }
@@ -229,6 +241,78 @@ public final class CreativeAnimatedPackActivity extends Activity {
             });
         });
     }
+    private boolean movieReady(){return ready()&&movieName!=null&&packName.equals(moviePack)&&selected==movieIndex;}
+    private void chooseMovieAudio(){
+        if(!ready())return;handler.removeCallbacks(tick);busy=true;controls();status.setText("讀取私人原音清單…");
+        final String pack=packName;final int index=selected;
+        worker.execute(()->{
+            try{
+                List<CreativeAssetStore.Asset> audio=new ArrayList<>();
+                for(CreativeAssetStore.Asset a:movieAssets.list())if(a.kind==CreativeAssetStore.Kind.AUDIO)audio.add(a);
+                runOnUiThread(()->{
+                    if(closed)return;busy=false;controls();
+                    if(!resumed||!ready()||!pack.equals(packName)||selected!=index)return;
+                    if(audio.isEmpty()){status.setText("尚無原音。先由本機創作案件錄音，再製作影音。");return;}
+                    String[] choices=new String[audio.size()];for(int i=0;i<audio.size();i++)choices[i]="原音 "+(i+1)+"｜"+String.format(Locale.TAIWAN,"%.2f MiB",audio.get(i).size/(1024.0*1024.0));
+                    movieDialog=new AlertDialog.Builder(this).setTitle("選擇原音｜本機錄音 WAV")
+                        .setItems(choices,(d,i)->new AlertDialog.Builder(this).setTitle("確認製作2秒影音")
+                            .setMessage("使用本張動畫及選取原音前2秒，短音補靜音。白底320×320 MP4，不改原音、不改APNG、不屬LINE有聲貼圖，也不代上傳。確認素材使用權後才製作。")
+                            .setNegativeButton("取消",null).setPositiveButton("確認製作",(dd,w)->buildMovie(pack,index,audio.get(i))).show())
+                        .setNegativeButton("取消",null).create();movieDialog.show();status.setText("選定本機錄音 WAV；其他音訊格式暫未支援");
+                });
+            }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("原音清單無法讀取；原始素材保留");}});}
+        });
+    }
+    private void buildMovie(String pack,int index,CreativeAssetStore.Asset audio){
+        if(!ready()||!pack.equals(packName)||index!=selected)return;
+        busy=true;controls();status.setText("核對原音並實際編碼 H.264／AAC 影音…");
+        worker.execute(()->{
+            List<Bitmap> images=Collections.emptyList();
+            try{
+                byte[] pcm;try(FileInputStream in=movieAssets.openVerified(audio)){pcm=CreativeMotionMovie.voice(in,audio.size);}
+                images=CreativeAnimatedPack.preview(CreativeAnimatedPack.exact(folder,pack),count,index);
+                File movie=CreativeMotionMovie.build(images,pcm,movieFolder);
+                runOnUiThread(()->{if(!closed){busy=false;if(pack.equals(packName)&&selected==index){movieName=movie.getName();moviePack=pack;movieIndex=index;status.setText("已產生2秒 MP4 並核對影像／音訊兩軌，請播放確認。原音與APNG不變。");}controls();}});
+            }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("影音製作未完成：需要本機16kHz PCM16單聲道WAV及可用編碼器；原音和動態ZIP保留。");}});}
+            finally{for(Bitmap image:images)image.recycle();}
+        });
+    }
+    private void showMovie(){
+        if(!movieReady())return;handler.removeCallbacks(tick);String name=movieName;busy=true;controls();
+        worker.execute(()->{
+            try{File f=CreativeMotionMovie.exact(movieFolder,name);
+                runOnUiThread(()->{if(closed)return;busy=false;controls();if(!resumed||!movieReady()||!name.equals(movieName))return;
+                    VideoView video=new VideoView(this);movieVideo=video;video.setVideoURI(Uri.fromFile(f));
+                    movieDialog=new AlertDialog.Builder(this).setTitle("影音實際播放").setView(video).setPositiveButton("關閉",null).create();
+                    movieDialog.setOnDismissListener(d->{video.stopPlayback();if(movieVideo==video)movieVideo=null;});
+                    movieDialog.show();video.start();status.setText("播放已核對的本機 MP4");
+                });
+            }catch(IOException|RuntimeException e){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("影音檔已失效；原始素材保留");}});}
+        });
+    }
+    private void chooseMovieDestination(){
+        if(!movieReady())return;
+        movieExportName=movieName;awaiting=true;controls();
+        try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("video/mp4").addCategory(Intent.CATEGORY_OPENABLE)
+            .putExtra(Intent.EXTRA_TITLE,"StickerHeart-motion-voice.mp4"),MOVIE_EXPORT);}
+        catch(RuntimeException e){awaiting=false;movieExportName=null;controls();status.setText("系統另存不可用；影音暫存保留");}
+    }
+    private void exportMovieResult(int result,Intent data){
+        if(!awaiting||movieExportName==null)return;String name=movieExportName;movieExportName=null;awaiting=false;
+        if(result!=RESULT_OK||data==null||!CreativeSourceSelection.valid(data.getData())){status.setText("取消影音另存；原始素材保留");controls();return;}
+        Uri uri=data.getData();busy=true;controls();worker.execute(()->{
+            String message;
+            try{
+                File file=CreativeMotionMovie.exact(movieFolder,name);String digest=CreativeStaticPack.digest(file);
+                try(FileInputStream in=new FileInputStream(file);OutputStream out=getContentResolver().openOutputStream(uri,"wt")){
+                    if(out==null)throw new IOException("destination");byte[] b=new byte[32768];int n;while((n=in.read(b))!=-1)out.write(b,0,n);out.flush();
+                }
+                try(InputStream in=getContentResolver().openInputStream(uri)){if(in==null||!digest.equals(CreativeStaticPack.digest(in)))throw new IOException("readback");}
+                message="MP4 已另存並完整讀回核對；非LINE動態／有聲ZIP，尚未上傳。";
+            }catch(IOException|RuntimeException e){message="影音另存或讀回未完成；原始素材保留";}
+            String outcome=message;runOnUiThread(()->{if(!closed){busy=false;status.setText(outcome);controls();if(frames.isEmpty()&&packName!=null)loadPreview();}});
+        });
+    }
     private void chooseDestination(){
         if(!ready())return;exportName=packName;awaiting=true;controls();
         try{startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE)
@@ -236,7 +320,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         catch(RuntimeException e){awaiting=false;exportName=null;status.setText("系統另存工具不可用；動態預覽保留。");controls();}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
-        super.onActivityResult(request,result,data);if(request!=EXPORT||!awaiting)return;
+        super.onActivityResult(request,result,data);if(request==MOVIE_EXPORT){exportMovieResult(result,data);return;}if(request!=EXPORT||!awaiting)return;
         awaiting=false;String name=exportName;exportName=null;
         if(result!=RESULT_OK||data==null||data.getData()==null||!"content".equals(data.getData().getScheme())){
             status.setText("未另存，動態暫存保留。");controls();if(frames.isEmpty())loadPreview();return;
@@ -259,8 +343,8 @@ public final class CreativeAnimatedPackActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();resumed=true;controls();if(packName!=null&&frames.isEmpty()&&!awaiting&&!busy)loadPreview();}
-    @Override protected void onPause(){resumed=false;handler.removeCallbacks(tick);controls();super.onPause();}
-    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pack",packName);state.putString("export",exportName);state.putInt("selected",selected);state.putBoolean("awaiting",awaiting);}
+    @Override protected void onPause(){resumed=false;handler.removeCallbacks(tick);if(movieVideo!=null)movieVideo.stopPlayback();if(movieDialog!=null)movieDialog.dismiss();controls();super.onPause();}
+    @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pack",packName);state.putString("export",exportName);state.putInt("selected",selected);state.putBoolean("awaiting",awaiting);state.putString("movieName",movieName);state.putString("moviePack",moviePack);state.putInt("movieIndex",movieIndex);state.putString("movieExportName",movieExportName);}
     @Override public void onBackPressed(){if(busy||awaiting){status.setText("正在處理，請等候；原始素材保留。");return;}finish();}
-    @Override protected void onDestroy(){closed=true;if(productDialog!=null)productDialog.dismiss();clearFrames();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;if(productDialog!=null)productDialog.dismiss();if(movieDialog!=null)movieDialog.dismiss();clearFrames();worker.shutdown();super.onDestroy();}
 }
