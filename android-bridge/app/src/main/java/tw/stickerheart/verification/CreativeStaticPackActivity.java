@@ -329,7 +329,7 @@ public final class CreativeStaticPackActivity extends Activity {
         final String targetDraft=draftId,targetPack=previewName;final int targetCount=previewCount;
         final boolean knownAi=provenance.any(targetDraft,source,overrides);
         try{if(knownAi)provenance.markDraft(targetDraft);}
-        catch(IOException|RuntimeException error){status.setText("AI 來源未保存，暫停商品資料交接");return;}
+        catch(IOException|RuntimeException error){status.setText("AI 來源未保存，暫停商品資料交接");return null;}
         final CreativeProductDetails prior;
         try{prior=productStore.read(targetDraft);}
         catch(IOException|RuntimeException unavailable){status.setText("商品資料無法核對，原資料保留；未交接或開啟官方頁。");return null;}
