@@ -282,4 +282,58 @@ public final class HandoffIntegrationDeviceTest {
             isolated.getSharedPreferences("sale_checkpoint",Context.MODE_PRIVATE).edit().clear().commit();
         }
     }
+
+    /** New creative handoff uses the real Android system chooser, not a fake picker
+     * or the production four-pack automation. No LINE page or upload is opened. */
+    @Test public void creativePickerResultAndOwnerExistingDraftProtection()throws Exception{
+        Context c=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        final String pref="ci-owner-draft-"+UUID.randomUUID();
+        Context isolated=new ContextWrapper(c){
+            @Override public SharedPreferences getSharedPreferences(String n,int mode){return super.getSharedPreferences(pref,mode);}
+        };
+        try{
+            SaleCheckpoint initial=new SaleCheckpoint(isolated);
+            assertEquals(0,initial.ownerExistingMask());assertEquals(0,initial.uncertainMask());
+            assertFalse(initial.ownerReportedExisting(0));assertFalse(initial.ownerReportedExisting(16));
+            assertTrue(initial.ownerReportedExisting(15));
+            SaleCheckpoint reopened=new SaleCheckpoint(isolated);
+            assertEquals(15,reopened.ownerExistingMask());assertEquals(15,reopened.reviewTargets());
+            assertEquals(15,reopened.uncertainMask());assertEquals(0,reopened.observedMask());assertEquals(0,reopened.uploadedScreenMask());
+            assertEquals(-1,reopened.next(15));assertEquals(0,BatchSalePolicy.eligible(15,15,reopened.uncertainMask(),reopened.observedMask()));
+            for(int p=0;p<4;p++){assertTrue(reopened.ownerExisting(p));assertFalse(reopened.beforeFileRequest(p));assertFalse(reopened.ownerVerifiedNoUpload(p));}
+            // Only independent readback can become official-screen evidence.
+            assertTrue(reopened.observeReview(0));assertEquals(1,reopened.observedMask());assertEquals(14,reopened.reviewTargets());
+            assertEquals(15,reopened.ownerExistingMask());assertFalse(reopened.ownerVerifiedNoUpload(0));
+        }finally{isolated.getSharedPreferences("sale_checkpoint",Context.MODE_PRIVATE).edit().clear().commit();}
+        assertEquals(0,CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()).length);
+        File folder=new File(c.getCacheDir(),"ci-creative-picker-"+UUID.randomUUID());assertTrue(folder.mkdir());
+        File pack=CreativeStaticPack.build(folder,null,CreativeStaticPack.captions("早安\n你好\n謝謝\n晚安\n加油\n辛苦了\n收到\n再見"));
+        String digest=CreativeStaticPack.digest(pack);
+        assertTrue(CreativeDraftZipProvider.publish(c,pack,8));
+        String authority=CreativeDraftZipProvider.authority(c),root=CreativeDraftZipProvider.ROOT_TITLE,file="StickerHeart-8-draft.zip";
+        assertFalse("existing four-pack picker must not accept creative root",FormAssistPolicy.pickerAllowed(0,c.getPackageName(),root,file));
+        File[] active=CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis());assertEquals(1,active.length);
+        Instrumentation inst=InstrumentationRegistry.getInstrumentation();UiAutomation automation=inst.getUiAutomation();
+        AccessibilityServiceInfo info=automation.getServiceInfo();info.flags|=AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;automation.setServiceInfo(info);
+        MainActivity activity=(MainActivity)inst.startActivitySync(new Intent(c,MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        AtomicReference<ActivityResult> result=new AtomicReference<>();AtomicReference<ActivityResultLauncher<Intent>> launcher=new AtomicReference<>();
+        try{
+            inst.runOnMainSync(()->{
+                launcher.set(activity.getActivityResultRegistry().register("ci-creative-"+UUID.randomUUID(),
+                    new ActivityResultContracts.StartActivityForResult(),result::set));
+                launcher.get().launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/zip").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            });
+            selectApprovedFile(automation,root,file,0);
+            long end=SystemClock.elapsedRealtime()+20000;
+            while(result.get()==null&&SystemClock.elapsedRealtime()<end)SystemClock.sleep(100);
+            ActivityResult returned=result.get();assertNotNull("new creative system picker result",returned);assertEquals(Activity.RESULT_OK,returned.getResultCode());
+            Intent data=returned.getData();assertNotNull(data);assertTrue((data.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0);
+            Uri uri=data.getData();assertNotNull(uri);assertEquals(authority,uri.getAuthority());assertEquals(active[0].getName(),DocumentsContract.getDocumentId(uri));
+            ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(uri,"r");assertNotNull(fd);assertEquals(digest,hash(new ParcelFileDescriptor.AutoCloseInputStream(fd)));
+            android.util.Log.i("StickerBridgeCI","Native creative DocumentsUI result, isolated authority, read grant and verified ZIP bytes");
+        }finally{
+            inst.runOnMainSync(()->{if(launcher.get()!=null)launcher.get().unregister();activity.finish();});
+            CreativeDraftZipProvider.clear(c);
+        }
+    }
 }
