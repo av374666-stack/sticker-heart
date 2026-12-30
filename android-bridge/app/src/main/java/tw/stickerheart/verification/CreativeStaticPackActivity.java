@@ -20,6 +20,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private EditText captions;
     private Button render,export,saveDraft,resumeDraft,prepareSale,revokeSale;
     private LinearLayout gallery;
+    private AlertDialog sourceDialog;
     private File folder;
     private CreativeAssetStore store;
     private CreativeStaticDraftStore draftStore;
@@ -230,38 +231,65 @@ public final class CreativeStaticPackActivity extends Activity {
         worker.execute(()->{
             try{
                 List<CreativeAssetStore.Asset> assets=store.list();
+                Map<String,Bitmap> sourceImages=CreativeSourcePreview.read(store,assets);
                 runOnUiThread(()->{
-                    if(closed)return;busy=false;controls();
-                    if(!resumed||!eligible()||!snapshot.equals(captions.getText().toString()))return;
-                    showSingleEditor(index,labels,names,assets);
+                    if(closed){CreativeSourcePreview.release(sourceImages);return;}busy=false;controls();
+                    if(!resumed||!eligible()||!snapshot.equals(captions.getText().toString())){
+                        CreativeSourcePreview.release(sourceImages);return;
+                    }
+                    showSingleEditor(index,labels,names,assets,sourceImages);
                 });
             }catch(IOException|RuntimeException e){
                 runOnUiThread(()->{if(!closed){busy=false;status.setText("無法核對圖像清單，原預覽保留");controls();}});
             }
         });
     }
-    private void showSingleEditor(int index,List<String> labels,List<String> names,List<CreativeAssetStore.Asset> assets){
+    private void showSingleEditor(int index,List<String> labels,List<String> names,List<CreativeAssetStore.Asset> assets,Map<String,Bitmap> sourceImages){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);
         panel.setPadding(pad,pad,pad,pad);
+        ScrollView sourceScroll=new ScrollView(this);sourceScroll.addView(panel);
         EditText edit=new EditText(this);edit.setSingleLine(true);edit.setTextSize(22);edit.setText(labels.get(index));panel.addView(edit);
         Spinner select=new Spinner(this);List<String> titles=new ArrayList<>(),ids=new ArrayList<>();
         titles.add("純文字（不使用圖像）");ids.add("");
         int imageNumber=0,inkNumber=0,selected=0;String prior=names.get(index);
         for(CreativeAssetStore.Asset asset:assets){
-            if(asset.kind==CreativeAssetStore.Kind.AUDIO)continue;
+            if(asset.kind==CreativeAssetStore.Kind.AUDIO||!sourceImages.containsKey(asset.name()))continue;
             String type=asset.kind==CreativeAssetStore.Kind.IMAGE?"圖片 "+(++imageNumber):"筆跡 "+(++inkNumber);
             ids.add(asset.name());titles.add(type+"｜"+asset.digest.substring(0,8));if(asset.name().equals(prior))selected=ids.size()-1;
         }
         if(!prior.isEmpty()&&selected==0){ids.add(null);titles.add("原來源不可用，請重新選取");selected=ids.size()-1;}
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,titles);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);select.setAdapter(adapter);select.setSelection(selected);panel.addView(select);
-        TextView warning=new TextView(this);warning.setTextSize(18);warning.setText("僅變更此張，原始圖片及其他張數保留。");panel.addView(warning);
-        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("編輯第 "+(index+1)+" 張").setView(panel)
+        ImageView sourceImage=new ImageView(this);sourceImage.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        sourceImage.setBackgroundColor(0xffc9c9c9);
+        panel.addView(sourceImage,new LinearLayout.LayoutParams(-1,(int)(140*getResources().getDisplayMetrics().density)));
+        TextView sourceLabel=new TextView(this);sourceLabel.setTextSize(18);panel.addView(sourceLabel);
+        select.setContentDescription("選取已核對的原始圖片或筆跡");
+        select.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
+            @Override public void onItemSelected(AdapterView<?> parent,android.view.View view,int position,long row){
+                String id=position>=0&&position<ids.size()?ids.get(position):null;
+                Bitmap bmp=id==null?null:sourceImages.get(id);
+                sourceImage.setImageBitmap(bmp);sourceImage.setVisibility(bmp==null?android.view.View.GONE:android.view.View.VISIBLE);
+                String label=id==null?"原來源無法核對，請重新選取":id.isEmpty()?"純文字，不使用圖像":"來源預覽："+titles.get(position);
+                sourceLabel.setText(label);sourceImage.setContentDescription(label);
+            }
+            @Override public void onNothingSelected(AdapterView<?> parent){
+                sourceImage.setImageDrawable(null);sourceImage.setVisibility(android.view.View.GONE);sourceLabel.setText("請選擇圖像或純文字");
+            }
+        });
+        TextView warning=new TextView(this);warning.setTextSize(18);warning.setText("請先核對圖像。僅變更此張，原始圖片及其他張數保留。");panel.addView(warning);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("編輯第 "+(index+1)+" 張").setView(sourceScroll)
             .setNegativeButton("取消",null).setPositiveButton("確認並重新產生",null).create();
+        sourceDialog=dialog;
+        dialog.setOnDismissListener(d->{
+            sourceImage.setImageDrawable(null);CreativeSourcePreview.release(sourceImages);
+            if(sourceDialog==dialog)sourceDialog=null;
+        });
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!resumed||!eligible()){dialog.dismiss();return;}
             String replacement=edit.getText().toString().trim();int choice=select.getSelectedItemPosition();
-            if(choice<0||choice>=ids.size()||ids.get(choice)==null){warning.setText("請選擇可用的圖像或純文字");return;}
+            if(choice<0||choice>=ids.size()||ids.get(choice)==null
+                    ||(!ids.get(choice).isEmpty()&&!sourceImages.containsKey(ids.get(choice)))){warning.setText("請選擇已核對的圖像或純文字");return;}
             List<String> updated=new ArrayList<>(labels);updated.set(index,replacement);
             StringBuilder text=new StringBuilder();for(String s:updated){if(text.length()>0)text.append('\n');text.append(s);}
             try{if(!CreativeStaticPack.captions(text.toString()).equals(updated))throw new IllegalArgumentException();}
@@ -342,5 +370,5 @@ public final class CreativeStaticPackActivity extends Activity {
         if(persistDraft(false)){finish();return;}
         new AlertDialog.Builder(this).setTitle("本次草稿未保存").setMessage("先前保存的草稿與原始素材仍保留。離開會失去本次未保存編輯。").setNegativeButton("繼續編輯",null).setPositiveButton("仍要返回",(d,w)->finish()).show();
     }
-    @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);clearGallery();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);if(sourceDialog!=null)sourceDialog.dismiss();clearGallery();worker.shutdown();super.onDestroy();}
 }

@@ -82,6 +82,22 @@ public final class CreativeStaticPackDeviceTest {
         try{pack=CreativeStaticPack.buildWithSources(folder,labels,index->plan.get(index).equals(redId)?red:plan.get(index).equals(blueId)?blue:null);}
         finally{red.recycle();blue.recycle();}
         CreativeStaticPack.verify(pack,8);
+        // Actual private PNG is decoded into a bounded colour-correct thumbnail;
+        // damaged source must not be offered and the original bytes remain untouched.
+        File originals=new File(folder,"private-sources");
+        CreativeAssetStore thumbnailStore=new CreativeAssetStore(originals);
+        Bitmap sourceImage=Bitmap.createBitmap(500,250,Bitmap.Config.ARGB_8888);sourceImage.eraseColor(Color.RED);
+        byte[] sourceBytes;
+        try{ByteArrayOutputStream bytes=new ByteArrayOutputStream();assertTrue(sourceImage.compress(Bitmap.CompressFormat.PNG,100,bytes));sourceBytes=bytes.toByteArray();}
+        finally{sourceImage.recycle();}
+        CreativeAssetStore.Asset sourceAsset=thumbnailStore.importOriginal(CreativeAssetStore.Kind.IMAGE,new ByteArrayInputStream(sourceBytes),CreativeMedia::validateImage);
+        Map<String,Bitmap> sourceThumbs=CreativeSourcePreview.read(thumbnailStore,thumbnailStore.list());
+        Bitmap thumb=sourceThumbs.get(sourceAsset.name());assertNotNull(thumb);
+        assertEquals(256,thumb.getWidth());assertEquals(128,thumb.getHeight());assertEquals(Color.RED,thumb.getPixel(100,50));
+        CreativeSourcePreview.release(sourceThumbs);assertTrue(thumb.isRecycled());
+        try(FileInputStream in=thumbnailStore.openVerified(sourceAsset)){assertArrayEquals(sourceBytes,read(in));}
+        try(FileOutputStream out=new FileOutputStream(new File(originals,sourceAsset.name()),true)){out.write(0);}
+        Map<String,Bitmap> rejected=CreativeSourcePreview.read(thumbnailStore,thumbnailStore.list());assertTrue(rejected.isEmpty());
         try(ZipFile zip=new ZipFile(pack)){
             byte[] first,second;try(InputStream in=zip.getInputStream(zip.getEntry("01.png"))){first=read(in);}
             try(InputStream in=zip.getInputStream(zip.getEntry("02.png"))){second=read(in);}
