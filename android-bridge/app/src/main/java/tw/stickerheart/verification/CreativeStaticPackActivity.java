@@ -18,7 +18,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private TextView status,draftStatus,sourceHint;
     private EditText captions;
-    private Button render,export,saveDraft,resumeDraft;
+    private Button render,export,saveDraft,resumeDraft,prepareSale,revokeSale;
     private LinearLayout gallery;
     private File folder;
     private CreativeAssetStore store;
@@ -63,7 +63,8 @@ public final class CreativeStaticPackActivity extends Activity {
         }});captions.setText(initial);body.addView(captions);
         saveDraft=button("保存本機創作草稿");resumeDraft=button("續接已存草稿");body.addView(saveDraft);body.addView(resumeDraft);
         draftStatus=label(draftSaved?"已續接本機草稿":"文字及單張素材變更後自動保存，最多24份；不會刪除舊草稿。",18);body.addView(draftStatus);
-        render=button("產生貼圖並預覽");export=button("另存已檢查 ZIP");body.addView(render);body.addView(export);
+         render=button("產生貼圖並預覽");export=button("另存已檢查 ZIP");body.addView(render);body.addView(export);
+        prepareSale=button("準備新創作販售");revokeSale=button("撤回新創作交接");body.addView(prepareSale);body.addView(revokeSale);
         status=label("尚未產生貼圖。僅限您有權使用的素材；不是 AI 自動繪圖或官方審核。",20);body.addView(status);
         gallery=new LinearLayout(this);gallery.setOrientation(LinearLayout.VERTICAL);body.addView(gallery);setContentView(scroll);
         captions.addTextChangedListener(new TextWatcher(){
@@ -83,6 +84,12 @@ public final class CreativeStaticPackActivity extends Activity {
             new AlertDialog.Builder(this).setTitle("確認素材使用權")
                 .setMessage("確認這些文字及圖像是自己創作或已取得必要授權。另存的是靜態貼圖 ZIP 草稿，不會上傳、送審或開始販售。")
                 .setNegativeButton("取消",null).setPositiveButton("確認另存",(d,w)->chooseDestination()).show();
+        });
+        prepareSale.setOnClickListener(v->confirmCreativeSale());
+        revokeSale.setOnClickListener(v->{
+            if(!resumed||busy||awaiting)return;
+            new AlertDialog.Builder(this).setTitle("撤回新創作 ZIP 交接").setMessage("只撤回這次15分鐘的創作交接副本。原始素材、草稿、已另存ZIP及既有四套來源不變。已由其他應用程式讀取的資料無法收回。")
+                .setNegativeButton("取消",null).setPositiveButton("撤回",(d,w)->{CreativeDraftZipProvider.clear(this);status.setText("已撤回新創作交接；原始資料保留");controls();}).show();
         });
         controls();
         if(!awaiting&&previewName!=null&&initial.equals(previewText)&&planMatches())restorePreview();
@@ -152,6 +159,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private void controls(){
         render.setEnabled(resumed&&!busy&&!awaiting);export.setEnabled(eligible());captions.setEnabled(!busy&&!awaiting);
         saveDraft.setEnabled(resumed&&!busy&&!awaiting);resumeDraft.setEnabled(resumed&&!busy&&!awaiting);
+        prepareSale.setEnabled(eligible());revokeSale.setEnabled(resumed&&!busy&&!awaiting&&CreativeDraftZipProvider.activeFiles(this,System.currentTimeMillis()).length>0);
     }
     private Bitmap loadSource(String name)throws IOException{
         if(name==null||name.isEmpty())return null;
@@ -266,6 +274,32 @@ public final class CreativeStaticPackActivity extends Activity {
         runOnUiThread(()->{if(closed)return;busy=false;awaiting=false;invalidatePreview();status.setText(message);controls();});
     }
     private void clearGallery(){gallery.removeAllViews();for(Bitmap b:thumbnails)if(!b.isRecycled())b.recycle();thumbnails=Collections.emptyList();}
+    private void confirmCreativeSale(){
+        if(!eligible())return;
+        new AlertDialog.Builder(this).setTitle("準備新創作販售｜"+previewCount+"張")
+            .setMessage("確認目前預覽的文字及圖像是自己創作或已取得授權。將這份已檢查ZIP獨立交接15分鐘，取代上一份新創作交接副本，不改既有四套核准ZIP。接著開啟LINE官方管理頁；請建立正確的新商品，在官方上傳欄位透過Android檔案選擇器選「貼圖傳心－新創作 ZIP」。不代您上傳、接受條款、送審或開始販售。若使用AI請如實申報。")
+            .setNegativeButton("取消",null).setPositiveButton("確認並開啟官方頁",(d,w)->prepareCreativeHandoff()).show();
+    }
+    private void prepareCreativeHandoff(){
+        if(!eligible())return;final String name=previewName;final int count=previewCount;
+        busy=true;controls();status.setText("重新檢查並準備這份新創作ZIP…");
+        worker.execute(()->{
+            boolean published=false;
+            try{File pack=CreativeStaticPack.exact(folder,name);published=CreativeDraftZipProvider.publish(this,pack,count);}
+            catch(IOException|RuntimeException ignored){}
+            final boolean ready=published;
+            runOnUiThread(()->{
+                if(closed)return;busy=false;controls();
+                if(!ready){status.setText("新創作交接未完成；舊交接與原始資料保留，未開啟官方頁");return;}
+                status.setText("新創作ZIP已核准交接15分鐘，請在官方新商品的上傳欄位選取；尚未上傳或送審。");
+                if(!resumed)return;
+                try{
+                    Intent official=new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/my/")).setPackage("com.android.chrome");
+                    startActivity(official);
+                }catch(RuntimeException e){status.setText("創作ZIP已交接；手機無法開啟Chrome。尚未上傳或送審。");}
+            });
+        });
+    }
     private void chooseDestination(){
         if(!eligible())return;exportName=previewName;exportCount=previewCount;awaiting=true;controls();
         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/zip").addCategory(Intent.CATEGORY_OPENABLE)

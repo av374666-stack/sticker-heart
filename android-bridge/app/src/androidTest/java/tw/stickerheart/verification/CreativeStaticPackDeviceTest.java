@@ -114,12 +114,12 @@ public final class CreativeStaticPackDeviceTest {
             inst.runOnMainSync(()->{
                 View root=screen.findViewById(android.R.id.content);
                 Button render=find(root,"產生貼圖並預覽"),export=find(root,"另存已檢查 ZIP");
-                assertNotNull(render);assertNotNull(export);assertFalse(export.isEnabled());render.performClick();
+                assertNotNull(render);assertNotNull(export);assertFalse(export.isEnabled());Button sale=find(root,"準備新創作販售");assertNotNull(sale);assertFalse(sale.isEnabled());render.performClick();
             });
             java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
             for(int i=0;i<240&&!ready.get();i++){inst.runOnMainSync(()->ready.set(find(screen.findViewById(android.R.id.content),"另存已檢查 ZIP").isEnabled()));if(!ready.get())android.os.SystemClock.sleep(100);}
             assertTrue("real composed/resized PNG ZIP preview not ready",ready.get());
-            inst.runOnMainSync(()->assertNotNull(find(screen.findViewById(android.R.id.content),"編輯本張")));
+            inst.runOnMainSync(()->{View root=screen.findViewById(android.R.id.content);assertNotNull(find(root,"編輯本張"));assertTrue(find(root,"準備新創作販售").isEnabled());});
         }finally{inst.runOnMainSync(screen::finish);}
     }
 
@@ -186,5 +186,55 @@ public final class CreativeStaticPackDeviceTest {
             });
             assertEquals(image,drafts.read(id).source);
         }finally{inst.runOnMainSync(reopened::finish);}
+    }
+
+    private static String onlyDocument(Context c,String authority,String root,String expectedName)throws Exception{
+        android.net.Uri child=android.provider.DocumentsContract.buildChildDocumentsUri(authority,root);
+        String[] cols={android.provider.DocumentsContract.Document.COLUMN_DOCUMENT_ID,android.provider.DocumentsContract.Document.COLUMN_DISPLAY_NAME};
+        try(android.database.Cursor cursor=c.getContentResolver().query(child,cols,null,null,null)){
+            assertNotNull(cursor);assertEquals(1,cursor.getCount());assertTrue(cursor.moveToFirst());
+            assertEquals(expectedName,cursor.getString(1));return cursor.getString(0);
+        }
+    }
+    private static void deniedRead(Context c,android.net.Uri uri)throws Exception{
+        try(android.os.ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(uri,"r")){if(fd!=null)fail("inactive or modified document opened");}
+        catch(FileNotFoundException|SecurityException expected){}
+    }
+    @Test public void creativeHandoffProviderStrictReadOnlyIsolatedFromOriginal()throws Exception{
+        Context c=context();long now=System.currentTimeMillis();
+        assertEquals(0,ApprovedZipProvider.activeFiles(c,now).length);assertEquals(0,CreativeDraftZipProvider.activeFiles(c,now).length);
+        File folder=new File(c.getCacheDir(),"creative-handoff-test-"+UUID.randomUUID());assertTrue(folder.mkdirs());
+        File pack=CreativeStaticPack.build(folder,null,CreativeStaticPack.captions(CAPTIONS));
+        String hash=CreativeStaticPack.digest(pack),originalAuthority=c.getPackageName()+".approved",creativeAuthority=CreativeDraftZipProvider.authority(c);
+        boolean originalPublished=false;
+        try{
+            assertTrue(ApprovedZipProvider.publish(c,Collections.singletonList(pack),Collections.singletonList("fixture-original"),Collections.singletonList(hash)));originalPublished=true;
+            String original=onlyDocument(c,originalAuthority,ApprovedZipProvider.ROOT,"fixture-original.zip");
+            assertNotEquals(originalAuthority,creativeAuthority);
+            assertTrue(CreativeDraftZipProvider.publish(c,pack,8));
+            String id=onlyDocument(c,creativeAuthority,CreativeDraftZipProvider.ROOT,"StickerHeart-8-draft.zip");
+            assertEquals(original,onlyDocument(c,originalAuthority,ApprovedZipProvider.ROOT,"fixture-original.zip"));
+            android.net.Uri doc=android.provider.DocumentsContract.buildDocumentUri(creativeAuthority,id);
+            try(android.os.ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(doc,"r")){
+                assertNotNull(fd);try(InputStream in=new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)){assertEquals(hash,CreativeStaticPack.digest(in));}
+            }
+            try(android.os.ParcelFileDescriptor fd=c.getContentResolver().openFileDescriptor(doc,"w")){fail("creative write mode accepted");}
+            catch(FileNotFoundException|SecurityException|UnsupportedOperationException expected){}
+            assertFalse("wrong sticker count must not replace approved copy",CreativeDraftZipProvider.publish(c,pack,16));
+            assertEquals(id,onlyDocument(c,creativeAuthority,CreativeDraftZipProvider.ROOT,"StickerHeart-8-draft.zip"));
+            File[] staged=CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis());assertEquals(1,staged.length);
+            try(FileOutputStream out=new FileOutputStream(staged[0],true)){out.write(1);}
+            deniedRead(c,doc);
+            assertTrue(CreativeDraftZipProvider.publish(c,pack,8));
+            String replacement=onlyDocument(c,creativeAuthority,CreativeDraftZipProvider.ROOT,"StickerHeart-8-draft.zip");
+            assertNotEquals(id,replacement);deniedRead(c,doc);
+            File replacementFile=CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis())[0];
+            assertTrue(replacementFile.setLastModified(System.currentTimeMillis()-ApprovedHandoff.TTL_MS-1000));
+            android.net.Uri expired=android.provider.DocumentsContract.buildDocumentUri(creativeAuthority,replacement);deniedRead(c,expired);
+            assertEquals(0,CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()).length);
+            // Expiry and explicit withdrawal affect only the new creative copy.
+            CreativeDraftZipProvider.clear(c);assertEquals(original,onlyDocument(c,originalAuthority,ApprovedZipProvider.ROOT,"fixture-original.zip"));
+            CreativeStaticPack.verify(pack,8);assertEquals(hash,CreativeStaticPack.digest(pack));
+        }finally{CreativeDraftZipProvider.clear(c);if(originalPublished)ApprovedZipProvider.clear(c);}
     }
 }
