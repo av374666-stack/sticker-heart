@@ -16,7 +16,7 @@ import java.util.regex.*;
 /** Separate, read-only, short-lived SAF handoff for a user-created static pack.
  * Never publishes into the four original approved LINE ZIPs or their source vault. */
 public final class CreativeDraftZipProvider extends DocumentsProvider {
-    static final String ROOT="creative-draft";
+    static final String ROOT="creative-draft",ROOT_TITLE="貼圖傳心－新創作 ZIP";
     private static final Pattern ID=Pattern.compile("[0-9a-f]{32}-(8|16|24|32|40)-([0-9a-f]{64})\\.zip");
     private static final String[] DOC={Document.COLUMN_DOCUMENT_ID,Document.COLUMN_DISPLAY_NAME,Document.COLUMN_MIME_TYPE,Document.COLUMN_FLAGS,Document.COLUMN_SIZE,Document.COLUMN_LAST_MODIFIED};
     private static final String[] ROOTS={Root.COLUMN_ROOT_ID,Root.COLUMN_DOCUMENT_ID,Root.COLUMN_TITLE,Root.COLUMN_FLAGS,Root.COLUMN_MIME_TYPES};
@@ -53,7 +53,7 @@ public final class CreativeDraftZipProvider extends DocumentsProvider {
     @Override public Cursor queryRoots(String[] projection){
         Context c=getContext();handoff(c).purge(System.currentTimeMillis());MatrixCursor rows=new MatrixCursor(projection==null?ROOTS:projection);
         if(activeFiles(c,System.currentTimeMillis()).length!=0)rows.newRow().add(Root.COLUMN_ROOT_ID,ROOT).add(Root.COLUMN_DOCUMENT_ID,ROOT)
-            .add(Root.COLUMN_TITLE,"貼圖傳心－新創作 ZIP").add(Root.COLUMN_FLAGS,Root.FLAG_LOCAL_ONLY).add(Root.COLUMN_MIME_TYPES,"application/zip");
+            .add(Root.COLUMN_TITLE,ROOT_TITLE).add(Root.COLUMN_FLAGS,Root.FLAG_LOCAL_ONLY).add(Root.COLUMN_MIME_TYPES,"application/zip");
         return rows;
     }
     private File resolve(String id)throws FileNotFoundException{

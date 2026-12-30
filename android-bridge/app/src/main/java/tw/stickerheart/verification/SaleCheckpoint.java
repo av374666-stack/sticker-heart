@@ -11,7 +11,15 @@ final class SaleCheckpoint {
     boolean select(int pack){
         return FormAssistPolicy.validPack(pack)&&prefs.edit().putInt("selected",pack).commit();
     }
-    int uncertainMask(){return prefs.getInt("uncertain",0)&15;}
+    // An owner statement is a durable stop/recheck marker, NOT an official
+    // receipt or proof that files are present. It must not set observed flags.
+    int ownerExistingMask(){return prefs.getInt("owner_existing_drafts",0)&15;}
+    boolean ownerExisting(int pack){return uncertain(ownerExistingMask(),pack);}
+    boolean ownerReportedExisting(int requested){
+        if(requested<=0||(requested&~15)!=0)return false;
+        return prefs.edit().putInt("owner_existing_drafts",ownerExistingMask()|requested).commit();
+    }
+    int uncertainMask(){return (prefs.getInt("uncertain",0)|ownerExistingMask())&15;}
     int observedMask(){return prefs.getInt("observed_review",0)&15;}
     // Historical full-count screen evidence is not a receipt, and never
     // clears uncertainty or makes a pack eligible for another upload.
@@ -48,7 +56,7 @@ final class SaleCheckpoint {
             .putInt("observed_upload_screen",clear(prefs.getInt("observed_upload_screen",0),pack)).commit();
     }
     boolean ownerVerifiedNoUpload(int pack){
-        return FormAssistPolicy.validPack(pack)&&!observed(pack)&&prefs.edit().putInt("uncertain",clear(prefs.getInt("uncertain",0),pack))
+        return FormAssistPolicy.validPack(pack)&&!observed(pack)&&!ownerExisting(pack)&&prefs.edit().putInt("uncertain",clear(prefs.getInt("uncertain",0),pack))
             .putInt("observed_upload_screen",clear(prefs.getInt("observed_upload_screen",0),pack)).commit();
     }
 }

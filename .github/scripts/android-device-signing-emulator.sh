@@ -54,8 +54,8 @@ grep -q 'OK (1 test)' "$D/native-row-reproof.txt"
 adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#fragmentedExistingCardsDenyInitialSmartEntry' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/existing-card-deny.txt"
 grep -q 'OK (1 test)' "$D/existing-card-deny.txt"
 # Full synthetic PNG ZIP validation, private vault recovery, actual read-only SAF provider and persistent checkpoint.
-adb shell am instrument -w -e class 'tw.stickerheart.verification.HandoffIntegrationDeviceTest#fourValidatedPrivateZipsAtomicProviderAndCheckpoint' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/handoff-integration.txt"
-grep -q 'OK (1 test)' "$D/handoff-integration.txt"
+adb shell am instrument -w -e class 'tw.stickerheart.verification.HandoffIntegrationDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/handoff-integration.txt"
+grep -q 'OK (2 tests)' "$D/handoff-integration.txt"
 # Actual bundled OCR and non-overwriting text merge in the signed native creative screen.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeInputDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-input.txt"
 grep -q 'OK (2 tests)' "$D/creative-input.txt"

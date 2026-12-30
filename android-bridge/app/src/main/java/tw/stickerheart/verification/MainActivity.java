@@ -64,12 +64,12 @@ public class MainActivity extends FragmentActivity {
         smart.setText("一鍵智慧販售");
         smart.setOnClickListener(v -> {
             if(checking||resumeActiveAssist())return;
-            int remaining=15&~(checkpoint.uncertainMask()|checkpoint.observedMask());
-            // A partial/expired handoff must not split a remaining batch into
-            // repeated authorizations. Reuse the four private originals once.
-            int approved=approvedMask();
-            if(remaining==0||(approved&remaining)==remaining)showAssist(true);
-            else startAuthorization(true);
+            if(checkpoint.ownerExistingMask()==15){openOwnerExistingDrafts();return;}
+            // Phone checkpoints cannot prove whether a draft was already
+            // created/uploaded in another authorized browser or device.
+            // Never interpret a missing local checkpoint as a missing LINE item.
+            if((checkpoint.uncertainMask()|checkpoint.observedMask())!=15){offerExistingDraftChoice();return;}
+            startOriginalSmartFlow();
         });
         layout.addView(smart);
         Button assist=new Button(this);
@@ -128,6 +128,44 @@ public class MainActivity extends FragmentActivity {
         scroll.addView(layout);
         setContentView(scroll);
         button.setOnClickListener(v -> { if (!checking) startAuthorization(false); });
+    }
+    private void startOriginalSmartFlow(){
+        if(checking||resumeActiveAssist())return;
+        if(checkpoint.ownerExistingMask()==15){openOwnerExistingDrafts();return;}
+        int remaining=15&~(checkpoint.uncertainMask()|checkpoint.observedMask());
+        int approved=approvedMask();
+        if(remaining==0||(approved&remaining)==remaining)showAssist(true);
+        else startAuthorization(true);
+    }
+    private void offerExistingDraftChoice(){
+        if(checking||resumeActiveAssist())return;
+        final int pendingMask=15&~(checkpoint.uncertainMask()|checkpoint.observedMask());
+        StringBuilder pendingNames=new StringBuilder();
+        for(int i=0;i<4;i++)if((pendingMask&(1<<i))!=0)pendingNames.append("\n").append(FormAssistPolicy.SERIES[i]);
+        new android.app.AlertDialog.Builder(this).setTitle("四套88張｜先確認官方草稿")
+            .setMessage("宗教祭祀篇16張、生活篇8張、神明一篇40張、神明二篇24張。若已在LINE官方網站建立四套草稿（包含由其他手機或瀏覽器上傳），請選擇續接已有草稿；不會重新選ZIP、重複建立、修改或送審。您的一次確認只記錄本機防重傳狀態，不等於官方上傳或審查證據。\n\n只有已逐套核對以下本機待處理系列均尚未在官方建立，才可使用原流程："+pendingNames)
+            .setPositiveButton("四套已建立，直接續接",(d,w)->{
+                if(checking||resumeActiveAssist())return;
+                if(!checkpoint.ownerReportedExisting(15)){status.setText("無法保存防重傳紀錄；未啟動");return;}
+                refreshAssistReadiness();openOwnerExistingDrafts();
+            })
+            .setNeutralButton("確認待處理系列均不存在",(d,w)->{
+                if(pendingMask!=(15&~(checkpoint.uncertainMask()|checkpoint.observedMask()))){status.setText("本機進度已改變，請重新核對；未啟動");return;}
+                startOriginalSmartFlow();
+            })
+            .setNegativeButton("取消",null).show();
+    }
+    private void openOwnerExistingDrafts(){
+        if(checking||resumeActiveAssist())return;
+        if(checkpoint.ownerExistingMask()!=15)return;
+        resumeChoiceUntil=0;
+        int targets=checkpoint.reviewTargets();
+        // Read-only if the owner previously granted Android assist. Otherwise
+        // open the official manager without requiring new permissions,
+        // biometrics, ZIP selection, or a write-capable arm.
+        boolean armed=targets!=0&&assistEnabled()&&LocalFormAssistService.armReviewQueue(this,targets);
+        status.setText("已續接本人確認的四套既有草稿；"+(armed?"僅唯讀核對官方狀態":"直接開啟官方管理頁，不啟動填表或上傳")+"。請依官方實際額度與狀態操作；未送審。");
+        refreshAssistReadiness();openLine(armed);
     }
     private void startAuthorization(boolean automatic) {startAuthorization(automatic,false);}
     private void startAuthorization(boolean automatic,boolean replaceSources) {
@@ -239,7 +277,8 @@ public class MainActivity extends FragmentActivity {
         int observed=Integer.bitCount(checkpoint.observedMask());
         int uncertain=Integer.bitCount(checkpoint.uncertainMask()&~checkpoint.observedMask());
         int fullScreen=Integer.bitCount(checkpoint.uploadedScreenMask());
-        return "\n四套：畫面審查中 "+observed+"/4｜待核對 "+uncertain+"（曾見完整張數 "+fullScreen+"）｜待處理 "+(4-observed-uncertain);
+        return "\n四套：畫面審查中 "+observed+"/4｜待核對 "+uncertain+"（曾見完整張數 "+fullScreen+"）｜待處理 "+(4-observed-uncertain)
+            +"\n本人確認已有草稿 "+Integer.bitCount(checkpoint.ownerExistingMask())+"/4（不代表官方送審回執）";
     }
     private void verifyReview(int pack){
         if(resumeActiveAssist())return;
@@ -417,6 +456,13 @@ public class MainActivity extends FragmentActivity {
                 .setPositiveButton("唯讀核對",(d,w)->verifyReview(pack))
                 .setNegativeButton("取消",null).show();
             return;
+        }
+        if(checkpoint.ownerExisting(pack)){
+            new android.app.AlertDialog.Builder(this)
+                .setTitle(FormAssistPolicy.SERIES[pack]+"｜本人確認已有草稿")
+                .setMessage("這套已被本人指定為既有官方草稿，僅核對，不重新建立、不重傳ZIP。若現有官方草稿與本機紀錄確實不符，須另行核對處理；不以本機標記冒充送審。")
+                .setPositiveButton("開啟官方頁",(d,w)->{if(assistEnabled())verifyReview(pack);else openLine(false);})
+                .setNegativeButton("取消",null).show();return;
         }
         if(checkpoint.uncertain(pack)){
             // No repeat without the owner's explicit check of the official upload page.
