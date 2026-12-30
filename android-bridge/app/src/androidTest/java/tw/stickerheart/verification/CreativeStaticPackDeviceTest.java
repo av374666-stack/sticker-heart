@@ -146,6 +146,17 @@ public final class CreativeStaticPackDeviceTest {
                     RadioButton yes=(RadioButton)find(form,"有使用 AI"),no=(RadioButton)find(form,"未使用 AI");
                     assertNotNull(yes);assertNotNull(no);assertFalse(yes.isChecked());assertFalse(no.isChecked());
                     assertNotNull(find(form,"複製商品標題"));assertNotNull(find(form,"複製商品說明"));assertNotNull(find(form,"複製版權聲明"));
+                    CheckBox resume=(CheckBox)find(form,"續接 Chrome 目前頁面（已建立或正在編輯官方草稿，不重開管理頁）");
+                    assertNotNull(resume);assertFalse(resume.isChecked());
+                    Intent chrome=new Intent(Intent.ACTION_MAIN).setComponent(new ComponentName(FormAssistPolicy.CHROME,"example.Launcher"))
+                        .setData(android.net.Uri.parse("https://example.invalid/some-page")).putExtra("old","private");
+                    Intent continuation=CreativeStaticPackActivity.creativeBrowserIntent(chrome,true);
+                    assertNotNull(continuation);assertEquals(Intent.ACTION_MAIN,continuation.getAction());assertNull(continuation.getData());
+                    assertNull(continuation.getExtras());assertEquals(FormAssistPolicy.CHROME,continuation.getPackage());
+                    assertNull(CreativeStaticPackActivity.creativeBrowserIntent(null,true));
+                    assertNull(CreativeStaticPackActivity.creativeBrowserIntent(new Intent().setComponent(new ComponentName("other.app","Other")),true));
+                    Intent fresh=CreativeStaticPackActivity.creativeBrowserIntent(null,false);
+                    assertEquals(Intent.ACTION_VIEW,fresh.getAction());assertEquals(FormAssistPolicy.MANAGER_ENTRY,fresh.getDataString());
                     Button approval=dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
                     assertNotNull(approval);approval.performClick();
                     assertTrue("blank/unconfirmed product must not proceed",dialog.isShowing());

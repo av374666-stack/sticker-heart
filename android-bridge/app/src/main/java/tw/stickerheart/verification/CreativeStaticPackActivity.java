@@ -316,6 +316,9 @@ public final class CreativeStaticPackActivity extends Activity {
     /** Product text is prepared locally, with no inferred AI declaration or website write. */
     AlertDialog showProductDetails(boolean sale){
         if(!eligible()||productDialog!=null)return null;
+        if(sale&&LocalFormAssistService.consentActive()){
+            status.setText("既有四套販售輔助進行中；不切換 Chrome 或交接新創作，請先安全完成。");return null;
+        }
         final String targetDraft=draftId,targetPack=previewName;final int targetCount=previewCount;
         final CreativeProductDetails prior;
         try{prior=productStore.read(targetDraft);}
@@ -336,8 +339,12 @@ public final class CreativeStaticPackActivity extends Activity {
         TextView notice=new TextView(this);notice.setTextSize(18);
         notice.setText("商品資料保存在本機；請在官方頁如實填寫及確認售價。若已建立草稿，只續接既有商品，不另建。本次交接僅取代上一份新創作交接副本，既有四套ZIP不變。");
         panel.addView(notice);
-        CheckBox rights=new CheckBox(this);
-        if(sale){rights.setText("我確認這份預覽包含的文字及圖像皆有使用權，並同意只交接此 ZIP 15 分鐘，不代送審或販售。");rights.setTextSize(18);panel.addView(rights);}
+        CheckBox rights=new CheckBox(this),resumeChrome=new CheckBox(this);
+        if(sale){
+            resumeChrome.setText("續接 Chrome 目前頁面（已建立或正在編輯官方草稿，不重開管理頁）");
+            resumeChrome.setTextSize(20);panel.addView(resumeChrome);
+            rights.setText("我確認這份預覽包含的文字及圖像皆有使用權，並同意只交接此 ZIP 15 分鐘，不代送審或販售。");rights.setTextSize(18);panel.addView(rights);
+        }
         warning.setText(prior!=null&&!prior.matches(targetDraft,targetPack,targetCount)?"作品已改變：請重新核對商品資料並選擇 AI 使用情形。":"請填寫資料，按個別複製鍵可帶到官方欄位。");panel.addView(warning);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle(sale?"準備新創作販售｜"+targetCount+"張":"本機商品資料｜"+targetCount+"張").setView(scroll)
             .setNegativeButton("取消",null).setPositiveButton(sale?"保存並開啟官方頁":"保存商品資料",null).create();
@@ -350,13 +357,14 @@ public final class CreativeStaticPackActivity extends Activity {
             CreativeProductDetails details;
             try{details=new CreativeProductDetails(targetDraft,targetPack,targetCount,title.getText().toString(),description.getText().toString(),copyright.getText().toString(),choice);}
             catch(IllegalArgumentException invalid){warning.setText("請填寫標題、說明、版權，並如實選擇是否使用AI；各欄不可空白或超過本機字數上限。");return;}
+            if(sale&&LocalFormAssistService.consentActive()){warning.setText("既有販售輔助進行中，未交接新創作。");return;}
             if(sale&&!rights.isChecked()){warning.setText("請本人先確認素材使用權及本次交接。");return;}
             try{
                 if(!persistDraft(true))throw new IOException("draft unavailable");
                 productStore.save(details);
             }catch(IOException|RuntimeException failure){warning.setText("本機保存未完成；原資料保留，未開啟官方頁。");return;}
             dialog.dismiss();status.setText("商品資料已本機保存並讀回核對；未傳送LINE或送審。");
-            if(sale)prepareCreativeHandoff(details);
+            if(sale)prepareCreativeHandoff(details,resumeChrome.isChecked());
         }));dialog.show();return dialog;
     }
     private EditText productField(LinearLayout panel,String field,String value,int limit,boolean multi,TextView warning){
@@ -380,16 +388,23 @@ public final class CreativeStaticPackActivity extends Activity {
             }catch(RuntimeException error){warning.setText("複製未完成；原資料保留。");}
         });return input;
     }
-    private void prepareCreativeHandoff(CreativeProductDetails details){
+    private void prepareCreativeHandoff(CreativeProductDetails details,boolean resumeChrome){
         if(!eligible()||details==null||!details.matches(draftId,previewName,previewCount))return;
+        if(LocalFormAssistService.consentActive()){status.setText("既有販售輔助進行中；未重新交接或切換Chrome。");return;}
+        if(resumeChrome)try{
+            if(creativeBrowserIntent(getPackageManager().getLaunchIntentForPackage(FormAssistPolicy.CHROME),true)==null){
+                status.setText("無法續接 Chrome 目前頁面；未重新交接或另開管理頁。");return;
+            }
+        }catch(RuntimeException unavailable){status.setText("無法續接 Chrome 目前頁面；未重新交接或另開管理頁。");return;}
         final String name=previewName;final int count=previewCount;
         busy=true;controls();status.setText("重新檢查並準備這份新創作ZIP…");
         worker.execute(()->{
             boolean published=false;
             try{
                 CreativeProductDetails saved=productStore.read(details.draftId);
-                if(!details.equals(saved))throw new IOException("product details changed");
-                File pack=CreativeStaticPack.exact(folder,name);published=CreativeDraftZipProvider.publish(this,pack,count);
+                if(!details.equals(saved)||LocalFormAssistService.consentActive())throw new IOException("product details or active assistance changed");
+                File pack=CreativeStaticPack.exact(folder,name);
+                if(!LocalFormAssistService.consentActive())published=CreativeDraftZipProvider.publish(this,pack,count);
             }
             catch(IOException|RuntimeException ignored){}
             final boolean ready=published;
@@ -398,12 +413,27 @@ public final class CreativeStaticPackActivity extends Activity {
                 if(!ready){status.setText("新創作交接未完成；舊交接與原始資料保留，未開啟官方頁");return;}
                 status.setText("商品資料與新創作ZIP已準備：請在LINE官方既有或新商品正確欄位填寫，並選「貼圖傳心－新創作 ZIP」。ZIP交接15分鐘；未上傳或送審。");
                 if(!resumed)return;
+                // Manual new creative workflow never inherits the four-pack
+                // assist session. If one began meanwhile, do not switch tabs.
+                if(LocalFormAssistService.consentActive()){status.setText("新創作 ZIP 已準備；既有販售輔助進行中，未切換 Chrome 或上傳。");return;}
                 try{
-                    Intent official=new Intent(Intent.ACTION_VIEW,Uri.parse("https://creator.line.me/my/")).setPackage("com.android.chrome");
-                    startActivity(official);
+                    Intent browser=creativeBrowserIntent(getPackageManager().getLaunchIntentForPackage(FormAssistPolicy.CHROME),resumeChrome);
+                    if(browser==null){status.setText("新創作 ZIP 已交接；無法續接 Chrome，未另開管理頁。");return;}
+                    if(resumeChrome)status.setText("同一新創作 ZIP 已重新交接15分鐘。續接 Chrome 目前頁面，請本人核對是 LINE 正確草稿；不另建、不上傳或送審。");
+                    startActivity(browser);
                 }catch(RuntimeException e){status.setText("創作ZIP已交接；手機無法開啟Chrome。尚未上傳或送審。");}
             });
         });
+    }
+    /** Resume uses only the installed Chrome launcher component, no destination
+     * URL, credentials, extras or URI grants; existing page is not trusted. */
+    static Intent creativeBrowserIntent(Intent chromeLauncher,boolean resume){
+        if(!resume)return new Intent(Intent.ACTION_VIEW,Uri.parse(FormAssistPolicy.MANAGER_ENTRY)).setPackage(FormAssistPolicy.CHROME);
+        if(chromeLauncher==null||chromeLauncher.getComponent()==null
+                ||!FormAssistPolicy.CHROME.equals(chromeLauncher.getComponent().getPackageName()))return null;
+        return new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+            .setComponent(chromeLauncher.getComponent()).setPackage(FormAssistPolicy.CHROME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
     }
     private void chooseDestination(){
         if(!eligible())return;exportName=previewName;exportCount=previewCount;awaiting=true;controls();
