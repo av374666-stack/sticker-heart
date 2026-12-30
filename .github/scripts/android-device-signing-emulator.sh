@@ -75,6 +75,9 @@ adb shell pm revoke tw.stickerheart.verification.stable android.permission.RECOR
 # Real Android FileProvider URI, full-size JPEG bytes, private staging and case readback.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativePhotoDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-photo.txt"
 grep -q 'OK (2 tests)' "$D/creative-photo.txt"
+# Installed-only dictation policy and actual Android UI; no simulated speech success or remote fallback.
+adb shell am instrument -w -e class 'tw.stickerheart.verification.CreativeDictationDeviceTest' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/creative-dictation.txt"
+grep -q 'OK (2 tests)' "$D/creative-dictation.txt"
 adb shell dumpsys package tw.stickerheart.verification.stable > "$D/package1.txt"
 grep -q "versionCode=$((V+1))" "$D/package1.txt"
 adb shell run-as tw.stickerheart.verification cat files/local-signing-marker > "$D/legacy-marker.txt"
