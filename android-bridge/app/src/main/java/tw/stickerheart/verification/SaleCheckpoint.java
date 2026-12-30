@@ -19,6 +19,14 @@ final class SaleCheckpoint {
         if(requested<=0||(requested&~15)!=0)return false;
         return prefs.edit().putInt("owner_existing_drafts",ownerExistingMask()|requested).commit();
     }
+    // Separate, historical Editing screen evidence. Never means files uploaded or reviewed.
+    int observedEditingMask(){return prefs.getInt("observed_editing_card",0)&ownerExistingMask()&~observedMask()&15;}
+    boolean observedEditing(int pack){return uncertain(observedEditingMask(),pack);}
+    boolean observeEditingCard(int pack){
+        if(!ownerExisting(pack)||observed(pack))return false;
+        return observedEditing(pack)||prefs.edit().putInt("observed_editing_card",
+            mark(prefs.getInt("observed_editing_card",0),pack)).commit();
+    }
     int uncertainMask(){return (prefs.getInt("uncertain",0)|ownerExistingMask())&15;}
     int observedMask(){return prefs.getInt("observed_review",0)&15;}
     // Historical full-count screen evidence is not a receipt, and never

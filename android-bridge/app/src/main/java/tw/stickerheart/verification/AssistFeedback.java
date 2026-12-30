@@ -75,6 +75,7 @@ final class AssistFeedback {
         BATCH_PAUSED("連續販售已安全暫停；保留進度，不重複上傳"),
         BATCH_REVIEW_DONE("本次核准系列均已辨識等待審核或審核中；不是 LINE 官方回執"),
         QUEUE_REVIEW_WAIT("集中唯讀核對待確認系列；未辨識者仍禁止重複上傳"),
+        QUEUE_EDITING_OBSERVED("曾於官方管理頁辨識既有草稿編輯中；尚未核對送審，繼續唯讀核對，不重複上傳"),
         QUEUE_REVIEW_DONE("已核對本次待確認商品的明確審查狀態；不是官方回執"),
         REVIEW_WAIT("唯讀核對：等待指定商品的明確等待審核或審核中狀態"),
         REVIEW_OBSERVED("已辨識指定商品顯示等待審核或審核中；非官方回執，禁止重送"),

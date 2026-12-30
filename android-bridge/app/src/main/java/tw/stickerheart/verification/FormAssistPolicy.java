@@ -804,6 +804,10 @@ final class FormAssistPolicy {
     static boolean draftCardAllowed(int titleMatches,int editingMatches,int editActions,boolean otherSeries){
         return titleMatches==1&&editingMatches==1&&editActions==1&&!otherSeries;
     }
+    // Read-only existing draft evidence is independent from navigation and review.
+    static boolean ownerEditingCardAllowed(int titles,int editing,int edits,int reviews,boolean other){
+        return draftCardAllowed(titles,editing,edits,other)&&reviews==0;
+    }
     // Narrow exact labels only; screen observation is not a LINE-issued receipt.
     static boolean reviewLabel(String label){
         return "審查中".equals(label)||"審核中".equals(label)||"In Review".equals(label)||"Under Review".equals(label)||"等待審核".equals(label)||"Waiting for Review".equals(label);

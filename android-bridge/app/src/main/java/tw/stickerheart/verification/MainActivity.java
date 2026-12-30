@@ -278,7 +278,8 @@ public class MainActivity extends FragmentActivity {
         int uncertain=Integer.bitCount(checkpoint.uncertainMask()&~checkpoint.observedMask());
         int fullScreen=Integer.bitCount(checkpoint.uploadedScreenMask());
         return "\n四套：畫面審查中 "+observed+"/4｜待核對 "+uncertain+"（曾見完整張數 "+fullScreen+"）｜待處理 "+(4-observed-uncertain)
-            +"\n本人確認已有草稿 "+Integer.bitCount(checkpoint.ownerExistingMask())+"/4（不代表官方送審回執）";
+            +"\n本人確認已有草稿 "+Integer.bitCount(checkpoint.ownerExistingMask())+"/4"
+            +"｜曾見官方編輯中 "+Integer.bitCount(checkpoint.observedEditingMask())+"/4（不代表完整上傳或送審回執）";
     }
     private void verifyReview(int pack){
         if(resumeActiveAssist())return;
