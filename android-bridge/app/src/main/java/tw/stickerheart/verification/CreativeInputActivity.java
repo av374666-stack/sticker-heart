@@ -10,31 +10,50 @@ import android.os.Bundle;
 import android.util.AtomicFile;
 import android.widget.*;
 import java.io.*;
+import java.util.*;
+import android.media.MediaPlayer;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /** Independent private native creative input. Never touches LINE, an approved ZIP, or a signing key. */
 public final class CreativeInputActivity extends Activity {
-    private static final int PICK_IMAGE=71;
+    private static final int PICK_IMAGE=71,PICK_AUDIO=72;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private EditText draft,ocr;
     private TextView status;
-    private Button choose,merge,save;
-    private boolean busy,closed,loaded;
+    private Button choose,merge,save,addAudio,preview,recognizeExisting,remove;
+    private Spinner assetPicker;
+    private CreativeAssetStore assetStore;
+    private List<CreativeAssetStore.Asset> assets=Collections.emptyList();
+    private MediaPlayer playing;
+    private Uri pendingUri;
+    private int pendingRequest;
+    private AlertDialog imageDialog;
+    private boolean busy,closed,loaded,resumed,assetsReady;
     private String saved="";
     private AtomicFile file;
     private static final int BG=0xff101014,TEXT=0xfffff0df,GOLD=0xffe7bf82;
     @Override public void onCreate(Bundle state){
         super.onCreate(state);
         file=new AtomicFile(new File(getNoBackupFilesDir(),"creative-text-v1.txt"));
+        assetStore=new CreativeAssetStore(new File(getNoBackupFilesDir(),"creative-case-assets-v1"));
         LinearLayout content=new LinearLayout(this);content.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);
         content.setPadding(pad,pad,pad,pad);content.setBackgroundColor(BG);
         ScrollView scroll=new ScrollView(this);scroll.setBackgroundColor(BG);scroll.setFillViewport(true);scroll.addView(content);
-        TextView title=label("AI 本機創作文字",28);title.setTextColor(GOLD);content.addView(title);
-        content.addView(label("選擇照片或手寫圖片，離線辨識文字。先核對辨識結果，再加入創作草稿。原始檔案不變。",18));
+        // Respect system bars on current Android devices without requiring a new permission.
+        scroll.setOnApplyWindowInsetsListener((view,insets)->{
+            content.setPadding(pad+insets.getSystemWindowInsetLeft(),pad+insets.getSystemWindowInsetTop(),pad+insets.getSystemWindowInsetRight(),pad+insets.getSystemWindowInsetBottom());return insets;
+        });
+        TextView title=label("AI 本機創作案件",28);title.setTextColor(GOLD);content.addView(title);
+        content.addView(label("同一個本機案件：文字、選取圖片與原音檔。選取即存私密原始副本；原始檔案不變。",18));
         draft=editor("創作草稿");content.addView(draft);
         choose=button("照片／筆跡圖片辨識");content.addView(choose);
+        addAudio=button("加入原音檔");content.addView(addAudio);
+        assetPicker=new Spinner(this);assetPicker.setContentDescription("已保存的原始素材");assetPicker.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GOLD));assetPicker.setMinimumHeight((int)(56*getResources().getDisplayMetrics().density));content.addView(assetPicker);
+        preview=button("預覽選取素材");content.addView(preview);
+        recognizeExisting=button("辨識選取圖片");content.addView(recognizeExisting);
+        remove=button("移除選取副本");content.addView(remove);
         ocr=editor("辨識結果（可修正）");content.addView(ocr);
         merge=button("加入創作草稿");content.addView(merge);
         save=button("保存本機創作文字");content.addView(save);
@@ -46,13 +65,11 @@ public final class CreativeInputActivity extends Activity {
             loaded=!file.getBaseFile().exists();
         }catch(IOException failure){loaded=false;}
         draft.setText(state==null?saved:state.getString("draft",saved));
-        if(state!=null)ocr.setText(state.getString("ocr",""));
+        if(state!=null){ocr.setText(state.getString("ocr",""));String uri=state.getString("pendingUri");if(uri!=null){pendingUri=Uri.parse(uri);pendingRequest=state.getInt("pendingRequest");}}
         if(!loaded)status.setText("原草稿無法讀取；保留原檔，暫停保存");
         choose.setOnClickListener(v->{
-            if(busy)return;
-            if(ocr.length()>0)new AlertDialog.Builder(this).setMessage("目前辨識文字尚未加入草稿。是否選擇另一張圖片？只有成功辨識才取代目前結果。")
-                .setNegativeButton("取消",null).setPositiveButton("選擇",(d,w)->pick()).show();
-            else pick();
+            if(busy||!assetsReady)return;
+            confirmOcr(()->pick(PICK_IMAGE));
         });
         merge.setOnClickListener(v->{
             try{
@@ -63,6 +80,17 @@ public final class CreativeInputActivity extends Activity {
         });
         save.setOnClickListener(v->saveDraft());
         save.setEnabled(loaded);
+        addAudio.setOnClickListener(v->{if(!busy&&assetsReady)pick(PICK_AUDIO);});
+        preview.setOnClickListener(v->{if(playing!=null){stopAudio();status.setText("已停止原音預覽");return;}CreativeAssetStore.Asset a=selected();if(a!=null&&!busy)preview(a);});
+        recognizeExisting.setOnClickListener(v->{CreativeAssetStore.Asset a=selected();if(a!=null&&a.kind==CreativeAssetStore.Kind.IMAGE&&!busy)confirmOcr(()->recognize(a));});
+        remove.setOnClickListener(v->{CreativeAssetStore.Asset a=selected();if(a!=null&&!busy)new AlertDialog.Builder(this).setMessage("只移除這份本機案件副本，原始檔案及其他素材不變。")
+            .setNegativeButton("取消",null).setPositiveButton("移除",(d,w)->remove(a)).show();});
+        assetPicker.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener(){
+            public void onItemSelected(android.widget.AdapterView<?> p,android.view.View v,int position,long id){updateControls();}
+            public void onNothingSelected(android.widget.AdapterView<?> p){updateControls();}
+        });
+        setBusy(true);
+        worker.execute(()->refreshAssets(null,"本機案件素材已載入"));
     }
     private TextView label(String text,int size){TextView t=new TextView(this);t.setText(text);t.setTextSize(size);t.setTextColor(TEXT);t.setPadding(0,12,0,12);return t;}
     private EditText editor(String hint){EditText t=new EditText(this);t.setTextSize(22);t.setTextColor(TEXT);t.setHintTextColor(0xffc4b5aa);t.setHint(hint);t.setMinLines(4);t.setFilters(new android.text.InputFilter[]{(source,start,end,dest,dstart,dend)->{
@@ -73,30 +101,140 @@ public final class CreativeInputActivity extends Activity {
         return null;
     }});t.setGravity(android.view.Gravity.TOP);t.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);return t;}
     private Button button(String text){Button b=new Button(this);b.setText(text);b.setTextSize(24);b.setTextColor(TEXT);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff513044));b.setMinHeight((int)(64*getResources().getDisplayMetrics().density));return b;}
-    private void pick(){
-        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE);
-        try{startActivityForResult(intent,PICK_IMAGE);}catch(android.content.ActivityNotFoundException missing){status.setText("本機圖片選擇器無法使用");}
+    private void confirmOcr(Runnable action){
+        if(ocr.length()==0){action.run();return;}
+        new AlertDialog.Builder(this).setMessage("目前辨識文字尚未加入草稿。只有成功辨識才取代目前結果。")
+            .setNegativeButton("取消",null).setPositiveButton("繼續",(d,w)->action.run()).show();
+    }
+    private void pick(int request){
+        stopAudio();
+        Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType(request==PICK_IMAGE?"image/*":"audio/*").addCategory(Intent.CATEGORY_OPENABLE);
+        try{startActivityForResult(intent,request);}catch(android.content.ActivityNotFoundException missing){status.setText("本機素材選擇器無法使用");}
+    }
+    private CreativeAssetStore.Asset selected(){
+        int i=assetPicker.getSelectedItemPosition();return i>=0&&i<assets.size()?assets.get(i):null;
+    }
+    private void updateControls(){
+        CreativeAssetStore.Asset a=selected();
+        choose.setEnabled(!busy&&assetsReady);addAudio.setEnabled(!busy&&assetsReady);
+        merge.setEnabled(!busy);ocr.setEnabled(!busy);
+        assetPicker.setEnabled(!busy&&assetsReady&&!assets.isEmpty());
+        preview.setEnabled(!busy&&assetsReady&&(a!=null||playing!=null));
+        preview.setText(playing!=null?"停止原音預覽":"預覽選取素材");
+        recognizeExisting.setEnabled(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.IMAGE);
+        remove.setEnabled(!busy&&assetsReady&&a!=null);
+    }
+    private void setBusy(boolean value){busy=value;updateControls();}
+    private void complete(String message){setBusy(false);status.setText(message);}
+    /** Runs on the worker; no filesystem scan on the UI thread. */
+    private void refreshAssets(CreativeAssetStore.Asset select,String message){
+        try{
+            List<CreativeAssetStore.Asset> fresh=assetStore.list();
+            runOnUiThread(()->{
+                if(closed)return;
+                assets=fresh;assetsReady=true;
+                List<String> labels=new ArrayList<>();int img=0,audio=0,index=0,selected=0;
+                for(CreativeAssetStore.Asset asset:fresh){
+                    String type=asset.kind==CreativeAssetStore.Kind.IMAGE?"圖片 "+(++img):"原音 "+(++audio);
+                    labels.add(type+"｜"+String.format(Locale.TAIWAN,"%.2f MiB",asset.size/(1024.0*1024.0)));
+                    if(select!=null&&asset.name().equals(select.name()))selected=index;
+                    index++;
+                }
+                if(labels.isEmpty())labels.add("尚無保存素材");
+                ArrayAdapter<String> adapter=new ArrayAdapter<String>(this,android.R.layout.simple_spinner_item,labels){
+                    @Override public android.view.View getView(int pos,android.view.View reused,android.view.ViewGroup parent){android.view.View v=super.getView(pos,reused,parent);if(v instanceof TextView){((TextView)v).setTextColor(TEXT);((TextView)v).setTextSize(22);}return v;}
+                    @Override public android.view.View getDropDownView(int pos,android.view.View reused,android.view.ViewGroup parent){android.view.View v=super.getDropDownView(pos,reused,parent);if(v instanceof TextView){((TextView)v).setTextColor(TEXT);((TextView)v).setTextSize(22);v.setBackgroundColor(BG);}return v;}
+                };
+                adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+                assetPicker.setAdapter(adapter);assetPicker.setSelection(selected);
+                complete(message+"｜圖片 "+img+"、原音 "+audio+"（最多 12 份）"+(loaded?"":"；原文字草稿無法讀取"));
+                if(pendingUri!=null)consumePendingImport();
+            });
+        }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){assetsReady=false;complete("無法讀取案件素材；保留原資料，停止素材操作。");}});}
     }
     @Override protected void onActivityResult(int request,int result,Intent data){
         super.onActivityResult(request,result,data);
-        if(request!=PICK_IMAGE||result!=RESULT_OK||data==null||busy)return;
+        if((request!=PICK_IMAGE&&request!=PICK_AUDIO)||result!=RESULT_OK||data==null)return;
         Uri uri=data.getData();
-        if(uri==null||!"content".equals(uri.getScheme())){status.setText("無法讀取選定圖片");return;}
-        busy=true;choose.setEnabled(false);merge.setEnabled(false);ocr.setEnabled(false);status.setText("本機辨識中…");
+        if(uri==null||!"content".equals(uri.getScheme())){status.setText("無法讀取選定素材");return;}
+        pendingUri=uri;pendingRequest=request;
+        // Activity recreation can deliver a picker result before the initial case scan completes.
+        if(!busy)consumePendingImport();
+    }
+    private void consumePendingImport(){
+        if(pendingUri==null||busy)return;
+        if(!assetsReady){status.setText("案件暫時無法讀取，原始選取檔未更改。");return;}
+        final Uri uri=pendingUri;final int request=pendingRequest;pendingUri=null;pendingRequest=0;
+        if(!"content".equals(uri.getScheme())||(request!=PICK_IMAGE&&request!=PICK_AUDIO)){status.setText("無法讀取選定素材");return;}
+        CreativeAssetStore.Kind kind=request==PICK_IMAGE?CreativeAssetStore.Kind.IMAGE:CreativeAssetStore.Kind.AUDIO;
+        setBusy(true);status.setText("保存私密原始素材…");
         worker.execute(()->{
+            CreativeAssetStore.Asset asset;
             try(InputStream in=getContentResolver().openInputStream(uri)){
-                Bitmap bitmap=LocalCreativeOcr.decode(in);
-                LocalCreativeOcr.recognize(bitmap).addOnCompleteListener(task->{
-                    if(closed)return;
-                    if(task.isSuccessful()&&!task.getResult().trim().isEmpty()&&task.getResult().length()<=CreativeTextDraft.LIMIT){
-                        ocr.setText(task.getResult());
-                        complete("辨識完成，請核對文字；手寫或混合語言可能不準確。");
-                    }else complete("未取得可用文字，舊結果及原圖均保留。");
-                });
-            }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed)complete("圖片無法辨識（最多 16 MiB），舊結果及原圖保留。");});}
+                if(in==null)throw new IOException("missing content");
+                asset=assetStore.importOriginal(kind,in,kind==CreativeAssetStore.Kind.IMAGE?CreativeMedia::validateImage:CreativeMedia::validateAudio);
+            }catch(IOException|RuntimeException error){refreshAssets(null,"素材未加入，既有副本保留（格式、讀取或容量限制）");return;}
+            if(kind==CreativeAssetStore.Kind.IMAGE)recognizeOnWorker(asset);
+            else refreshAssets(asset,"原音已保存；尚未轉錄");
         });
     }
-    private void complete(String message){busy=false;choose.setEnabled(true);merge.setEnabled(true);ocr.setEnabled(true);status.setText(message);}
+    private void recognize(CreativeAssetStore.Asset asset){
+        stopAudio();setBusy(true);status.setText("本機辨識中…");worker.execute(()->recognizeOnWorker(asset));
+    }
+    private void recognizeOnWorker(CreativeAssetStore.Asset asset){
+        try(FileInputStream in=assetStore.openVerified(asset)){
+            Bitmap bitmap=LocalCreativeOcr.decode(in);
+            LocalCreativeOcr.recognize(bitmap).addOnCompleteListener(task->{
+                if(closed)return;
+                String result=task.isSuccessful()?task.getResult():null;
+                boolean valid=result!=null&&!result.trim().isEmpty()&&result.length()<=CreativeTextDraft.LIMIT;
+                if(valid)ocr.setText(result);
+                // The copy was committed before OCR, so failure cannot erase the source or old text.
+                worker.execute(()->refreshAssets(asset,valid?"原圖已保存，辨識完成；請核對文字":"原圖已保存；沒有可用辨識文字，舊文字保留"));
+            });
+        }catch(IOException|RuntimeException error){refreshAssets(asset,"原圖辨識未完成；既有素材和文字保留");}
+    }
+    private void preview(CreativeAssetStore.Asset asset){
+        stopAudio();setBusy(true);status.setText("核對私密素材…");
+        worker.execute(()->{
+            try(FileInputStream in=assetStore.openVerified(asset)){
+                if(asset.kind==CreativeAssetStore.Kind.IMAGE){
+                    Bitmap bitmap=LocalCreativeOcr.decode(in);
+                    runOnUiThread(()->{
+                        if(closed||!resumed){bitmap.recycle();if(!closed)complete("預覽已取消");return;}
+                        ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setAdjustViewBounds(true);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                        imageDialog=new AlertDialog.Builder(this).setTitle("本機圖片預覽").setView(image).setPositiveButton("關閉",null).create();
+                        imageDialog.setOnDismissListener(d->{image.setImageDrawable(null);bitmap.recycle();imageDialog=null;});
+                        imageDialog.show();complete("圖片已核對並預覽");
+                    });
+                }else{
+                    MediaPlayer player=CreativeMedia.prepareAudio(in);
+                    runOnUiThread(()->{
+                        if(closed||!resumed){player.release();if(!closed)complete("預覽已取消");return;}
+                        playing=player;
+                        player.setOnCompletionListener(done->{if(playing==done){stopAudio();status.setText("原音播放完成");}});
+                        player.setOnErrorListener((error,what,extra)->{if(playing==error){stopAudio();status.setText("原音播放未完成");}return true;});
+                        try{player.start();complete("正在本機播放原音");}
+                        catch(RuntimeException failure){stopAudio();complete("原音播放未完成");}
+                    });
+                }
+            }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed)complete("素材無法核對或預覽；原副本未更改。");});}
+        });
+    }
+    private void remove(CreativeAssetStore.Asset asset){
+        stopAudio();setBusy(true);
+        worker.execute(()->{
+            try{assetStore.remove(asset);refreshAssets(null,"選取的私密副本已移除，原始檔案不變");}
+            catch(IOException|RuntimeException error){refreshAssets(asset,"無法移除副本；其他素材保留");}
+        });
+    }
+    private void stopAudio(){
+        MediaPlayer player=playing;playing=null;
+        if(player!=null)player.release();
+        if(preview!=null)updateControls();
+    }
+    @Override protected void onResume(){super.onResume();resumed=true;}
+    @Override protected void onPause(){resumed=false;stopAudio();super.onPause();}
     private void saveDraft(){
         if(!loaded)return;
         FileOutputStream out=null;
@@ -115,12 +253,14 @@ public final class CreativeInputActivity extends Activity {
         // Inputs are bounded before insertion to fit in the saved state.
         if(draft.length()<=CreativeTextDraft.LIMIT)out.putString("draft",draft.getText().toString());
         if(ocr.length()<=CreativeTextDraft.LIMIT)out.putString("ocr",ocr.getText().toString());
+        if(pendingUri!=null){out.putString("pendingUri",pendingUri.toString());out.putInt("pendingRequest",pendingRequest);}
     }
     @Override public void onBackPressed(){
-        if(busy||!draft.getText().toString().equals(saved)||ocr.length()>0){
+        if(busy){status.setText("正在處理素材，請等候完成；既有資料不變。");return;}
+        if(!draft.getText().toString().equals(saved)||ocr.length()>0){
             new AlertDialog.Builder(this).setMessage("還有未保存的創作文字或辨識結果。離開將放棄未保存內容，已保存草稿不變。")
                 .setNegativeButton("繼續編輯",null).setPositiveButton("離開",(d,w)->finish()).show();
         }else finish();
     }
-    @Override protected void onDestroy(){closed=true;worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;stopAudio();if(imageDialog!=null)imageDialog.dismiss();worker.shutdown();super.onDestroy();}
 }
