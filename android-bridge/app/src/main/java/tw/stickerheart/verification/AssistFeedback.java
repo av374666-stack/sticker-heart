@@ -60,7 +60,7 @@ final class AssistFeedback {
         NAV_ACTION_REJECTED("Android 未接受開啟頁面的請求；等待全新官方畫面核對，最多一次安全備援，不重複新增"),
         NEW_REQUESTED("已請求開啟新增表單；尚未建立商品"),
         TYPE_REQUESTED("已請求選擇貼圖類型；尚未建立商品"),
-        EXISTING_DRAFT("發現同名商品，禁止再新增；等待核對唯一草稿"),
+        EXISTING_DRAFT("發現可能已存在商品，已停止新增、編輯及上傳；請沿 LINE 官方管理頁唯讀核對，尚非送審回執"),
         EXISTING_REQUESTED("已請求開啟唯一匹配的編輯中草稿；未儲存或送審"),
         UPLOAD_UNCERTAIN("先前 ZIP 選取結果尚未核對；已停止防止重複上傳"),
         FILE_REQUEST_UNCERTAIN_WAIT("Android 未明確接受指定 ZIP 選取；已保留防重複紀錄，唯讀等待官方結果"),

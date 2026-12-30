@@ -912,6 +912,25 @@ final class FormAssistPolicy {
         return (action==Navigation.NEW||action==Navigation.STICKER_TYPE)&&smart&&!verifyOnly
             &&stage==0&&fillRequested==0&&!uncertain&&now>=0&&now<expires;
     }
+    /** Negative evidence only. Manager cards can break a product name inside a
+     * word or include its price/status in the same accessibility label.
+     * Conservatively block a possible existing series, but NEVER use this
+     * fuzzy match to pick a card, confirm an upload/review, or allow a write. */
+    static boolean possibleExistingSeries(int pack,String raw){
+        if(!validPack(pack)||raw==null||raw.isEmpty())return false;
+        String compact=compactBlockingTitle(raw);
+        return compact.contains(compactBlockingTitle(TITLES[pack]))
+            ||compact.contains(compactBlockingTitle(SERIES[pack]));
+    }
+    private static String compactBlockingTitle(String raw){
+        return java.text.Normalizer.normalize(raw,java.text.Normalizer.Form.NFKC)
+            .toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{Z}\\p{Cf}]+","");
+    }
+    static boolean existingSeriesBlocksSmartEntry(int pack,int navigation,int stage,
+            boolean editable,boolean password,String text,String description){
+        return stage==0&&(navigation==0||navigation==1)&&!editable&&!password
+            &&(possibleExistingSeries(pack,text)||possibleExistingSeries(pack,description));
+    }
     static boolean knownTraffic(String raw){return markerText(raw).equals("sticker heart - traffic life");}
     static boolean knownMilitary(String raw){
         String label=markerText(raw);
