@@ -294,6 +294,7 @@ public final class HandoffIntegrationDeviceTest {
         try{
             SaleCheckpoint initial=new SaleCheckpoint(isolated);
             assertEquals(0,initial.ownerExistingMask());assertEquals(0,initial.uncertainMask());
+            assertFalse(initial.observeEditingCard(0));assertFalse(initial.observeEditingCard(-1));
             assertFalse(initial.ownerReportedExisting(0));assertFalse(initial.ownerReportedExisting(16));
             assertTrue(initial.ownerReportedExisting(15));
             SaleCheckpoint reopened=new SaleCheckpoint(isolated);
@@ -301,8 +302,15 @@ public final class HandoffIntegrationDeviceTest {
             assertEquals(15,reopened.uncertainMask());assertEquals(0,reopened.observedMask());assertEquals(0,reopened.uploadedScreenMask());
             assertEquals(-1,reopened.next(15));assertEquals(0,BatchSalePolicy.eligible(15,15,reopened.uncertainMask(),reopened.observedMask()));
             for(int p=0;p<4;p++){assertTrue(reopened.ownerExisting(p));assertFalse(reopened.beforeFileRequest(p));assertFalse(reopened.ownerVerifiedNoUpload(p));}
-            // Only independent readback can become official-screen evidence.
+            // Editing observation is independent of both full-count and review evidence.
+            assertEquals(0,reopened.observedEditingMask());
+            assertTrue(reopened.observeEditingCard(0));assertTrue(reopened.observeEditingCard(1));
+            SaleCheckpoint distinct=new SaleCheckpoint(isolated);
+            assertEquals(3,distinct.observedEditingMask());assertEquals(0,distinct.uploadedScreenMask());
+            assertEquals(0,distinct.observedMask());assertEquals(15,distinct.reviewTargets());
+            assertFalse(distinct.beforeFileRequest(0));assertFalse(distinct.ownerVerifiedNoUpload(0));
             assertTrue(reopened.observeReview(0));assertEquals(1,reopened.observedMask());assertEquals(14,reopened.reviewTargets());
+            assertEquals(2,distinct.observedEditingMask());assertFalse(distinct.observeEditingCard(0));
             assertEquals(15,reopened.ownerExistingMask());assertFalse(reopened.ownerVerifiedNoUpload(0));
         }finally{isolated.getSharedPreferences("sale_checkpoint",Context.MODE_PRIVATE).edit().clear().commit();}
         assertEquals(0,CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()).length);
