@@ -4,9 +4,12 @@ import android.graphics.*;
 final class CreativeInkRenderer {
     private CreativeInkRenderer(){}
     static void draw(Canvas canvas,float left,float top,float side,CreativeInkDocument doc,int[] active){
+        drawInternal(canvas,left,top,side,doc,active,true);
+    }
+    private static void drawInternal(Canvas canvas,float left,float top,float side,CreativeInkDocument doc,int[] active,boolean background){
         if(side<=0)return;
         Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
-        p.setColor(Color.WHITE);canvas.drawRect(left,top,left+side,top+side,p);
+        if(background){p.setColor(Color.WHITE);canvas.drawRect(left,top,left+side,top+side,p);}
         canvas.save();canvas.clipRect(left,top,left+side,top+side);canvas.translate(left,top);
         canvas.scale(side/CreativeInkDocument.SCALE,side/CreativeInkDocument.SCALE);
         p.setColor(Color.BLACK);p.setStrokeWidth(90);p.setStrokeCap(Paint.Cap.ROUND);p.setStrokeJoin(Paint.Join.ROUND);
@@ -21,6 +24,10 @@ final class CreativeInkRenderer {
             p.setStyle(Paint.Style.STROKE);c.drawPath(path,p);
         }
         p.setStyle(Paint.Style.FILL);c.drawCircle(xy[0],xy[1],45,p);
+    }
+    static Bitmap transparentBitmap(CreativeInkDocument doc){
+        Bitmap image=Bitmap.createBitmap(1200,1200,Bitmap.Config.ARGB_8888);
+        drawInternal(new Canvas(image),0,0,1200,doc,null,false);return image;
     }
     static Bitmap bitmap(CreativeInkDocument doc){
         Bitmap image=Bitmap.createBitmap(1200,1200,Bitmap.Config.ARGB_8888);

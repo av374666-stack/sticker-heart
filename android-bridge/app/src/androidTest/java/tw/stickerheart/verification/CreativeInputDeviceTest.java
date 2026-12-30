@@ -67,6 +67,7 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
                 assertNotNull(findButton(root,"本機語音聽寫"));
+                assertNotNull(findButton(root,"製作靜態貼圖草稿"));
                 assertNotNull(findButton(root,"直接拍照／辨識"));
                 assertNotNull(findButton(root,"直接手寫／畫圖"));
                 assertNotNull(findButton(root,"再編輯選取筆跡"));

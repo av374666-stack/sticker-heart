@@ -20,6 +20,7 @@
             android:exported="false" android:grantUriPermissions="true">
             <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/creative_camera_paths"/>
         </provider>
+        <activity android:name=".CreativeStaticPackActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
         <activity android:name=".CreativeDictationActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
         <activity android:name=".CreativeCameraActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
         <activity android:name=".CreativeRecordActivity" android:exported="false" android:enableOnBackInvokedCallback="false"/>
