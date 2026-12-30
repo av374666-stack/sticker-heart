@@ -49,6 +49,10 @@ grep -q 'OK (1 test)' "$D/scoped-readback.txt"
 # Real Android marker invalidation, new row read, exact live input and one write/readback.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#replacedNonTargetMarkerRequiresFreshRowAndLiveInput' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/native-row-reproof.txt"
 grep -q 'OK (1 test)' "$D/native-row-reproof.txt"
+# Official manager composite/fragmented titles are deny-only in the native fixture.
+# Required explicit test: compilation and unrelated instrumented tests do not count.
+adb shell am instrument -w -e class 'tw.stickerheart.verification.FormContinuationDeviceTest#fragmentedExistingCardsDenyInitialSmartEntry' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/existing-card-deny.txt"
+grep -q 'OK (1 test)' "$D/existing-card-deny.txt"
 # Full synthetic PNG ZIP validation, private vault recovery, actual read-only SAF provider and persistent checkpoint.
 adb shell am instrument -w -e class 'tw.stickerheart.verification.HandoffIntegrationDeviceTest#fourValidatedPrivateZipsAtomicProviderAndCheckpoint' tw.stickerheart.verification.stable.test/androidx.test.runner.AndroidJUnitRunner | tee "$D/handoff-integration.txt"
 grep -q 'OK (1 test)' "$D/handoff-integration.txt"
