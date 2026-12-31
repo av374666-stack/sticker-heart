@@ -40,9 +40,16 @@ final class CreativeAiNano {
         return CreativeAiDrawingPlan.parse(raw(CreativeAiDrawingPlan.prompt(brief,image!=null),image,1024));
     }
     static java.util.List<CreativeAiDrawingPlan.Shape> drawMulti(String brief,Bitmap board,int count)throws Exception{
-        if(count<2||count>4||board==null||board.isRecycled()||board.getWidth()!=2*CreativeAiReferenceBoard.TILE||
-            board.getHeight()!=((count+1)/2)*CreativeAiReferenceBoard.TILE)throw new IllegalArgumentException("reference board");
+        requireMultiBoard(board,count);
         return CreativeAiDrawingPlan.parse(raw(CreativeAiDrawingPlan.multiPrompt(brief,count),board,1024));
+    }
+    static String generateMulti(String brief,Bitmap board,int count)throws Exception{
+        requireMultiBoard(board,count);
+        return CreativeAiCaptionPolicy.verify(raw(CreativeAiCaptionPolicy.multiPrompt(brief,count),board,512));
+    }
+    static void requireMultiBoard(Bitmap board,int count){
+        if(count<CreativeAiReferenceBoard.MIN||count>CreativeAiReferenceBoard.MAX||board==null||board.isRecycled()||board.getWidth()!=2*CreativeAiReferenceBoard.TILE||
+            board.getHeight()!=((count+1)/2)*CreativeAiReferenceBoard.TILE)throw new IllegalArgumentException("reference board");
     }
     static CreativeAiImageEdit edit(String brief,Bitmap image)throws Exception{
         if(image==null||image.isRecycled())throw new IllegalArgumentException("edit image");
@@ -73,4 +80,5 @@ final class CreativeAiNano {
         return classify(await(nano.checkStatus(),20));
     }
 }
+
 
