@@ -55,8 +55,11 @@ final class CreativeAiNano {
         if(image==null||image.isRecycled())throw new IllegalArgumentException("edit image");
         return CreativeAiImageEdit.parse(raw(CreativeAiImageEdit.prompt(brief),image,160));
     }
-    static CreativeMotionPlan motion(String brief)throws Exception{
-        return CreativeMotionPlan.parse(raw(CreativeMotionPlan.prompt(brief),null,160));
+    static CreativeMotionPlan motion(String brief)throws Exception{return motion(brief,null);}
+    static CreativeMotionPlan motion(String brief,Bitmap reference)throws Exception{
+        if(reference!=null&&(reference.isRecycled()||reference.getWidth()<1||reference.getHeight()<1||
+            reference.getWidth()>370||reference.getHeight()>320))throw new IllegalArgumentException("motion reference");
+        return CreativeMotionPlan.parse(raw(CreativeMotionPlan.prompt(brief,reference!=null),reference,160));
     }
     private static String raw(String prompt,Bitmap image,int tokens)throws Exception{
         GenerativeModelFutures nano=model();

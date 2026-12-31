@@ -430,6 +430,31 @@ public final class CreativeStaticPackDeviceTest {
             }
             try(InputStream a=zip.getInputStream(zip.getEntry("tab.png"));InputStream b=old.getInputStream(old.getEntry("tab.png"))){assertArrayEquals(read(a),read(b));}
         }
+        // The optional AI reference is exactly one selected, verified source image, never the archive.
+        try(ZipFile original=new ZipFile(source)){
+            for(int index:new int[]{0,1,8}){
+                Bitmap reference=CreativeAnimatedPack.motionReference(source,8,index);
+                String entry=index<8?String.format(Locale.ROOT,"%02d.png",index+1):"main.png";
+                try(InputStream in=original.getInputStream(original.getEntry(entry))){
+                    byte[] bytes=read(in);Bitmap expected=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+                    assertNotNull(expected);
+                    try{assertTrue("exact selected reference pixels",expected.sameAs(reference));}
+                    finally{expected.recycle();}
+                }finally{reference.recycle();}
+            }
+        }
+        try{CreativeAnimatedPack.motionReference(source,8,9);fail("reference selection");}catch(IOException expected){}
+        try{CreativeMotionPlan.prompt("",false);fail("blank text without consent");}catch(IllegalArgumentException expected){}
+        assertTrue(CreativeMotionPlan.prompt("",true).contains("參考圖"));
+        assertTrue(CreativeMotionPlan.prompt("輕快",false).contains("不使用任何圖像"));
+        Bitmap recycledReference=Bitmap.createBitmap(16,16,Bitmap.Config.ARGB_8888);recycledReference.recycle();
+        try{CreativeAiNano.motion("",recycledReference);fail("recycled reference reached model");}catch(IllegalArgumentException expected){}
+        File damagedReference=new File(output,source.getName());
+        try(FileInputStream in=new FileInputStream(source);FileOutputStream out=new FileOutputStream(damagedReference)){
+            byte[] buf=new byte[8192];int n;while((n=in.read(buf))!=-1)out.write(buf,0,n);out.write(1);
+        }
+        try{CreativeAnimatedPack.motionReference(damagedReference,8,0);fail("damaged reference");}catch(IOException expected){}
+        finally{assertTrue(damagedReference.delete());}
         // Bounded model-shaped data and all local motion presets must produce real, distinct decoded frames.
         CreativeMotionPlan custom=CreativeMotionPlan.parse("0,0,100\n-8,4,95\n4,-6,88\n8,2,93\n0,0,100");
         assertEquals(-8,custom.x(1));assertEquals(88,custom.scale(2));
@@ -508,12 +533,26 @@ public final class CreativeStaticPackDeviceTest {
             .putExtra(CreativeAnimatedPackActivity.SOURCE,source.getName()).putExtra(CreativeAnimatedPackActivity.COUNT,8)
             .putExtra(CreativeAnimatedPackActivity.DRAFT_ID,draftId).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         try{
+            // Native consent is off by default; empty text cannot silently send the selected image.
+            Bitmap referenceUi=CreativeAnimatedPack.motionReference(source,8,0);
+            java.util.concurrent.atomic.AtomicReference<AlertDialog> referenceDialog=new java.util.concurrent.atomic.AtomicReference<>();
             inst.runOnMainSync(()->{
                 View root=screen.findViewById(android.R.id.content);
                 assertFalse(find(root,"另存動態 ZIP").isEnabled());assertFalse(find(root,"播放本張動畫").isEnabled());
                 assertTrue(find(root,"選擇動態方式").isEnabled());assertTrue(find(root,"AI 自主編排動態").isEnabled());
-                assertTrue(find(root,"產生動態 APNG 與 ZIP").performClick());
+                AlertDialog d=((CreativeAnimatedPackActivity)screen).reviewMotionReference(0,referenceUi);
+                assertNotNull(d);referenceDialog.set(d);
             });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(()->{
+                AlertDialog d=referenceDialog.get();View form=d.getWindow().getDecorView();
+                CheckBox visual=(CheckBox)find(form,"同意使用上方這張圖片作為本機AI參考");
+                assertNotNull(visual);assertFalse(visual.isChecked());
+                assertTrue(d.getButton(AlertDialog.BUTTON_POSITIVE).performClick());
+                assertTrue("no prompt and no consent must not invoke AI",d.isShowing());d.dismiss();
+            });
+            inst.waitForIdleSync();assertTrue("cancel releases private bitmap",referenceUi.isRecycled());
+            inst.runOnMainSync(()->assertTrue(find(screen.findViewById(android.R.id.content),"產生動態 APNG 與 ZIP").performClick()));
             java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
             for(int i=0;i<600&&!ready.get();i++){
                 inst.runOnMainSync(()->ready.set(find(screen.findViewById(android.R.id.content),"另存動態 ZIP").isEnabled()));
