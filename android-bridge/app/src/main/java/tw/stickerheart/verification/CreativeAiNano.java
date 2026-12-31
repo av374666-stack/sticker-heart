@@ -39,6 +39,9 @@ final class CreativeAiNano {
     static java.util.List<CreativeAiDrawingPlan.Shape> draw(String brief,Bitmap image)throws Exception{
         return CreativeAiDrawingPlan.parse(raw(CreativeAiDrawingPlan.prompt(brief,image!=null),image,1024));
     }
+    static CreativeMotionPlan motion(String brief)throws Exception{
+        return CreativeMotionPlan.parse(raw(CreativeMotionPlan.prompt(brief),null,160));
+    }
     private static String raw(String prompt,Bitmap image,int tokens)throws Exception{
         GenerativeModelFutures nano=model();
         State state=classify(await(nano.checkStatus(),20));

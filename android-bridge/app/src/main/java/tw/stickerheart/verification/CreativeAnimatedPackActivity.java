@@ -16,7 +16,8 @@ public final class CreativeAnimatedPackActivity extends Activity {
     private static final int EXPORT=87,MOVIE_EXPORT=88;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private Button generate,play,export,product,sale,revoke,makeMovie,playMovie,exportMovie;
+    private Button generate,chooseMotion,aiMotion,play,export,product,sale,revoke,makeMovie,playMovie,exportMovie;
+    private AlertDialog motionDialog;
     private AlertDialog movieDialog;
     private VideoView movieVideo;
     private CreativeAssetStore movieAssets;
@@ -59,8 +60,10 @@ public final class CreativeAnimatedPackActivity extends Activity {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(body);
         scroll.setOnApplyWindowInsetsListener((v,i)->{body.setPadding(pad+i.getSystemWindowInsetLeft(),pad+i.getSystemWindowInsetTop(),pad+i.getSystemWindowInsetRight(),pad+i.getSystemWindowInsetBottom());return i;});
         body.addView(label("製作動態貼圖草稿",28));
-        body.addView(label("以已核對的靜態貼圖做本機上下移動動畫，保留原靜態作品。每張5畫格、每次1秒、播放2次；不是AI生成或有聲貼圖。",20));
+        body.addView(label("使用已核對的靜態貼圖，選擇動作或由本機 AI 編排5格平移／縮放。每次1秒、播放2次。保留原作，不是AI生成新影片或有聲貼圖。",20));
         generate=button("產生動態 APNG 與 ZIP");body.addView(generate);
+        chooseMotion=button("選擇動態方式");body.addView(chooseMotion);
+        aiMotion=button("AI 自主編排動態");body.addView(aiMotion);
         select=new Spinner(this);List<String> names=new ArrayList<>();
         if(CreativeAnimatedPack.supported(count)){
             for(int i=1;i<=count;i++)names.add(String.format(Locale.ROOT,"貼圖 %02d",i));names.add("主要圖片");
@@ -78,7 +81,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         sale=button("準備動態貼圖販售");body.addView(sale);
         revoke=button("撤回動態 ZIP 交接");body.addView(revoke);
         status=label("尚未產生。原始素材、靜態草稿及四套官方貼圖不變。",20);body.addView(status);setContentView(scroll);
-        generate.setOnClickListener(v->build());play.setOnClickListener(v->startPlayback());
+        generate.setOnClickListener(v->build());chooseMotion.setOnClickListener(v->pickMotion());aiMotion.setOnClickListener(v->askMotion());play.setOnClickListener(v->startPlayback());
         makeMovie.setOnClickListener(v->chooseMovieAudio());playMovie.setOnClickListener(v->showMovie());exportMovie.setOnClickListener(v->chooseMovieDestination());
         product.setOnClickListener(v->showAnimatedProduct(false));sale.setOnClickListener(v->showAnimatedProduct(true));
         revoke.setOnClickListener(v->{
@@ -108,7 +111,8 @@ public final class CreativeAnimatedPackActivity extends Activity {
     private boolean ready(){return resumed&&!busy&&!awaiting&&packName!=null&&frames.size()==CreativeAnimatedPack.FRAMES;}
     private void controls(){
         boolean idle=resumed&&!busy&&!awaiting;
-        generate.setEnabled(idle&&CreativeAnimatedPack.supported(count)&&sourceName!=null);
+        boolean canBuild=idle&&CreativeAnimatedPack.supported(count)&&sourceName!=null;
+        generate.setEnabled(canBuild);chooseMotion.setEnabled(canBuild);aiMotion.setEnabled(canBuild);
         select.setEnabled(idle&&packName!=null);play.setEnabled(ready());export.setEnabled(ready());
         makeMovie.setEnabled(ready());playMovie.setEnabled(movieReady());exportMovie.setEnabled(movieReady());
         product.setEnabled(productReady());sale.setEnabled(productReady());
@@ -116,17 +120,54 @@ public final class CreativeAnimatedPackActivity extends Activity {
     }
     private void clearFrames(){handler.removeCallbacks(tick);image.setImageDrawable(null);for(Bitmap b:frames)b.recycle();frames=Collections.emptyList();}
     private void startPlayback(){if(!ready())return;handler.removeCallbacks(tick);playback=0;tick.run();}
-    private void build(){
-        if(!resumed||busy||awaiting||!CreativeAnimatedPack.supported(count))return;
-        clearFrames();packName=null;busy=true;controls();status.setText("本機製作並檢查所有 APNG 畫格；可能需要一點時間…");
+    private boolean motionReady(){return resumed&&!busy&&!awaiting&&!closed&&CreativeAnimatedPack.supported(count)&&sourceName!=null;}
+    private void pickMotion(){
+        if(!motionReady())return;
+        motionDialog=new AlertDialog.Builder(this).setTitle("選擇整套動畫動作")
+            .setItems(new String[]{"上下彈跳","左右搖擺","柔和縮放"},(d,i)->build(i==0?CreativeMotionPlan.BOUNCE:i==1?CreativeMotionPlan.SWAY:CreativeMotionPlan.PULSE,false))
+            .setNegativeButton("取消",null).create();motionDialog.show();
+    }
+    private void askMotion(){
+        if(!motionReady())return;
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(16*getResources().getDisplayMetrics().density);box.setPadding(pad,pad,pad,pad);
+        TextView notice=new TextView(this);notice.setTextSize(20);notice.setText("只用您輸入的動作構想，不讀取私密圖片、販售ZIP或原音。Gemini Nano 自主編排五格平移與縮放；不是AI生成新影片。");box.addView(notice);
+        EditText brief=new EditText(this);brief.setHint("例如：輕快打招呼、先向左再回到中央");brief.setTextSize(22);brief.setMinLines(3);
+        brief.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(CreativeMotionPlan.MAX_BRIEF)});box.addView(brief);
+        motionDialog=new AlertDialog.Builder(this).setTitle("本機 AI 動作構想").setView(box).setNegativeButton("取消",null)
+            .setPositiveButton("生成動作",null).create();motionDialog.show();
+        motionDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String input=brief.getText().toString();if(input.trim().isEmpty()){brief.setError("請輸入動作構想");return;}
+            motionDialog.dismiss();generateMotion(input);
+        });
+    }
+    private void generateMotion(String brief){
+        if(!motionReady())return;handler.removeCallbacks(tick);busy=true;controls();status.setText("正在由本機 AI 編排動作…");
+        worker.execute(()->{
+            try{
+                CreativeMotionPlan plan=CreativeAiNano.motion(brief);
+                runOnUiThread(()->{if(closed)return;busy=false;controls();if(!resumed)return;
+                    motionDialog=new AlertDialog.Builder(this).setTitle("核對 AI 五格動作").setMessage(plan.describe()+"\n\n採用後產生獨立動畫，會保存AI使用來源。原靜態作品保留。")
+                        .setNegativeButton("不採用",null).setPositiveButton("採用並製作動畫",(d,w)->build(plan,true)).create();motionDialog.show();
+                    status.setText("已取得本機 AI 動作指令，需核對後採用");
+                });
+            }catch(CreativeAiNano.NotReady error){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText(CreativeInputActivity.aiStateText(error.state));});}
+            catch(Exception|LinkageError error){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText("未取得有效 AI 動作；不以固定動畫冒充 AI，先前作品保留。");});}
+        });
+    }
+    private void build(){build(CreativeMotionPlan.BOUNCE,false);}
+    private void build(CreativeMotionPlan plan,boolean ai){
+        if(!motionReady())return;
+        handler.removeCallbacks(tick);busy=true;controls();status.setText("本機製作並檢查所有 APNG 畫格；可能需要一點時間…");
         final int index=selected;
         worker.execute(()->{
             try{
                 File src=CreativeStaticPack.exact(sourceFolder,sourceName);
-                File pack=CreativeAnimatedPack.build(src,count,folder);
+                File pack=CreativeAnimatedPack.build(src,count,folder,plan);
+                if(ai)provenance.markAnimated(pack.getName()); // Mark exact digest before it can be previewed/exported.
                 List<Bitmap> images=CreativeAnimatedPack.preview(pack,count,index);
                 present(pack.getName(),index,images);
-            }catch(IOException|RuntimeException e){failed("動態草稿未通過本機檢查，可能為素材過於複雜或來源失效；原作品保留。可返回調整素材。");}
+            }catch(IOException|RuntimeException e){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText("新動畫未通過本機檢查；先前動畫、原素材及原作品保留。");});}
         });
     }
     private void loadPreview(){
@@ -143,7 +184,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
             clearFrames();busy=false;packName=name;
             if(index!=selected){for(Bitmap b:images)b.recycle();loadPreview();return;}
             frames=images;image.setImageBitmap(frames.get(0));
-            status.setText("已產生 "+count+" 張 APNG＋動態主圖／靜態標籤。逐格像素、透明邊、時長、檔案大小及ZIP完整性檢查通過。請逐張播放核對，官方審核仍待完成。");
+            status.setText("已產生 "+count+" 張 APNG＋動態主圖／靜態標籤。"+(provenance.animated(name)?"此動畫採用AI編排。":"")+"逐格像素、透明邊、時長、檔案大小及ZIP完整性檢查通過。請逐張播放核對，官方審核仍待完成。");
             controls();
         });
     }
@@ -156,7 +197,8 @@ public final class CreativeAnimatedPackActivity extends Activity {
         final String id=draftId,name=packName;final int items=count;
         final CreativeProductDetails prior;final boolean knownAi;
         try{CreativeStaticDraftCodec.Snapshot snapshot=draftStore.read(id);prior=productStore.read(id);
-            knownAi=provenance.any(id,snapshot.source,snapshot.overrides);if(knownAi)provenance.markDraft(id);}
+            boolean sourceAi=provenance.any(id,snapshot.source,snapshot.overrides);if(sourceAi)provenance.markDraft(id);
+            knownAi=sourceAi||provenance.animated(name);}
         catch(IOException|RuntimeException unavailable){status.setText("原草稿或動態商品資料無法核對，未交接；原資料保留。");return null;}
         handler.removeCallbacks(tick);
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);panel.setPadding(pad,pad,pad,pad);
@@ -170,7 +212,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         RadioButton yes=new RadioButton(this),no=new RadioButton(this);yes.setId(android.view.View.generateViewId());no.setId(android.view.View.generateViewId());
         yes.setText("有使用 AI");no.setText("未使用 AI");yes.setTextSize(20);no.setTextSize(20);ai.addView(yes);ai.addView(no);panel.addView(ai);
         if(prior!=null&&prior.matches(id,name,items)&&(!knownAi||prior.ai==CreativeProductDetails.AI_USED))ai.check(prior.ai==CreativeProductDetails.AI_USED?yes.getId():no.getId());
-        if(knownAi){no.setEnabled(false);aiLabel.setText("本動態作品採用AI文案／素材；請如實確認");}
+        if(knownAi){no.setEnabled(false);aiLabel.setText("本動態作品採用AI文案／素材／動作編排；請如實確認");}
         TextView notice=new TextView(this);notice.setTextSize(18);
         notice.setText("動態商品與靜態商品分開。LINE 請選正確動態貼圖類型、如實填寫資料及確認售價；已建立者只續接原草稿。不可用於既有四套靜態貼圖。");panel.addView(notice);
         CheckBox resume=new CheckBox(this),rights=new CheckBox(this);
@@ -343,8 +385,8 @@ public final class CreativeAnimatedPackActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();resumed=true;controls();if(packName!=null&&frames.isEmpty()&&!awaiting&&!busy)loadPreview();}
-    @Override protected void onPause(){resumed=false;handler.removeCallbacks(tick);if(movieVideo!=null)movieVideo.stopPlayback();if(movieDialog!=null)movieDialog.dismiss();controls();super.onPause();}
+    @Override protected void onPause(){resumed=false;handler.removeCallbacks(tick);if(movieVideo!=null)movieVideo.stopPlayback();if(movieDialog!=null)movieDialog.dismiss();if(motionDialog!=null)motionDialog.dismiss();controls();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle state){super.onSaveInstanceState(state);state.putString("pack",packName);state.putString("export",exportName);state.putInt("selected",selected);state.putBoolean("awaiting",awaiting);state.putString("movieName",movieName);state.putString("moviePack",moviePack);state.putInt("movieIndex",movieIndex);state.putString("movieExportName",movieExportName);}
     @Override public void onBackPressed(){if(busy||awaiting){status.setText("正在處理，請等候；原始素材保留。");return;}finish();}
-    @Override protected void onDestroy(){closed=true;if(productDialog!=null)productDialog.dismiss();if(movieDialog!=null)movieDialog.dismiss();clearFrames();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;if(productDialog!=null)productDialog.dismiss();if(movieDialog!=null)movieDialog.dismiss();if(motionDialog!=null)motionDialog.dismiss();clearFrames();worker.shutdown();super.onDestroy();}
 }

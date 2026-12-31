@@ -329,6 +329,31 @@ public final class CreativeStaticPackDeviceTest {
             }
             try(InputStream a=zip.getInputStream(zip.getEntry("tab.png"));InputStream b=old.getInputStream(old.getEntry("tab.png"))){assertArrayEquals(read(a),read(b));}
         }
+        // Bounded model-shaped data and all local motion presets must produce real, distinct decoded frames.
+        CreativeMotionPlan custom=CreativeMotionPlan.parse("0,0,100\n-8,4,95\n4,-6,88\n8,2,93\n0,0,100");
+        assertEquals(-8,custom.x(1));assertEquals(88,custom.scale(2));
+        for(String invalid:new String[]{"0,0,100","9,0,100\n10,0,100\n0,0,90\n0,0,95\n0,0,100",
+            "0,0,100\n0,0,100\n0,0,90\n0,0,95\n0,0,100",
+            "0,0,100\n0,0,87\n0,0,90\n0,0,95\n0,0,100","junk\n0,0,100\n0,0,90\n0,0,95\n0,0,100"}){
+            try{CreativeMotionPlan.parse(invalid);fail("invalid motion accepted");}catch(IllegalArgumentException expected){}
+        }
+        Bitmap sample=Bitmap.createBitmap(100,80,Bitmap.Config.ARGB_8888);
+        try{
+            Paint bright=new Paint();bright.setColor(Color.RED);new Canvas(sample).drawRect(20,15,80,65,bright);
+            Set<String> motionDigests=new HashSet<>();
+            for(CreativeMotionPlan plan:new CreativeMotionPlan[]{CreativeMotionPlan.BOUNCE,CreativeMotionPlan.SWAY,CreativeMotionPlan.PULSE,custom}){
+                byte[] encoded=CreativeAnimatedPack.animate(sample,320,270,plan);
+                assertTrue(motionDigests.add(CreativeStaticPack.digest(new ByteArrayInputStream(encoded))));
+                List<int[]> decoded=CreativeAnimatedPack.readFrames(encoded,320,270,true);
+                assertEquals(5,decoded.size());for(int i=1;i<5;i++)assertFalse(Arrays.equals(decoded.get(i-1),decoded.get(i)));
+                assertEquals(Color.RED,sample.getPixel(50,40));
+            }
+        }finally{sample.recycle();}
+        File customPack=CreativeAnimatedPack.build(source,8,output,custom);
+        assertNotEquals(pack.getName(),customPack.getName());CreativeAnimatedPack.verify(customPack,8);
+        List<Bitmap> alternateFrames=CreativeAnimatedPack.preview(customPack,8,0);
+        try{assertEquals(5,alternateFrames.size());}finally{for(Bitmap frame:alternateFrames)frame.recycle();}
+        assertEquals(sourceHash,CreativeStaticPack.digest(source));
         try{CreativeAnimatedPack.build(source,32,output);fail("unsupported count");}catch(IOException expected){}
         // Distinct animated SAF root exposes only verified APNG copies, never the static or original four-pack root.
         String animatedAuthority=CreativeAnimatedDraftZipProvider.authority(c);
@@ -368,6 +393,7 @@ public final class CreativeStaticPackDeviceTest {
             inst.runOnMainSync(()->{
                 View root=screen.findViewById(android.R.id.content);
                 assertFalse(find(root,"另存動態 ZIP").isEnabled());assertFalse(find(root,"播放本張動畫").isEnabled());
+                assertTrue(find(root,"選擇動態方式").isEnabled());assertTrue(find(root,"AI 自主編排動態").isEnabled());
                 assertTrue(find(root,"產生動態 APNG 與 ZIP").performClick());
             });
             java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -390,6 +416,21 @@ public final class CreativeStaticPackDeviceTest {
                     assertTrue("blank or unchecked animated product must not hand off",dialog.isShowing());
                 }finally{dialog.dismiss();}
             });
+            // Simulate an adopted model result marker, not inference. Only the exact animated ZIP is marked.
+            CreativeAiProvenance origin=new CreativeAiProvenance(c);
+            File marker=new File(new File(c.getNoBackupFilesDir(),"creative-ai-provenance-v1"),"animated-"+pack.getName()+".marker");
+            boolean priorMarker=origin.animated(pack.getName());
+            try{
+                origin.markAnimated(pack.getName());assertTrue(origin.animated(pack.getName()));
+                assertFalse(origin.animated(customPack.getName()));assertFalse(origin.draft(draftId));
+                inst.runOnMainSync(()->{
+                    android.app.AlertDialog dialog=((CreativeAnimatedPackActivity)screen).showAnimatedProduct(false);assertNotNull(dialog);
+                    try{View form=dialog.getWindow().getDecorView();RadioButton no=(RadioButton)find(form,"未使用 AI");
+                        assertNotNull(no);assertFalse("AI animation must require honest disclosure",no.isEnabled());
+                    }finally{dialog.dismiss();}
+                });
+                assertFalse("animation AI must not mark original static draft",origin.draft(draftId));
+            }finally{if(!priorMarker)marker.delete();}
             assertEquals(sourceHash,CreativeStaticPack.digest(source));
         }finally{inst.runOnMainSync(screen::finish);new File(draftRoot,"draft-"+draftId+".bin").delete();}
     }

@@ -7,14 +7,13 @@ import java.util.*;
 import java.util.zip.*;
 
 /** Offline, deliberately limited full-canvas RGBA APNG writer and independent readback.
- * Motion is a local translation of the confirmed static composition, not AI generation.
+ * Motion renders bounded translation/scale data on the confirmed static composition.
  * This accepts only the exact subset we generate; other valid APNG formats are not inferred.
  */
 final class CreativeAnimatedPack {
     static final int FRAMES=5, DELAY_MS=200, LOOPS=2, MAX_PNG=1000000;
     private static final byte[] MAGIC={(byte)137,80,78,71,13,10,26,10};
     private static final String NAME="animated-[0-9a-f]{64}\\.zip";
-    private static final int[] Y={0,-5,-10,-5,2};
     private CreativeAnimatedPack(){}
     static boolean supported(int count){return count==8||count==16||count==24;}
     private static String sticker(int i){return String.format(Locale.ROOT,"%02d.png",i);}
@@ -43,12 +42,13 @@ final class CreativeAnimatedPack {
             d.writeShort(DELAY_MS);d.writeShort(1000);d.writeByte(0);d.writeByte(0);
         }return b.toByteArray();
     }
-    private static int[] pixels(Bitmap source,int w,int h,int offset){
+    private static int[] pixels(Bitmap source,int w,int h,CreativeMotionPlan plan,int frame){
         Bitmap b=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
         try{
             Canvas c=new Canvas(b);float scale=Math.min((w-32f)/source.getWidth(),(h-44f)/source.getHeight());
+            if(plan.scale(frame)!=100)scale*=plan.scale(frame)/100f;
             float sw=source.getWidth()*scale,sh=source.getHeight()*scale;
-            RectF r=new RectF((w-sw)/2,(h-sh)/2+offset,(w+sw)/2,(h+sh)/2+offset);
+            RectF r=new RectF((w-sw)/2+plan.x(frame),(h-sh)/2+plan.y(frame),(w+sw)/2+plan.x(frame),(h+sh)/2+plan.y(frame));
             c.drawBitmap(source,null,r,new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG));
             int[] result=new int[w*h];b.getPixels(result,0,w,0,0,w,h);return result;
         }finally{b.recycle();}
@@ -68,15 +68,16 @@ final class CreativeAnimatedPack {
         }finally{compressor.end();}
         return b.toByteArray();
     }
-    static byte[] animate(Bitmap source,int w,int h)throws IOException{
-        if(source==null||source.isRecycled()||!dimensions(w,h))throw new IOException("animated source");
+    static byte[] animate(Bitmap source,int w,int h)throws IOException{return animate(source,w,h,CreativeMotionPlan.BOUNCE);}
+    static byte[] animate(Bitmap source,int w,int h,CreativeMotionPlan plan)throws IOException{
+        if(plan==null||source==null||source.isRecycled()||!dimensions(w,h))throw new IOException("animated source");
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();int sequence=0;
         try(DataOutputStream d=new DataOutputStream(bytes)){
             d.write(MAGIC);chunk(d,"IHDR",header(w,h));chunk(d,"pHYs",new byte[]{0,0,14,(byte)196,0,0,14,(byte)196,1});
             chunk(d,"acTL",ints(FRAMES,LOOPS));
             for(int i=0;i<FRAMES;i++){
                 chunk(d,"fcTL",control(sequence++,w,h));
-                byte[] compressed=compress(pixels(source,w,h,Y[i]),w,h);
+                byte[] compressed=compress(pixels(source,w,h,plan,i),w,h);
                 if(i==0)chunk(d,"IDAT",compressed);
                 else{
                     ByteArrayOutputStream frame=new ByteArrayOutputStream();frame.write(ints(sequence++));frame.write(compressed);
@@ -161,8 +162,9 @@ final class CreativeAnimatedPack {
     private static void write(ZipOutputStream zip,String name,byte[] bytes)throws IOException{
         ZipEntry e=new ZipEntry(name);e.setTime(0);zip.putNextEntry(e);zip.write(bytes);zip.closeEntry();
     }
-    static File build(File source,int count,File folder)throws IOException{
-        if(!supported(count))throw new IOException("animated sticker count");
+    static File build(File source,int count,File folder)throws IOException{return build(source,count,folder,CreativeMotionPlan.BOUNCE);}
+    static File build(File source,int count,File folder,CreativeMotionPlan plan)throws IOException{
+        if(plan==null||!supported(count))throw new IOException("animated sticker count");
         CreativeStaticPack.verify(source,count);
         if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("animated cache");
         File stage=File.createTempFile("motion-",".part",folder);
@@ -172,7 +174,7 @@ final class CreativeAnimatedPack {
                     String name=i<=count?sticker(i):"main.png";byte[] bytes=entry(original,name);
                     Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
                     if(bitmap==null)throw new IOException("source decode");
-                    try{write(zip,name,animate(bitmap,i<=count?320:240,i<=count?270:240));}finally{bitmap.recycle();}
+                    try{write(zip,name,animate(bitmap,i<=count?320:240,i<=count?270:240,plan));}finally{bitmap.recycle();}
                 }
                 write(zip,"tab.png",entry(original,"tab.png"));zip.finish();zip.flush();out.getFD().sync();
             }
