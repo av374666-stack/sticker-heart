@@ -22,7 +22,7 @@ public final class CreativeInputActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private EditText draft,ocr;
     private TextView status;
-    private Button choose,batchImages,importText,aiCreate,aiDraw,aiMulti,aiEdit,merge,save,addAudio,addVideo,extractVideo,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
+    private Button choose,batchImages,importText,aiCreate,aiDraw,aiMulti,aiEdit,aiCutout,merge,save,addAudio,addVideo,extractVideo,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
     private Spinner assetPicker;
     private CreativeAssetStore assetStore;
     private CreativeAiProvenance provenance;
@@ -66,6 +66,7 @@ public final class CreativeInputActivity extends Activity {
         aiDraw=button("AI 自主繪圖");content.addView(aiDraw);
         aiMulti=button("AI 多圖構圖");content.addView(aiMulti);
         aiEdit=button("AI 圖片再創作");content.addView(aiEdit);
+        aiCutout=button("AI 主體去背");content.addView(aiCutout);
         makePack=button("製作靜態貼圖草稿");content.addView(makePack);
         newInk=button("直接手寫／畫圖");content.addView(newInk);
         assetPicker=new Spinner(this);assetPicker.setContentDescription("已保存的原始素材");assetPicker.setBackgroundTintList(android.content.res.ColorStateList.valueOf(GOLD));assetPicker.setMinimumHeight((int)(56*getResources().getDisplayMetrics().density));content.addView(assetPicker);
@@ -112,6 +113,7 @@ public final class CreativeInputActivity extends Activity {
         aiDraw.setOnClickListener(v->chooseAiDrawing());
         aiMulti.setOnClickListener(v->chooseMultiDrawing());
         aiEdit.setOnClickListener(v->chooseAiEdit());
+        aiCutout.setOnClickListener(v->chooseCutout());
         makePack.setOnClickListener(v->{if(!busy&&assetsReady&&!openingPack){stopAudio();CreativeAssetStore.Asset asset=selected();Intent intent=new Intent(this,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,draft.getText().toString());if(still(asset))intent.putExtra(CreativeStaticPackActivity.ASSET_NAME,asset.name());openingPack=true;updateControls();startActivityForResult(intent,PICK_PACK);}});
         dictate.setOnClickListener(v->{if(!busy&&assetsReady&&!openingDictation){stopAudio();openingDictation=true;updateControls();startActivityForResult(new Intent(this,CreativeDictationActivity.class).putExtra(CreativeDictationActivity.INITIAL_TEXT,ocr.getText().toString()),PICK_DICTATION);}});
         recordVoice.setOnClickListener(v->{if(!busy&&assetsReady&&!openingVoice){stopAudio();openingVoice=true;updateControls();startActivityForResult(new Intent(this,CreativeRecordActivity.class),PICK_VOICE);}});
@@ -329,6 +331,44 @@ public final class CreativeInputActivity extends Activity {
             finally{if(reference!=null&&reference!=source)reference.recycle();if(source!=null)source.recycle();if(result!=null)result.recycle();}
         });
     }
+    private void chooseCutout(){
+        if(busy||!resumed||!assetsReady)return;
+        CreativeAssetStore.Asset asset=selected();if(!still(asset))return;
+        aiDialog=new AlertDialog.Builder(this).setTitle("本機 AI 主體去背")
+            .setMessage("只使用目前選取的一張圖片或筆跡，由 Google ML Kit 本機主體分割模型推論，保留主體及原始色彩、移除背景。需要可用的 Google Play 服務模型，沒有模型時不會自動下載、不會假造結果。原稿及販售 ZIP 不變。")
+            .setNegativeButton("取消",null).setPositiveButton("同意本機去背",(d,w)->runCutout(asset)).create();aiDialog.show();
+    }
+    private void runCutout(CreativeAssetStore.Asset asset){
+        if(busy||!resumed||!still(asset))return;stopAudio();setBusy(true);status.setText("核對素材及本機去背模型…");
+        worker.execute(()->{
+            Bitmap source=null,reference=null,result=null;
+            try{
+                try(FileInputStream in=assetStore.openVerified(asset)){source=visualBitmap(asset,in);}
+                reference=source;int high=Math.max(source.getWidth(),source.getHeight());
+                if(high>CreativeSubjectCutout.SIDE)reference=Bitmap.createScaledBitmap(source,Math.max(1,source.getWidth()*CreativeSubjectCutout.SIDE/high),Math.max(1,source.getHeight()*CreativeSubjectCutout.SIDE/high),true);
+                result=CreativeSubjectCutout.run(getApplicationContext(),reference);
+                byte[] png=CreativeAiDrawingRenderer.png(result);Bitmap preview=result;result=null;
+                runOnUiThread(()->{if(closed||!resumed){preview.recycle();if(!closed)complete("離開去背預覽，沒有保存新圖");return;}
+                    complete("本機 AI 去背完成，請核對後保存");reviewImage(preview,png,"AI 主體去背預覽","原圖保留。請確認主體邊緣、背景透明及內容完整；不自動送審。");});
+            }catch(CreativeSubjectCutout.ModelMissing missing){runOnUiThread(()->{if(!closed){complete("本機去背模型尚未準備；原素材保留");if(resumed)offerCutoutDownload();}});}
+            catch(Exception|LinkageError failure){runOnUiThread(()->{if(!closed)complete("去背模型不可用、逾時或未獲有效透明主體；不以假圖替代，原素材保留。");});}
+            finally{if(reference!=null&&reference!=source)reference.recycle();if(source!=null)source.recycle();if(result!=null)result.recycle();}
+        });
+    }
+    private void offerCutoutDownload(){
+        if(busy||!resumed||closed)return;
+        aiDialog=new AlertDialog.Builder(this).setTitle("下載本機去背模型？")
+            .setMessage("僅在您同意後，委由 Google Play 服務安裝主體分割模型；可能使用網路及儲存空間。本次不傳入任何圖片，不上傳創作或販售資料。不保證裝置支援。")
+            .setNegativeButton("暫不下載",null).setPositiveButton("同意下載模型",(d,w)->{
+                if(busy||closed||!resumed)return;setBusy(true);status.setText("正在向 Google Play 服務請求去背模型…");
+                worker.execute(()->{
+                    String message;
+                    try{CreativeSubjectCutout.requestDownload(getApplicationContext());message="已提出模型安裝請求，尚未確認可用；稍後再按AI主體去背檢查。";}
+                    catch(Exception|LinkageError failure){message="去背模型請求未完成或裝置不支援；原素材保留。";}
+                    String text=message;runOnUiThread(()->{if(!closed)complete(text);});
+                });
+            }).create();aiDialog.show();
+    }
     private void reviewDrawing(Bitmap bitmap,byte[] png){reviewImage(bitmap,png,"AI 原創插畫預覽","");}
     private void reviewImage(Bitmap bitmap,byte[] png,String title,String details){
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
@@ -381,6 +421,7 @@ public final class CreativeInputActivity extends Activity {
         choose.setEnabled(!busy&&assetsReady&&!openingDocument);batchImages.setEnabled(!busy&&assetsReady&&!openingDocument);importText.setEnabled(!busy&&assetsReady&&!openingDocument);addAudio.setEnabled(!busy&&assetsReady&&!openingDocument);addVideo.setEnabled(!busy&&assetsReady&&!openingDocument);extractVideo.setEnabled(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.VIDEO);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);takePhoto.setEnabled(!busy&&assetsReady&&!openingCamera);dictate.setEnabled(!busy&&assetsReady&&!openingDictation);makePack.setEnabled(!busy&&assetsReady&&!openingPack&&(a==null||a.kind!=CreativeAssetStore.Kind.VIDEO));aiCreate.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&(a==null||a.kind!=CreativeAssetStore.Kind.VIDEO));aiDraw.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&(a==null||a.kind!=CreativeAssetStore.Kind.VIDEO));
         aiMulti.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&visualSources().size()>=CreativeAiReferenceBoard.MIN);
         aiEdit.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&still(a));
+        aiCutout.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&still(a));
         editInk.setEnabled(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.INK);
         merge.setEnabled(!busy);ocr.setEnabled(!busy);
         assetPicker.setEnabled(!busy&&assetsReady&&!assets.isEmpty());
@@ -649,4 +690,5 @@ public final class CreativeInputActivity extends Activity {
     }
     @Override protected void onDestroy(){closed=true;stopAudio();if(imageDialog!=null)imageDialog.dismiss();if(aiDialog!=null)aiDialog.dismiss();worker.shutdown();super.onDestroy();}
 }
+
 
