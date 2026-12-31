@@ -123,7 +123,49 @@ public final class CreativeStaticPackDeviceTest {
             try{CreativeStaticPack.verify(renamed,8);fail("strict preflight accepted self-consistent archive lacking DPI");}catch(IOException expected){}
         }
     }
+    private void verifyDistinctAiSeries()throws Exception{
+        File root=new File(context().getCacheDir(),"series-test-"+UUID.randomUUID());assertTrue(root.mkdirs());
+        CreativeAssetStore assets=new CreativeAssetStore(new File(root,"assets"));
+        CreativeStaticDraftStore drafts=new CreativeStaticDraftStore(new File(root,"drafts"));
+        CreativeAiProvenance origin=new CreativeAiProvenance(new File(root,"origin"));
+        String id=UUID.randomUUID().toString();StringBuilder fixture=new StringBuilder();
+        for(int i=1;i<=8;i++){
+            if(i>1)fixture.append('\n');
+            fixture.append('@').append(i).append("\nE #").append(String.format(Locale.ROOT,"%06x",0x113300+i*0x1000))
+                .append(" 200 180 800 820\nR #335577 300 290 700 450\nT #998877 350 700 500 470 650 700\nL #884455 220 530 780 530 12");
+        }
+        String raw=fixture.toString();List<byte[]> pngs=new ArrayList<>();
+        List<List<CreativeAiDrawingPlan.Shape>> plans=CreativeAiSeries.parse(raw);
+        assertEquals(8,plans.size());assertTrue(CreativeAiSeries.prompt("系列",CAPTIONS,true,2).contains("@1 至 @8"));
+        for(String invalid:new String[]{raw.replace("@8","@7"),raw.substring(0,raw.indexOf("@8")),raw+"\n@9",raw.replaceFirst("#[0-9a-f]{6}","bad")}){
+            try{CreativeAiSeries.parse(invalid);fail("invalid series result");}catch(IllegalArgumentException expected){}
+        }
+        for(List<CreativeAiDrawingPlan.Shape> plan:plans){
+            Bitmap image=CreativeAiDrawingRenderer.render(plan);
+            try{pngs.add(CreativeAiDrawingRenderer.png(image));}finally{image.recycle();}
+        }
+        List<byte[]> duplicate=new ArrayList<>(pngs);duplicate.set(7,pngs.get(0));
+        try{CreativeAiCombinedDraft.adoptSeries(assets,drafts,origin,id,CAPTIONS,duplicate,1);fail("duplicate pixel series");}
+        catch(IOException expected){}
+        assertFalse(origin.draft(id));assertTrue(assets.list().isEmpty());
+        CreativeStaticDraftCodec.Snapshot saved=CreativeAiCombinedDraft.adoptSeries(assets,drafts,origin,id,CAPTIONS,pngs,2);
+        List<String> labels=CreativeStaticPack.captions(CAPTIONS),names=CreativeStaticPackPlan.resolve(labels,saved.source,saved.overrides);
+        assertEquals(8,new HashSet<>(names).size());assertEquals(8,saved.overrides.size());
+        assertEquals(names,CreativeAiCombinedDraft.validateSeries(pngs));
+        for(String name:names)assertTrue(origin.asset(name));
+        assertEquals(saved.overrides,CreativeAiCombinedDraft.readySnapshot(drafts,origin,id,CAPTIONS,saved.source).overrides);
+        assertNull(CreativeAiCombinedDraft.readySnapshot(drafts,origin,id,CAPTIONS,names.get(1)));
+        Bitmap[] bitmaps=new Bitmap[8];
+        try{
+            for(int i=0;i<8;i++)bitmaps[i]=BitmapFactory.decodeByteArray(pngs.get(i),0,pngs.get(i).length);
+            File pack=CreativeStaticPack.buildWithSources(new File(root,"preview"),labels,index->bitmaps[index]);
+            CreativeStaticPack.verify(pack,8);
+            assertEquals(8,CreativeStaticPackPlan.resolve(labels,saved.source,drafts.read(id).overrides).size());
+        }finally{for(Bitmap bitmap:bitmaps)if(bitmap!=null)bitmap.recycle();}
+        // Only the isolated app cache fixture is used; no live official product or handoff.
+    }
     @Test public void reviewedCombinedDraftAutomaticallyPreviewsWithoutOfficialHandoff()throws Exception{
+        verifyDistinctAiSeries();
         Context c=context();android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         File assetRoot=new File(c.getNoBackupFilesDir(),"creative-case-assets-v1"),draftRoot=new File(c.getNoBackupFilesDir(),"creative-static-drafts-v1");
         File originRoot=new File(c.getNoBackupFilesDir(),"creative-ai-provenance-v1");
