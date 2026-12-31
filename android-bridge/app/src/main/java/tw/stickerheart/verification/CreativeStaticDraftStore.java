@@ -32,6 +32,15 @@ final class CreativeStaticDraftStore {
             try(FileInputStream in=atomic.openRead()){return CreativeStaticDraftCodec.decode(in,id);}
         }
     }
+    void requireNew(String id)throws IOException{
+        synchronized(LOCK){
+            path(id);Set<String> known=ids();
+            if(known.contains(id)||known.size()>=CreativeStaticDraftCodec.MAX_DRAFTS)throw new IOException("new draft unavailable");
+        }
+    }
+    void saveNew(CreativeStaticDraftCodec.Snapshot draft)throws IOException{
+        synchronized(LOCK){requireNew(draft.id);save(draft);}
+    }
     void save(CreativeStaticDraftCodec.Snapshot draft)throws IOException{
         synchronized(LOCK){
             if(!root.isDirectory()&&!root.mkdirs())throw new IOException("draft directory");
@@ -61,3 +70,4 @@ final class CreativeStaticDraftStore {
         }
     }
 }
+

@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 
 /** Actual local static PNG/ZIP preparation. Exports only on explicit Android document-picker action. */
 public final class CreativeStaticPackActivity extends Activity {
-    static final String ASSET_NAME="visualSource",DRAFT="captionDraft",AI_DRAFT_ID="aiDraftId";
+    static final String ASSET_NAME="visualSource",DRAFT="captionDraft",AI_DRAFT_ID="aiDraftId",AUTO_PREVIEW="reviewedAiAutoPreview";
     private static final int EXPORT=84,BG=0xff101014,TEXT=0xfffff0df;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private TextView status,draftStatus,sourceHint;
@@ -34,7 +34,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private final Map<String,String> overrides=new HashMap<>();
     private int previewCount,exportCount;
     private List<Bitmap> thumbnails=Collections.emptyList();
-    private boolean resumed,closed,busy,awaiting;
+    private boolean resumed,closed,busy,awaiting,autoPreview;
     @Override protected void onCreate(Bundle state){
         super.onCreate(state);
         folder=new File(getCacheDir(),"creative-static-preview-v1");
@@ -56,6 +56,10 @@ public final class CreativeStaticPackActivity extends Activity {
             }
         }
         if(initial==null||initial.length()>CreativeStaticPack.MAX_INPUT)initial="";
+        if(state==null&&getIntent().getBooleanExtra(AUTO_PREVIEW,false)&&draftId.equals(aiId)
+            &&CreativeAiCombinedDraft.ready(draftStore,provenance,draftId,initial,source)){
+            autoPreview=true;draftSaved=true;
+        }
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setBackgroundColor(BG);
         int pad=(int)(16*getResources().getDisplayMetrics().density);body.setPadding(pad,pad,pad,pad);
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(body);
@@ -478,7 +482,7 @@ public final class CreativeStaticPackActivity extends Activity {
             runOnUiThread(()->{if(closed)return;busy=false;status.setText(outcome);controls();if(thumbnails.isEmpty()&&previewName!=null)restorePreview();});
         });
     }
-    @Override protected void onResume(){super.onResume();resumed=true;controls();}
+    @Override protected void onResume(){super.onResume();resumed=true;controls();if(autoPreview){autoPreview=false;generate();}}
     @Override protected void onPause(){persistDraft(false);resumed=false;controls();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);out.putString("draftId",draftId);out.putBoolean("draftDirty",draftDirty);out.putBoolean("draftSaved",draftSaved);out.putString("defaultSource",source);out.putString("captions",captions.getText().toString());out.putString("previewName",previewName);
@@ -491,4 +495,5 @@ public final class CreativeStaticPackActivity extends Activity {
     }
     @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);if(sourceDialog!=null)sourceDialog.dismiss();if(productDialog!=null)productDialog.dismiss();clearGallery();worker.shutdown();super.onDestroy();}
 }
+
 

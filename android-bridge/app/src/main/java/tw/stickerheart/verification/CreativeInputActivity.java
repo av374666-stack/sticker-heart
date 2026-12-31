@@ -22,7 +22,7 @@ public final class CreativeInputActivity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private EditText draft,ocr;
     private TextView status;
-    private Button choose,batchImages,importText,aiCreate,aiDraw,aiMulti,aiEdit,aiCutout,merge,save,addAudio,addVideo,extractVideo,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
+    private Button choose,batchImages,importText,aiCreate,aiDraw,aiMulti,aiEdit,aiCutout,aiCombined,merge,save,addAudio,addVideo,extractVideo,preview,recognizeExisting,remove,newInk,editInk,recordVoice,takePhoto,dictate,makePack;
     private Spinner assetPicker;
     private CreativeAssetStore assetStore;
     private CreativeAiProvenance provenance;
@@ -62,6 +62,7 @@ public final class CreativeInputActivity extends Activity {
         addVideo=button("加入影片素材");content.addView(addVideo);
         recordVoice=button("直接錄音");content.addView(recordVoice);
         dictate=button("本機語音聽寫");content.addView(dictate);
+        aiCombined=button("AI 一鍵創作8張貼圖");content.addView(aiCombined);
         aiCreate=button("AI 創作 8 句貼圖");content.addView(aiCreate);
         aiDraw=button("AI 自主繪圖");content.addView(aiDraw);
         aiMulti=button("AI 多圖構圖");content.addView(aiMulti);
@@ -109,6 +110,7 @@ public final class CreativeInputActivity extends Activity {
         addAudio.setOnClickListener(v->{if(!busy&&assetsReady)pick(PICK_AUDIO);});
         addVideo.setOnClickListener(v->{if(!busy&&assetsReady)pick(PICK_VIDEO);});
         extractVideo.setOnClickListener(v->{CreativeAssetStore.Asset a=selected();if(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.VIDEO)chooseVideoFrame(a);});
+        aiCombined.setOnClickListener(v->chooseCombined());
         aiCreate.setOnClickListener(v->chooseAiInput());
         aiDraw.setOnClickListener(v->chooseAiDrawing());
         aiMulti.setOnClickListener(v->chooseMultiDrawing());
@@ -139,6 +141,72 @@ public final class CreativeInputActivity extends Activity {
         return null;
     }});t.setGravity(android.view.Gravity.TOP);t.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE);return t;}
     private Button button(String text){Button b=new Button(this);b.setText(text);b.setTextSize(24);b.setTextColor(TEXT);b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xff513044));b.setMinHeight((int)(64*getResources().getDisplayMetrics().density));return b;}
+    private void chooseCombined(){
+        if(busy||!resumed||!assetsReady||openingPack||openingDocument)return;
+        final String brief=draft.getText().toString();final CreativeAssetStore.Asset chosen=selected(),visual=still(chosen)?chosen:null;
+        if(brief.length()>Math.min(CreativeAiCaptionPolicy.BRIEF_LIMIT,CreativeAiDrawingPlan.MAX_BRIEF)||(brief.trim().isEmpty()&&visual==null)){
+            status.setText("請準備1,200字元內的構想或選取一張圖片／筆跡；原稿保留");return;
+        }
+        if(chosen!=null&&chosen.kind==CreativeAssetStore.Kind.VIDEO){status.setText("影片請先擷取畫格；不會自動擅取影片。");return;}
+        AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("AI 一鍵創作8張貼圖")
+            .setMessage("同一次本機創作會由 Gemini Nano 生成8句文案及一張透明幾何插畫，再用相同插畫搭配8句文字製作貼圖。不是寫實生圖。僅用目前構想及您同意的單張圖片／筆跡，不讀原音、影片、販售ZIP或帳密。兩項均完成才顯示核對；採用才保存並製作，不會自動送審。")
+            .setNegativeButton("取消",null);
+        if(visual!=null&&!brief.trim().isEmpty())dialog.setNeutralButton("只用文字",(d,w)->generateCombined(brief,null));
+        if(visual!=null)dialog.setPositiveButton("同意文字／圖片",(d,w)->generateCombined(brief,visual));
+        else dialog.setPositiveButton("同意本機創作",(d,w)->generateCombined(brief,null));
+        aiDialog=dialog.create();aiDialog.show();
+    }
+    private void generateCombined(String brief,CreativeAssetStore.Asset visual){
+        if(busy||!resumed||openingPack)return;stopAudio();setBusy(true);status.setText("正由本機 AI 生成文案及插畫；兩項均成功才預覽…");
+        worker.execute(()->{
+            Bitmap reference=null,drawing=null;
+            try{
+                if(visual!=null){
+                    try(FileInputStream in=assetStore.openVerified(visual)){reference=visualBitmap(visual,in);}
+                    int high=Math.max(reference.getWidth(),reference.getHeight());
+                    if(high>768){Bitmap resized=Bitmap.createScaledBitmap(reference,Math.max(1,reference.getWidth()*768/high),Math.max(1,reference.getHeight()*768/high),true);if(resized!=reference)reference.recycle();reference=resized;}
+                }
+                String captions=CreativeAiNano.generate(brief,reference);
+                drawing=CreativeAiDrawingRenderer.render(CreativeAiNano.draw(brief,reference));
+                byte[] png=CreativeAiDrawingRenderer.png(drawing);Bitmap image=drawing;drawing=null;
+                runOnUiThread(()->{if(closed||!resumed){image.recycle();if(!closed)complete("離開創作預覽；未保存新草稿");return;}
+                    complete("已生成文案和插畫；請一次核對採用");reviewCombined(captions,image,png);});
+            }catch(CreativeAiNano.NotReady missing){runOnUiThread(()->{if(!closed){complete(aiStateText(missing.state));if(resumed&&missing.state==CreativeAiNano.State.DOWNLOADABLE)offerAiDownload();}});}
+            catch(Exception|LinkageError failure){runOnUiThread(()->{if(!closed)complete("兩項AI結果未全部通過；未產生假文案或假圖，未保存新草稿，原資料保留");});}
+            finally{if(reference!=null)reference.recycle();if(drawing!=null)drawing.recycle();}
+        });
+    }
+    private void reviewCombined(String text,Bitmap bitmap,byte[] png){
+        ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);
+        ImageView image=new ImageView(this);image.setImageBitmap(bitmap);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xffdddddd);
+        panel.addView(image,new LinearLayout.LayoutParams(-1,(int)(220*getResources().getDisplayMetrics().density)));
+        TextView captions=new TextView(this);captions.setTextSize(22);captions.setText(text);panel.addView(captions);
+        TextView note=new TextView(this);note.setTextSize(18);note.setText("同一插畫搭配以上8句不同文案。採用即保存獨立 AI 素材、草稿並製作8張供預覽；原稿保留，須如實申報AI使用，沒有自動上傳或送審。");panel.addView(note);
+        aiDialog=new AlertDialog.Builder(this).setTitle("一次核對文案與插畫").setView(scroll)
+            .setNegativeButton("不採用",null).setPositiveButton("採用並製作8張",(d,w)->adoptCombined(text,png)).create();
+        aiDialog.setOnDismissListener(d->{image.setImageDrawable(null);bitmap.recycle();});aiDialog.show();
+    }
+    private void adoptCombined(String text,byte[] png){
+        if(busy||!resumed||openingPack)return;
+        setBusy(true);status.setText("保存獨立 AI 素材與8句草稿…");
+        worker.execute(()->{
+            try{
+                CreativeStaticDraftStore draftStore=new CreativeStaticDraftStore(new File(getNoBackupFilesDir(),"creative-static-drafts-v1"));
+                CreativeStaticDraftCodec.Snapshot saved=CreativeAiCombinedDraft.adopt(assetStore,draftStore,provenance,UUID.randomUUID().toString(),text,png,System.currentTimeMillis());
+                CreativeAssetStore.Asset image=null;
+                for(CreativeAssetStore.Asset a:assetStore.list())if(a.name().equals(saved.source)){image=a;break;}
+                refreshAssets(image,"AI 組合草稿已保存；接續產生8張預覽");
+                runOnUiThread(()->{
+                    if(closed||!resumed||busy||openingPack)return;
+                    Intent intent=new Intent(this,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,saved.text)
+                        .putExtra(CreativeStaticPackActivity.ASSET_NAME,saved.source).putExtra(CreativeStaticPackActivity.AI_DRAFT_ID,saved.id)
+                        .putExtra(CreativeStaticPackActivity.AUTO_PREVIEW,true);
+                    openingPack=true;updateControls();
+                    try{startActivityForResult(intent,PICK_PACK);}catch(RuntimeException unavailable){openingPack=false;updateControls();status.setText("草稿已保存；請由製作貼圖的已存草稿續接預覽");}
+                });
+            }catch(Exception failure){refreshAssets(null,"組合草稿未完整保存；原資料保留，已保存的獨立AI圖仍可使用");}
+        });
+    }
     private void chooseAiInput(){
         if(busy||!assetsReady||!resumed)return;
         final String brief=draft.getText().toString();
@@ -419,6 +487,7 @@ public final class CreativeInputActivity extends Activity {
     private void updateControls(){
         CreativeAssetStore.Asset a=selected();
         choose.setEnabled(!busy&&assetsReady&&!openingDocument);batchImages.setEnabled(!busy&&assetsReady&&!openingDocument);importText.setEnabled(!busy&&assetsReady&&!openingDocument);addAudio.setEnabled(!busy&&assetsReady&&!openingDocument);addVideo.setEnabled(!busy&&assetsReady&&!openingDocument);extractVideo.setEnabled(!busy&&assetsReady&&a!=null&&a.kind==CreativeAssetStore.Kind.VIDEO);newInk.setEnabled(!busy&&assetsReady);recordVoice.setEnabled(!busy&&assetsReady&&!openingVoice);takePhoto.setEnabled(!busy&&assetsReady&&!openingCamera);dictate.setEnabled(!busy&&assetsReady&&!openingDictation);makePack.setEnabled(!busy&&assetsReady&&!openingPack&&(a==null||a.kind!=CreativeAssetStore.Kind.VIDEO));aiCreate.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&(a==null||a.kind!=CreativeAssetStore.Kind.VIDEO));aiDraw.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&(a==null||a.kind!=CreativeAssetStore.Kind.VIDEO));
+        aiCombined.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument);
         aiMulti.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&visualSources().size()>=CreativeAiReferenceBoard.MIN);
         aiEdit.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&still(a));
         aiCutout.setEnabled(!busy&&assetsReady&&!openingPack&&!openingDocument&&still(a));

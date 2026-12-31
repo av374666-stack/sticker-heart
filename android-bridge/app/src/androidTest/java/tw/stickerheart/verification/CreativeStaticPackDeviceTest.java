@@ -122,6 +122,64 @@ public final class CreativeStaticPackDeviceTest {
             try{CreativeStaticPack.verify(renamed,8);fail("strict preflight accepted self-consistent archive lacking DPI");}catch(IOException expected){}
         }
     }
+    @Test public void reviewedCombinedDraftAutomaticallyPreviewsWithoutOfficialHandoff()throws Exception{
+        Context c=context();android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
+        File assetRoot=new File(c.getNoBackupFilesDir(),"creative-case-assets-v1"),draftRoot=new File(c.getNoBackupFilesDir(),"creative-static-drafts-v1");
+        File originRoot=new File(c.getNoBackupFilesDir(),"creative-ai-provenance-v1");
+        CreativeAssetStore assets=new CreativeAssetStore(assetRoot);CreativeStaticDraftStore drafts=new CreativeStaticDraftStore(draftRoot);
+        CreativeAiProvenance origin=new CreativeAiProvenance(originRoot);
+        String id=UUID.randomUUID().toString();Bitmap sample=Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888);
+        byte[] png;
+        try{
+            Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);paint.setColor(0xff000000|new Random().nextInt(0xffffff));
+            new Canvas(sample).drawCircle(256,256,120,paint);png=CreativeAiDrawingRenderer.png(sample);
+        }finally{sample.recycle();}
+        String name="image-"+CreativeStaticPack.digest(new ByteArrayInputStream(png))+".asset";
+        boolean priorMarker=origin.asset(name);CreativeAssetStore.Asset prior=null;
+        for(CreativeAssetStore.Asset a:assets.list())if(a.name().equals(name))prior=a;
+        Activity screen=null,unapproved=null;
+        int before=CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()).length;
+        try{
+            // Test fixtures validate the actual adoption and rendering pipeline, not AI inference.
+            assertFalse(CreativeAiCombinedDraft.ready(drafts,origin,id,CAPTIONS,name));
+            try{CreativeAiCombinedDraft.adopt(assets,drafts,origin,id,"不足",png,1000);fail("invalid captions");}catch(IllegalArgumentException expected){}
+            assertFalse(origin.draft(id));
+            CreativeStaticDraftCodec.Snapshot saved=CreativeAiCombinedDraft.adopt(assets,drafts,origin,id,CAPTIONS,png,1000);
+            assertEquals(name,saved.source);assertEquals(CAPTIONS,saved.text);assertTrue(origin.draft(id));assertTrue(origin.asset(name));
+            assertTrue(CreativeAiCombinedDraft.ready(drafts,origin,id,CAPTIONS,name));
+            assertFalse(CreativeAiCombinedDraft.ready(drafts,origin,id,CAPTIONS+" geändert",name));
+            try{CreativeAiCombinedDraft.adopt(assets,drafts,origin,id,CAPTIONS,png,2000);fail("overwrote adopted draft");}catch(IOException expected){}
+            assertEquals(1000L,drafts.read(id).updated);
+            unapproved=inst.startActivitySync(new Intent(c,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,CAPTIONS)
+                .putExtra(CreativeStaticPackActivity.AUTO_PREVIEW,true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            final Activity blocked=unapproved;
+            inst.runOnMainSync(()->{View root=blocked.findViewById(android.R.id.content);assertFalse(find(root,"另存已檢查 ZIP").isEnabled());assertTrue(find(root,"產生貼圖並預覽").isEnabled());blocked.finish();});
+            unapproved=null;
+            screen=inst.startActivitySync(new Intent(c,CreativeStaticPackActivity.class).putExtra(CreativeStaticPackActivity.DRAFT,saved.text)
+                .putExtra(CreativeStaticPackActivity.ASSET_NAME,saved.source).putExtra(CreativeStaticPackActivity.AI_DRAFT_ID,saved.id)
+                .putExtra(CreativeStaticPackActivity.AUTO_PREVIEW,true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            final Activity opened=screen;
+            java.util.concurrent.atomic.AtomicBoolean ready=new java.util.concurrent.atomic.AtomicBoolean();
+            for(int i=0;i<240&&!ready.get();i++){inst.runOnMainSync(()->ready.set(find(opened.findViewById(android.R.id.content),"另存已檢查 ZIP").isEnabled()));if(!ready.get())android.os.SystemClock.sleep(100);}
+            assertTrue("automatic verified preview required",ready.get());
+            inst.runOnMainSync(()->{
+                android.app.AlertDialog dialog=((CreativeStaticPackActivity)opened).showProductDetails(true);assertNotNull(dialog);
+                try{
+                    View root=dialog.getWindow().getDecorView();
+                    assertFalse(((RadioButton)find(root,"未使用 AI")).isEnabled());
+                    assertFalse(((RadioButton)find(root,"有使用 AI")).isChecked());
+                    assertTrue("official handoff needs explicit action",dialog.isShowing());
+                }finally{dialog.dismiss();}
+            });
+            assertEquals(before,CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()).length);
+        }finally{
+            if(unapproved!=null){final Activity a=unapproved;inst.runOnMainSync(a::finish);}
+            if(screen!=null){final Activity a=screen;inst.runOnMainSync(a::finish);inst.waitForIdleSync();}
+            new File(draftRoot,"draft-"+id+".bin").delete();new File(originRoot,"draft-"+id+".marker").delete();
+            if(prior==null)for(CreativeAssetStore.Asset a:assets.list())if(a.name().equals(name))assets.remove(a);
+            if(!priorMarker)new File(originRoot,"asset-"+name+".marker").delete();
+        }
+    }
     @Test public void actualNativeTextOnlyPreviewEnablesExportAfterRender(){
         android.app.Instrumentation inst=InstrumentationRegistry.getInstrumentation();
         Activity screen=inst.startActivitySync(new Intent(context(),CreativeStaticPackActivity.class)
@@ -435,4 +493,5 @@ public final class CreativeStaticPackDeviceTest {
         }finally{inst.runOnMainSync(screen::finish);new File(draftRoot,"draft-"+draftId+".bin").delete();}
     }
 }
+
 
