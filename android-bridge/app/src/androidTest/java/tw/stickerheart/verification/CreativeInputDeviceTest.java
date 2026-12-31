@@ -70,6 +70,7 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(findButton(root,"一次加入多張圖片"));
                 assertNotNull(findButton(root,"匯入文字檔"));
                 assertNotNull(findButton(root,"AI 創作 8 句貼圖"));
+                assertNotNull(findButton(root,"AI 自主繪圖"));
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
                 assertNotNull(findButton(root,"本機語音聽寫"));
@@ -145,6 +146,31 @@ public final class CreativeInputDeviceTest {
         assertEquals(CreativeAiNano.State.UNAVAILABLE,CreativeAiNano.classify(-1));
         assertTrue(CreativeInputActivity.aiStateText(CreativeAiNano.State.UNAVAILABLE).contains("不支援"));
         // This emulator policy test deliberately does not claim an AICore model generated anything.
+    }
+    @Test public void drawingRasterAndAiOriginAreBound() throws Exception {
+        String fixture="E #FFAA00 200 200 800 800\nT #000000 280 300 420 100 500 300\nR #FFCCAA 350 500 650 650\nL #112233 300 720 700 720 25";
+        java.util.List<CreativeAiDrawingPlan.Shape> parsed=CreativeAiDrawingPlan.parse(fixture);
+        assertEquals(4,parsed.size());
+        for(String invalid:new String[]{fixture.replace("800 800","1001 800"),fixture.replace("#FFAA00","url"),fixture+"\n<script>",fixture.replace("25","0")}){
+            try{CreativeAiDrawingPlan.parse(invalid);fail("invalid drawing accepted");}catch(IllegalArgumentException expected){}
+        }
+        Bitmap drawn=CreativeAiDrawingRenderer.render(parsed);
+        try{assertEquals(512,drawn.getWidth());assertEquals(0,android.graphics.Color.alpha(drawn.getPixel(0,0)));assertTrue(android.graphics.Color.alpha(drawn.getPixel(256,256))>128);
+            byte[] bytes=CreativeAiDrawingRenderer.png(drawn);Bitmap decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.length);assertNotNull(decoded);
+            try{assertEquals(0,Color.alpha(decoded.getPixel(0,0)));assertTrue(Color.alpha(decoded.getPixel(256,256))>128);}finally{decoded.recycle();}
+        }finally{drawn.recycle();}
+        Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
+        File directory=new File(context.getCacheDir(),"ai-origin-"+UUID.randomUUID());String id=UUID.randomUUID().toString();
+        String digest="image-"+String.format(Locale.ROOT,"%064d",7)+".asset";
+        try{
+            CreativeAiProvenance origin=new CreativeAiProvenance(directory);
+            assertFalse(origin.any(id,digest,Collections.emptyMap()));
+            origin.markAsset(digest);assertTrue(new CreativeAiProvenance(directory).asset(digest));
+            assertTrue(origin.any(id,"",Collections.singletonMap("a",digest)));
+            origin.markDraft(id);assertTrue(new CreativeAiProvenance(directory).any(id,"",Collections.emptyMap()));
+            assertFalse(origin.draft(UUID.randomUUID().toString()));
+        }finally{File[] list=directory.listFiles();if(list!=null)for(File item:list)item.delete();directory.delete();}
+        // Synthetic plan checks real pixels and provenance, not actual AICore inference.
     }
     private static byte[] png(int color){
         Bitmap image=Bitmap.createBitmap(64,64,Bitmap.Config.ARGB_8888);

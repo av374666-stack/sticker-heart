@@ -19,6 +19,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
     private Button generate,play,export,product,sale,revoke;
     private AlertDialog productDialog;
     private CreativeProductStore productStore;
+    private CreativeAiProvenance provenance;
     private CreativeStaticDraftStore draftStore;
     private Spinner select;
     private ImageView image;
@@ -42,6 +43,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         sourceName=getIntent().getStringExtra(SOURCE);count=getIntent().getIntExtra(COUNT,0);
         draftId=getIntent().getStringExtra(DRAFT_ID);
         productStore=new CreativeProductStore(new File(getNoBackupFilesDir(),"creative-animated-product-details-v1"));
+        provenance=new CreativeAiProvenance(this);
         draftStore=new CreativeStaticDraftStore(new File(getNoBackupFilesDir(),"creative-static-drafts-v1"));
         if(state!=null){packName=state.getString("pack");exportName=state.getString("export");selected=state.getInt("selected");awaiting=state.getBoolean("awaiting");}
         if(selected<0||selected>count)selected=0;
@@ -140,8 +142,9 @@ public final class CreativeAnimatedPackActivity extends Activity {
         if(!productReady()||productDialog!=null)return null;
         if(handoff&&LocalFormAssistService.consentActive()){status.setText("原有貼圖輔助進行中，未開啟動態交接。");return null;}
         final String id=draftId,name=packName;final int items=count;
-        final CreativeProductDetails prior;
-        try{draftStore.read(id);prior=productStore.read(id);}
+        final CreativeProductDetails prior;final boolean knownAi;
+        try{CreativeStaticDraftCodec.Snapshot snapshot=draftStore.read(id);prior=productStore.read(id);
+            knownAi=provenance.any(id,snapshot.source,snapshot.overrides);if(knownAi)provenance.markDraft(id);}
         catch(IOException|RuntimeException unavailable){status.setText("原草稿或動態商品資料無法核對，未交接；原資料保留。");return null;}
         handler.removeCallbacks(tick);
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);int pad=(int)(16*getResources().getDisplayMetrics().density);panel.setPadding(pad,pad,pad,pad);
@@ -154,7 +157,8 @@ public final class CreativeAnimatedPackActivity extends Activity {
         RadioGroup ai=new RadioGroup(this);ai.setOrientation(RadioGroup.VERTICAL);
         RadioButton yes=new RadioButton(this),no=new RadioButton(this);yes.setId(android.view.View.generateViewId());no.setId(android.view.View.generateViewId());
         yes.setText("有使用 AI");no.setText("未使用 AI");yes.setTextSize(20);no.setTextSize(20);ai.addView(yes);ai.addView(no);panel.addView(ai);
-        if(prior!=null&&prior.matches(id,name,items))ai.check(prior.ai==CreativeProductDetails.AI_USED?yes.getId():no.getId());
+        if(prior!=null&&prior.matches(id,name,items)&&(!knownAi||prior.ai==CreativeProductDetails.AI_USED))ai.check(prior.ai==CreativeProductDetails.AI_USED?yes.getId():no.getId());
+        if(knownAi){no.setEnabled(false);aiLabel.setText("本動態作品採用AI文案／素材；請如實確認");}
         TextView notice=new TextView(this);notice.setTextSize(18);
         notice.setText("動態商品與靜態商品分開。LINE 請選正確動態貼圖類型、如實填寫資料及確認售價；已建立者只續接原草稿。不可用於既有四套靜態貼圖。");panel.addView(notice);
         CheckBox resume=new CheckBox(this),rights=new CheckBox(this);
@@ -167,6 +171,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!productReady()||!id.equals(draftId)||!name.equals(packName)||items!=count){dialog.dismiss();return;}
             int checked=ai.getCheckedRadioButtonId(),choice=checked==yes.getId()?CreativeProductDetails.AI_USED:checked==no.getId()?CreativeProductDetails.AI_NOT_USED:-1;
+            if(knownAi&&choice!=CreativeProductDetails.AI_USED){warning.setText("已採用AI素材，須如實選擇使用AI");return;}
             CreativeProductDetails details;
             try{details=new CreativeProductDetails(id,name,items,title.getText().toString(),description.getText().toString(),copyright.getText().toString(),choice);}
             catch(IllegalArgumentException invalid){warning.setText("請填妥三欄及 AI 使用選項；不得空白或超過本機字數上限。");return;}

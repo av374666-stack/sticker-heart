@@ -13,7 +13,7 @@ import java.util.concurrent.*;
 
 /** Actual local static PNG/ZIP preparation. Exports only on explicit Android document-picker action. */
 public final class CreativeStaticPackActivity extends Activity {
-    static final String ASSET_NAME="visualSource",DRAFT="captionDraft";
+    static final String ASSET_NAME="visualSource",DRAFT="captionDraft",AI_DRAFT_ID="aiDraftId";
     private static final int EXPORT=84,BG=0xff101014,TEXT=0xfffff0df;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private TextView status,draftStatus,sourceHint;
@@ -25,6 +25,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private CreativeAssetStore store;
     private CreativeStaticDraftStore draftStore;
     private CreativeProductStore productStore;
+    private CreativeAiProvenance provenance;
     private String draftId;
     private boolean draftDirty,draftSaved,restoringDraft;
     private final android.os.Handler draftHandler=new android.os.Handler(android.os.Looper.getMainLooper());
@@ -40,7 +41,10 @@ public final class CreativeStaticPackActivity extends Activity {
         store=new CreativeAssetStore(new File(getNoBackupFilesDir(),"creative-case-assets-v1"));
         draftStore=new CreativeStaticDraftStore(new File(getNoBackupFilesDir(),"creative-static-drafts-v1"));
         productStore=new CreativeProductStore(new File(getNoBackupFilesDir(),"creative-product-details-v1"));
+        provenance=new CreativeAiProvenance(this);
         source=getIntent().getStringExtra(ASSET_NAME);draftId=UUID.randomUUID().toString();
+        String aiId=getIntent().getStringExtra(AI_DRAFT_ID);
+        if(CreativeStaticDraftCodec.validId(aiId)&&provenance.draft(aiId))draftId=aiId;
         String initial=getIntent().getStringExtra(DRAFT);
         if(initial==null||initial.length()>CreativeStaticPack.MAX_INPUT)initial="";
         if(state!=null){
@@ -92,6 +96,8 @@ public final class CreativeStaticPackActivity extends Activity {
         });
         animated.setOnClickListener(v->{
             if(!eligible()||!CreativeAnimatedPack.supported(previewCount)||!persistDraft(true))return;
+            try{if(provenance.any(draftId,source,overrides))provenance.markDraft(draftId);}
+            catch(IOException|RuntimeException error){status.setText("AI 來源無法保存，未開啟動態草稿");return;}
             startActivity(new Intent(this,CreativeAnimatedPackActivity.class)
                 .putExtra(CreativeAnimatedPackActivity.SOURCE,previewName).putExtra(CreativeAnimatedPackActivity.COUNT,previewCount)
                 .putExtra(CreativeAnimatedPackActivity.DRAFT_ID,draftId));
@@ -321,6 +327,9 @@ public final class CreativeStaticPackActivity extends Activity {
             status.setText("既有四套販售輔助進行中；不切換 Chrome 或交接新創作，請先安全完成。");return null;
         }
         final String targetDraft=draftId,targetPack=previewName;final int targetCount=previewCount;
+        final boolean knownAi=provenance.any(targetDraft,source,overrides);
+        try{if(knownAi)provenance.markDraft(targetDraft);}
+        catch(IOException|RuntimeException error){status.setText("AI 來源未保存，暫停商品資料交接");return null;}
         final CreativeProductDetails prior;
         try{prior=productStore.read(targetDraft);}
         catch(IOException|RuntimeException unavailable){status.setText("商品資料無法核對，原資料保留；未交接或開啟官方頁。");return null;}
@@ -336,7 +345,8 @@ public final class CreativeStaticPackActivity extends Activity {
         RadioButton yes=new RadioButton(this),no=new RadioButton(this);
         yes.setId(android.view.View.generateViewId());yes.setText("有使用 AI");yes.setTextSize(20);
         no.setId(android.view.View.generateViewId());no.setText("未使用 AI");no.setTextSize(20);ai.addView(yes);ai.addView(no);panel.addView(ai);
-        if(prior!=null&&prior.matches(targetDraft,targetPack,targetCount))ai.check(prior.ai==CreativeProductDetails.AI_USED?yes.getId():no.getId());
+        if(prior!=null&&prior.matches(targetDraft,targetPack,targetCount)&&(!knownAi||prior.ai==CreativeProductDetails.AI_USED))ai.check(prior.ai==CreativeProductDetails.AI_USED?yes.getId():no.getId());
+        if(knownAi){no.setEnabled(false);aiLabel.setText("已採用AI文案／素材；請本人如實確認使用AI");}
         TextView notice=new TextView(this);notice.setTextSize(18);
         notice.setText("商品資料保存在本機；請在官方頁如實填寫及確認售價。若已建立草稿，只續接既有商品，不另建。本次交接僅取代上一份新創作交接副本，既有四套ZIP不變。");
         panel.addView(notice);
@@ -355,6 +365,7 @@ public final class CreativeStaticPackActivity extends Activity {
             if(!eligible()||!targetDraft.equals(draftId)||!targetPack.equals(previewName)||targetCount!=previewCount){dialog.dismiss();return;}
             int checked=ai.getCheckedRadioButtonId();
             int choice=checked==yes.getId()?CreativeProductDetails.AI_USED:checked==no.getId()?CreativeProductDetails.AI_NOT_USED:-1;
+            if(knownAi&&choice!=CreativeProductDetails.AI_USED){warning.setText("本草稿使用AI素材，須如實選擇使用AI");return;}
             CreativeProductDetails details;
             try{details=new CreativeProductDetails(targetDraft,targetPack,targetCount,title.getText().toString(),description.getText().toString(),copyright.getText().toString(),choice);}
             catch(IllegalArgumentException invalid){warning.setText("請填寫標題、說明、版權，並如實選擇是否使用AI；各欄不可空白或超過本機字數上限。");return;}
