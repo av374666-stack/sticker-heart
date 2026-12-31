@@ -20,7 +20,7 @@ public final class CreativeStaticPackActivity extends Activity {
     private EditText captions;
     private Button render,export,saveDraft,resumeDraft,productDetails,prepareSale,revokeSale,animated;
     private LinearLayout gallery;
-    private AlertDialog sourceDialog,productDialog;
+    private AlertDialog sourceDialog,productDialog,aiRevisionDialog;
     private File folder;
     private CreativeAssetStore store;
     private CreativeStaticDraftStore draftStore;
@@ -300,13 +300,17 @@ public final class CreativeStaticPackActivity extends Activity {
         });
         TextView warning=new TextView(this);warning.setTextSize(18);warning.setText("請先核對圖像。僅變更此張，原始圖片及其他張數保留。");panel.addView(warning);
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("編輯第 "+(index+1)+" 張").setView(sourceScroll)
-            .setNegativeButton("取消",null).setPositiveButton("確認並重新產生",null).create();
+            .setNegativeButton("取消",null).setNeutralButton("AI 重繪本張",null).setPositiveButton("確認並重新產生",null).create();
         sourceDialog=dialog;
         dialog.setOnDismissListener(d->{
             sourceImage.setImageDrawable(null);CreativeSourcePreview.release(sourceImages);
             if(sourceDialog==dialog)sourceDialog=null;
         });
-        dialog.setOnShowListener(d->dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+        dialog.setOnShowListener(d->{
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{
+                dialog.dismiss();draftHandler.post(()->askAiSingleRevision(index));
+            });
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if(!resumed||!eligible()){dialog.dismiss();return;}
             String replacement=edit.getText().toString().trim();int choice=select.getSelectedItemPosition();
             if(choice<0||choice>=ids.size()||ids.get(choice)==null
@@ -317,7 +321,91 @@ public final class CreativeStaticPackActivity extends Activity {
             catch(IllegalArgumentException e){warning.setText("文字不得空白、重複、超過24字或使用多行；原預覽保留");return;}
             overrides.remove(labels.get(index));overrides.put(replacement,ids.get(choice));overrides.keySet().retainAll(updated);markDraftDirty();
             invalidatePreview();captions.setText(text.toString());dialog.dismiss();controls();generate();
-        }));dialog.show();
+        });});dialog.show();
+    }
+    private boolean currentRevision(CreativeStaticDraftCodec.Snapshot base,String pack){
+        return eligible()&&base!=null&&base.id.equals(draftId)&&base.text.equals(captions.getText().toString())&&
+            base.source.equals(source==null?"":source)&&base.overrides.equals(overrides)&&pack.equals(previewName);
+    }
+    private void askAiSingleRevision(int index){
+        if(!eligible()||index<0||index>=previewCount||!persistDraft(!draftSaved))return;
+        final CreativeStaticDraftCodec.Snapshot base;
+        final Bitmap reference;
+        try{
+            base=draftStore.read(draftId);
+            reference=thumbnails.get(index).copy(Bitmap.Config.ARGB_8888,false);
+            if(reference==null)throw new IOException("preview unavailable");
+        }catch(IOException|RuntimeException error){status.setText("原草稿或本張預覽無法核對，未開始AI重繪。");return;}
+        final String pack=previewName;
+        if(!currentRevision(base,pack)){reference.recycle();return;}
+        final String caption=CreativeStaticPack.captions(base.text).get(index);
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(16*getResources().getDisplayMetrics().density);panel.setPadding(pad,pad,pad,pad);
+        TextView explanation=new TextView(this);explanation.setTextSize(20);explanation.setText("只重繪「"+caption+"」的插畫，不改文字及其他張。採用才另存新版本，原草稿及商品資料保留。預設僅用文案與構想，勾選才交給本機AI下方實際預覽。");panel.addView(explanation);
+        ImageView image=new ImageView(this);image.setImageBitmap(reference);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xffcccccc);
+        image.setContentDescription("本張唯一可選AI重繪參考圖");panel.addView(image,new LinearLayout.LayoutParams(-1,(int)(180*getResources().getDisplayMetrics().density)));
+        CheckBox useImage=new CheckBox(this);useImage.setTextSize(20);useImage.setText("同意使用上方本張圖片作為本機AI參考");panel.addView(useImage);
+        EditText note=new EditText(this);note.setTextSize(22);note.setHint("例如：更活潑、改為微笑表情（也可留空）");
+        note.setFilters(new InputFilter[]{new InputFilter.LengthFilter(CreativeAiSingleRevision.MAX_NOTE)});panel.addView(note);
+        ScrollView scroll=new ScrollView(this);scroll.addView(panel);
+        final boolean[] transferred={false};
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("AI 重繪第 "+(index+1)+" 張").setView(scroll)
+            .setNegativeButton("取消",null).setPositiveButton("生成新插畫",null).create();
+        dialog.setOnDismissListener(d->{image.setImageDrawable(null);if(!transferred[0]&&!reference.isRecycled())reference.recycle();if(aiRevisionDialog==dialog)aiRevisionDialog=null;});
+        aiRevisionDialog=dialog;dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            if(!currentRevision(base,pack)){dialog.dismiss();return;}
+            final String request=CreativeAiSingleRevision.prompt(caption,note.getText().toString());
+            Bitmap approved=useImage.isChecked()?reference:null;transferred[0]=approved!=null;
+            image.setImageDrawable(null);dialog.dismiss();generateAiSingleRevision(base,pack,index,request,approved);
+        });
+    }
+    private void generateAiSingleRevision(CreativeStaticDraftCodec.Snapshot base,String pack,int index,String brief,Bitmap reference){
+        if(!currentRevision(base,pack)){if(reference!=null)reference.recycle();return;}
+        busy=true;controls();status.setText("本機 AI 正在重繪此張，原作品保留…");
+        worker.execute(()->{
+            Bitmap result=null;
+            try{
+                if(!CreativeAiSingleRevision.same(base,draftStore.read(base.id)))throw new IOException("revision base changed");
+                result=CreativeAiDrawingRenderer.render(CreativeAiNano.draw(brief,reference));
+                byte[] png=CreativeAiDrawingRenderer.png(result);CreativeAiCombinedDraft.validatePng(png);
+                Bitmap preview=result;result=null;
+                runOnUiThread(()->{
+                    if(closed){preview.recycle();return;}busy=false;controls();
+                    if(!currentRevision(base,pack)){preview.recycle();status.setText("已離開原草稿，未採用新插畫。");return;}
+                    reviewAiSingleRevision(base,pack,index,preview,png);
+                });
+            }catch(CreativeAiNano.NotReady error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText(CreativeInputActivity.aiStateText(error.state));}});}
+            catch(Exception|LinkageError error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("未取得有效AI插畫，原預覽及草稿保留；未使用假圖。");}});}
+            finally{if(reference!=null&&!reference.isRecycled())reference.recycle();if(result!=null)result.recycle();}
+        });
+    }
+    private void reviewAiSingleRevision(CreativeStaticDraftCodec.Snapshot base,String pack,int index,Bitmap preview,byte[] png){
+        if(!currentRevision(base,pack)){preview.recycle();return;}
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        ImageView image=new ImageView(this);image.setImageBitmap(preview);image.setScaleType(ImageView.ScaleType.FIT_CENTER);image.setBackgroundColor(0xffcccccc);
+        panel.addView(image,new LinearLayout.LayoutParams(-1,(int)(240*getResources().getDisplayMetrics().density)));
+        TextView note=new TextView(this);note.setTextSize(20);note.setText("這是新生成的透明幾何插畫。採用後只替換第 "+(index+1)+" 張的圖像，另存新草稿並重新核對整套；舊草稿、原圖、官方資料不變。");panel.addView(note);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("核對新插畫").setView(panel).setNegativeButton("不採用",null)
+            .setPositiveButton("採用並另存新版本",(d,w)->adoptAiSingleRevision(base,pack,index,png)).create();
+        dialog.setOnDismissListener(d->{image.setImageDrawable(null);preview.recycle();if(aiRevisionDialog==dialog)aiRevisionDialog=null;});
+        aiRevisionDialog=dialog;dialog.show();
+    }
+    private void adoptAiSingleRevision(CreativeStaticDraftCodec.Snapshot base,String pack,int index,byte[] png){
+        if(!currentRevision(base,pack))return;
+        busy=true;controls();status.setText("另存新的私密草稿版本…");
+        worker.execute(()->{
+            try{
+                CreativeStaticDraftCodec.Snapshot revised=CreativeAiSingleRevision.adopt(store,draftStore,provenance,base,UUID.randomUUID().toString(),index,png,System.currentTimeMillis());
+                runOnUiThread(()->{
+                    if(closed)return;busy=false;controls();
+                    if(!currentRevision(base,pack)){status.setText("新草稿已保存，可由續接已存草稿開啟；原作保留。");return;}
+                    restoringDraft=true;invalidatePreview();draftId=revised.id;source=revised.source;overrides.clear();overrides.putAll(revised.overrides);
+                    captions.setText(revised.text);sourceHint.setText(hint());draftSaved=true;draftDirty=false;restoringDraft=false;
+                    draftStatus.setText("新舊版本分別保存，可由續接草稿選擇。");status.setText("已另存新版本，原草稿及商品資料保留；接續重新產生預覽。");controls();generate();
+                });
+            }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("新版本未完整保存（可能已達素材／草稿容量）；原草稿與商品資料保留。");}});}
+        });
     }
     private void failed(String message){
         runOnUiThread(()->{if(closed)return;busy=false;awaiting=false;invalidatePreview();status.setText(message);controls();});
@@ -501,7 +589,7 @@ public final class CreativeStaticPackActivity extends Activity {
         });
     }
     @Override protected void onResume(){super.onResume();resumed=true;controls();if(autoPreview){autoPreview=false;generate();}}
-    @Override protected void onPause(){persistDraft(false);resumed=false;controls();super.onPause();}
+    @Override protected void onPause(){persistDraft(false);resumed=false;if(aiRevisionDialog!=null)aiRevisionDialog.dismiss();controls();super.onPause();}
     @Override protected void onSaveInstanceState(Bundle out){
         super.onSaveInstanceState(out);out.putString("draftId",draftId);out.putBoolean("draftDirty",draftDirty);out.putBoolean("draftSaved",draftSaved);out.putString("defaultSource",source);out.putString("captions",captions.getText().toString());out.putString("previewName",previewName);
         out.putString("previewText",previewText);out.putString("previewPlan",previewPlan);Bundle saved=new Bundle();for(Map.Entry<String,String> e:overrides.entrySet())saved.putString(e.getKey(),e.getValue());out.putBundle("overrides",saved);out.putInt("previewCount",previewCount);out.putString("exportName",exportName);out.putInt("exportCount",exportCount);out.putBoolean("awaiting",awaiting);
@@ -511,7 +599,7 @@ public final class CreativeStaticPackActivity extends Activity {
         if(persistDraft(false)){finish();return;}
         new AlertDialog.Builder(this).setTitle("本次草稿未保存").setMessage("先前保存的草稿與原始素材仍保留。離開會失去本次未保存編輯。").setNegativeButton("繼續編輯",null).setPositiveButton("仍要返回",(d,w)->finish()).show();
     }
-    @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);if(sourceDialog!=null)sourceDialog.dismiss();if(productDialog!=null)productDialog.dismiss();clearGallery();worker.shutdown();super.onDestroy();}
+    @Override protected void onDestroy(){closed=true;draftHandler.removeCallbacks(delayedSave);if(sourceDialog!=null)sourceDialog.dismiss();if(productDialog!=null)productDialog.dismiss();if(aiRevisionDialog!=null)aiRevisionDialog.dismiss();clearGallery();worker.shutdown();super.onDestroy();}
 }
 
 

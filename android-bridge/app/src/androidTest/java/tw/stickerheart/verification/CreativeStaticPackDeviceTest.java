@@ -161,6 +161,43 @@ public final class CreativeStaticPackDeviceTest {
             File pack=CreativeStaticPack.buildWithSources(new File(root,"preview"),labels,index->bitmaps[index]);
             CreativeStaticPack.verify(pack,8);
             assertEquals(8,CreativeStaticPackPlan.resolve(labels,saved.source,drafts.read(id).overrides).size());
+            // Exact selected slot only. Reject stale/reused/invalid inputs before a new draft exists.
+            final int selected=3;
+            String description=CreativeAiSingleRevision.prompt(labels.get(selected),"更活潑");
+            assertTrue(description.contains(labels.get(selected)));assertTrue(description.contains("更活潑"));
+            try{CreativeAiSingleRevision.prompt(labels.get(selected),new String(new char[1001]));fail("oversized brief");}catch(IllegalArgumentException expected){}
+            Bitmap replacement=CreativeAiDrawingRenderer.render(CreativeAiDrawingPlan.parse("E #2233AA 200 180 800 820\nR #cc8855 300 290 700 450\nT #998877 350 700 500 470 650 700\nL #884455 220 530 780 530 12"));
+            try{
+                byte[] revisedPng=CreativeAiDrawingRenderer.png(replacement);
+                CreativeStaticDraftCodec.Snapshot stale=new CreativeStaticDraftCodec.Snapshot(saved.id,saved.text,saved.source,saved.overrides,saved.updated+1);
+                String rejected=UUID.randomUUID().toString();
+                try{CreativeAiSingleRevision.adopt(assets,drafts,origin,stale,rejected,selected,revisedPng,3);fail("stale base");}catch(IOException expected){}
+                try{CreativeAiSingleRevision.adopt(assets,drafts,origin,saved,rejected,8,revisedPng,3);fail("bad slot");}catch(IOException expected){}
+                try{CreativeAiSingleRevision.adopt(assets,drafts,origin,saved,rejected,selected,pngs.get(selected),3);fail("same image");}catch(IOException expected){}
+                try{CreativeAiSingleRevision.adopt(assets,drafts,origin,saved,rejected,selected,pngs.get(0),3);fail("reused image");}catch(IOException expected){}
+                try{CreativeAiSingleRevision.adopt(assets,drafts,origin,saved,rejected,selected,new byte[8],3);fail("invalid PNG");}catch(IOException expected){}
+                assertFalse(origin.draft(rejected));assertEquals(8,assets.list().size());
+                String originalDigest=CreativeStaticPack.digest(pack),newId=UUID.randomUUID().toString();
+                CreativeStaticDraftCodec.Snapshot revision=CreativeAiSingleRevision.adopt(assets,drafts,origin,saved,newId,selected,revisedPng,4);
+                assertEquals(newId,revision.id);assertEquals(saved.text,revision.text);assertTrue(origin.draft(newId));
+                assertTrue(CreativeAiSingleRevision.same(saved,drafts.read(id)));
+                List<String> revisedNames=CreativeStaticPackPlan.resolve(labels,revision.source,revision.overrides);
+                for(int i=0;i<8;i++)if(i==selected)assertNotEquals(names.get(i),revisedNames.get(i));else assertEquals(names.get(i),revisedNames.get(i));
+                assertTrue(origin.asset(revisedNames.get(selected)));assertEquals(9,assets.list().size());
+                File revisedPack=CreativeStaticPack.buildWithSources(new File(root,"preview"),labels,index->index==selected?replacement:bitmaps[index]);
+                CreativeStaticPack.verify(revisedPack,8);assertEquals(originalDigest,CreativeStaticPack.digest(pack));
+                try(ZipFile before=new ZipFile(pack);ZipFile after=new ZipFile(revisedPack)){
+                    assertEquals(before.size(),after.size());
+                    Enumeration<? extends ZipEntry> entries=before.entries();
+                    while(entries.hasMoreElements()){
+                        String entry=entries.nextElement().getName();byte[] a,b;
+                        try(InputStream in=before.getInputStream(before.getEntry(entry))){a=read(in);}
+                        try(InputStream in=after.getInputStream(after.getEntry(entry))){b=read(in);}
+                        if(entry.equals("04.png"))assertFalse(Arrays.equals(a,b));else assertArrayEquals("unchanged "+entry,a,b);
+                    }
+                }
+            }finally{replacement.recycle();}
+
         }finally{for(Bitmap bitmap:bitmaps)if(bitmap!=null)bitmap.recycle();}
         // Only the isolated app cache fixture is used; no live official product or handoff.
     }
