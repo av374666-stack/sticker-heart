@@ -264,22 +264,32 @@ final class CreativeAnimatedPack {
         if(file==null||!file.isFile()||!file.getName().equals("animated-"+CreativeStaticPack.digest(file)+".zip"))throw new IOException("animated digest");
         validateContents(file,count);
     }
-    /** Produce the exact eventual APNG pixels without writing a new ZIP or AI provenance. */
-    static List<Bitmap> previewMotion(File source,int count,int index,CreativeMotionPlan plan)throws IOException{
-        if(plan==null||!supported(count)||index<0||index>count)throw new IOException("motion preview selection");
+    /** Read one explicitly selected, digest-bound static PNG; do not hand the ZIP to AI. */
+    static Bitmap motionReference(File source,int count,int index)throws IOException{
+        if(!supported(count)||index<0||index>count)throw new IOException("motion reference selection");
         CreativeStaticPack.verify(source,count);
-        int w=index<count?320:240,h=index<count?270:240;
-        List<Bitmap> images=new ArrayList<>();
         try(ZipFile zip=new ZipFile(source)){
             byte[] bytes=entry(zip,index<count?sticker(index+1):"main.png");
-            Bitmap bitmap=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
-            if(bitmap==null)throw new IOException("source decode");
-            try{
-                for(int[] pixels:readFrames(animate(bitmap,w,h,plan),w,h,true))
-                    images.add(Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888));
-                return images;
-            }finally{bitmap.recycle();}
+            Bitmap image=BitmapFactory.decodeByteArray(bytes,0,bytes.length);
+            if(image==null)throw new IOException("source decode");
+            if(image.getWidth()<1||image.getHeight()<1||image.getWidth()>370||image.getHeight()>320){
+                image.recycle();throw new IOException("motion reference dimensions");
+            }
+            return image;
+        }
+    }
+    /** Produce the exact eventual APNG pixels without writing a new ZIP or AI provenance. */
+    static List<Bitmap> previewMotion(File source,int count,int index,CreativeMotionPlan plan)throws IOException{
+        if(plan==null)throw new IOException("motion preview plan");
+        Bitmap bitmap=motionReference(source,count,index);
+        int w=index<count?320:240,h=index<count?270:240;
+        List<Bitmap> images=new ArrayList<>();
+        try{
+            for(int[] pixels:readFrames(animate(bitmap,w,h,plan),w,h,true))
+                images.add(Bitmap.createBitmap(pixels,w,h,Bitmap.Config.ARGB_8888));
+            return images;
         }catch(IOException|RuntimeException failure){for(Bitmap b:images)b.recycle();throw failure;}
+        finally{bitmap.recycle();}
     }
     static List<Bitmap> preview(File file,int count,int index)throws IOException{
         if(index<0||index>count)throw new IOException("preview selection");

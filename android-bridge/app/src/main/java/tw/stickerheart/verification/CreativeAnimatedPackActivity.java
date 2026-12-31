@@ -70,7 +70,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         }else names.add("只支援8／16／24張");
         ArrayAdapter<String> adapter=new ArrayAdapter<>(this,android.R.layout.simple_spinner_item,names);
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);select.setAdapter(adapter);
-        select.setSelection(selected);select.setContentDescription("選擇要實際播放的動態貼圖");body.addView(select);
+        select.setSelection(selected);select.setContentDescription("選擇要預覽或參考的貼圖");body.addView(select);
         image=new ImageView(this);image.setBackgroundColor(0xffcccccc);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setContentDescription("動態APNG實際畫格");body.addView(image,new LinearLayout.LayoutParams(-1,(int)(270*getResources().getDisplayMetrics().density)));
         play=button("播放本張動畫");body.addView(play);
@@ -116,7 +116,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         boolean idle=resumed&&!busy&&!awaiting;
         boolean canBuild=idle&&CreativeAnimatedPack.supported(count)&&sourceName!=null;
         generate.setEnabled(canBuild);chooseMotion.setEnabled(canBuild);aiMotion.setEnabled(canBuild);
-        select.setEnabled(idle&&packName!=null);play.setEnabled(ready());export.setEnabled(ready());
+        select.setEnabled(canBuild);play.setEnabled(ready());export.setEnabled(ready());
         clipMotion.setEnabled(ready());makeMovie.setEnabled(ready());playMovie.setEnabled(movieReady());exportMovie.setEnabled(movieReady());
         product.setEnabled(productReady());sale.setEnabled(productReady());
         revoke.setEnabled(idle&&CreativeAnimatedDraftZipProvider.activeFiles(this,System.currentTimeMillis()).length>0);
@@ -132,24 +132,57 @@ public final class CreativeAnimatedPackActivity extends Activity {
     }
     private void askMotion(){
         if(!motionReady())return;
-        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
-        int pad=(int)(16*getResources().getDisplayMetrics().density);box.setPadding(pad,pad,pad,pad);
-        TextView notice=new TextView(this);notice.setTextSize(20);notice.setText("只用您輸入的動作構想，不讀取私密圖片、販售ZIP或原音。Gemini Nano 自主編排五格平移與縮放；不是AI生成新影片。");box.addView(notice);
-        EditText brief=new EditText(this);brief.setHint("例如：輕快打招呼、先向左再回到中央");brief.setTextSize(22);brief.setMinLines(3);
-        brief.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(CreativeMotionPlan.MAX_BRIEF)});box.addView(brief);
-        motionDialog=new AlertDialog.Builder(this).setTitle("本機 AI 動作構想").setView(box).setNegativeButton("取消",null)
-            .setPositiveButton("生成動作",null).create();motionDialog.show();
-        motionDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
-            String input=brief.getText().toString();if(input.trim().isEmpty()){brief.setError("請輸入動作構想");return;}
-            motionDialog.dismiss();generateMotion(input);
-        });
-    }
-    private void generateMotion(String brief){
-        if(!motionReady())return;handler.removeCallbacks(tick);busy=true;controls();status.setText("正在由本機 AI 編排動作並製作實際預覽…");
+        handler.removeCallbacks(tick);busy=true;controls();status.setText("正在核對選取的靜態作品…");
         final int index=selected;
         worker.execute(()->{
             try{
-                CreativeMotionPlan plan=CreativeAiNano.motion(brief);
+                Bitmap reference=CreativeAnimatedPack.motionReference(CreativeStaticPack.exact(sourceFolder,sourceName),count,index);
+                runOnUiThread(()->{
+                    if(closed){reference.recycle();return;}
+                    busy=false;controls();
+                    if(!resumed||index!=selected){reference.recycle();status.setText("未使用參考圖，原作保留。");return;}
+                    reviewMotionReference(index,reference);
+                });
+            }catch(IOException|RuntimeException error){
+                runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("無法核對選取的靜態作品；未呼叫AI，原作保留。");}});
+            }
+        });
+    }
+    /** The bitmap shown here is the only optional bitmap handed to the local motion model. */
+    AlertDialog reviewMotionReference(int index,Bitmap reference){
+        if(!motionReady()||index!=selected||reference==null||reference.isRecycled()){
+            if(reference!=null&&!reference.isRecycled())reference.recycle();return null;
+        }
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(16*getResources().getDisplayMetrics().density);box.setPadding(pad,pad,pad,pad);
+        TextView notice=new TextView(this);notice.setTextSize(20);notice.setText("Gemini Nano 本機編排五格平移與縮放。預設只使用文字構想；勾選才使用下方已核對的單張貼圖，不讀其他私密圖片、販售ZIP或原音。不是AI生成新影片。");box.addView(notice);
+        ImageView preview=new ImageView(this);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);preview.setBackgroundColor(0xffcccccc);
+        preview.setImageBitmap(reference);preview.setContentDescription("本次唯一可選AI動作參考圖");
+        box.addView(preview,new LinearLayout.LayoutParams(-1,(int)(200*getResources().getDisplayMetrics().density)));
+        CheckBox visual=new CheckBox(this);visual.setTextSize(20);visual.setText("同意使用上方這張圖片作為本機AI參考");box.addView(visual);
+        EditText brief=new EditText(this);brief.setHint("例如：輕快打招呼；若同意參考圖，可留空由AI自主編排");brief.setTextSize(22);brief.setMinLines(2);
+        brief.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(CreativeMotionPlan.MAX_BRIEF)});box.addView(brief);
+        ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        final boolean[] transferred={false};
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("本機 AI 動作構想").setView(scroll).setNegativeButton("取消",null)
+            .setPositiveButton("生成動作",null).create();
+        dialog.setOnDismissListener(d->{preview.setImageDrawable(null);if(!transferred[0]&&!reference.isRecycled())reference.recycle();});
+        motionDialog=dialog;dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String input=brief.getText().toString();
+            if(!visual.isChecked()&&input.trim().isEmpty()){brief.setError("請輸入構想，或明示同意使用這張圖片");return;}
+            if(!motionReady()||index!=selected){dialog.dismiss();return;}
+            Bitmap approved=visual.isChecked()?reference:null;
+            transferred[0]=approved!=null;preview.setImageDrawable(null);dialog.dismiss();
+            generateMotion(input,index,approved);
+        });return dialog;
+    }
+    private void generateMotion(String brief,int index,Bitmap reference){
+        if(!motionReady()||index!=selected){if(reference!=null)reference.recycle();return;}
+        handler.removeCallbacks(tick);busy=true;controls();status.setText("正在由本機 AI 編排動作並製作實際預覽…");
+        worker.execute(()->{
+            try{
+                CreativeMotionPlan plan=CreativeAiNano.motion(brief,reference);
                 List<Bitmap> sample=CreativeAnimatedPack.previewMotion(CreativeStaticPack.exact(sourceFolder,sourceName),count,index,plan);
                 runOnUiThread(()->{
                     if(closed||!resumed){for(Bitmap b:sample)b.recycle();if(!closed){busy=false;controls();status.setText("已離開預覽，沒有採用或保存新動畫。");}return;}
@@ -158,6 +191,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
                 });
             }catch(CreativeAiNano.NotReady error){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText(CreativeInputActivity.aiStateText(error.state));});}
             catch(Exception|LinkageError error){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText("未取得有效 AI 動作及實際預覽；不以固定動畫冒充 AI，先前作品保留。");});}
+            finally{if(reference!=null&&!reference.isRecycled())reference.recycle();}
         });
     }
     private void reviewMotion(CreativeMotionPlan plan,int index,List<Bitmap> sample){
