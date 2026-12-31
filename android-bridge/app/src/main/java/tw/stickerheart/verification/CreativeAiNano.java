@@ -47,6 +47,12 @@ final class CreativeAiNano {
         requireMultiBoard(board,count);
         return CreativeAiCaptionPolicy.verify(raw(CreativeAiCaptionPolicy.multiPrompt(brief,count),board,512));
     }
+    static java.util.List<java.util.List<CreativeAiDrawingPlan.Shape>> drawSeries(String brief,String captions,Bitmap reference,int boardCount)throws Exception{
+        if(boardCount!=0)requireMultiBoard(reference,boardCount);
+        else if(reference!=null&&(reference.isRecycled()||reference.getWidth()<1||reference.getHeight()<1||
+            reference.getWidth()>768||reference.getHeight()>768))throw new IllegalArgumentException("series reference");
+        return CreativeAiSeries.parse(raw(CreativeAiSeries.prompt(brief,captions,reference!=null,boardCount),reference,3072));
+    }
     static void requireMultiBoard(Bitmap board,int count){
         if(count<CreativeAiReferenceBoard.MIN||count>CreativeAiReferenceBoard.MAX||board==null||board.isRecycled()||board.getWidth()!=2*CreativeAiReferenceBoard.TILE||
             board.getHeight()!=((count+1)/2)*CreativeAiReferenceBoard.TILE)throw new IllegalArgumentException("reference board");

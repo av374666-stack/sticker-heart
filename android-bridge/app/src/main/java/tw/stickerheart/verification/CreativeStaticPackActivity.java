@@ -44,7 +44,6 @@ public final class CreativeStaticPackActivity extends Activity {
         provenance=new CreativeAiProvenance(this);
         source=getIntent().getStringExtra(ASSET_NAME);draftId=UUID.randomUUID().toString();
         String aiId=getIntent().getStringExtra(AI_DRAFT_ID);
-        if(CreativeStaticDraftCodec.validId(aiId)&&provenance.draft(aiId))draftId=aiId;
         String initial=getIntent().getStringExtra(DRAFT);
         if(initial==null||initial.length()>CreativeStaticPack.MAX_INPUT)initial="";
         if(state!=null){
@@ -56,9 +55,9 @@ public final class CreativeStaticPackActivity extends Activity {
             }
         }
         if(initial==null||initial.length()>CreativeStaticPack.MAX_INPUT)initial="";
-        if(state==null&&getIntent().getBooleanExtra(AUTO_PREVIEW,false)&&draftId.equals(aiId)
-            &&CreativeAiCombinedDraft.ready(draftStore,provenance,draftId,initial,source)){
-            autoPreview=true;draftSaved=true;
+        if(state==null&&getIntent().getBooleanExtra(AUTO_PREVIEW,false)){
+            CreativeStaticDraftCodec.Snapshot approved=CreativeAiCombinedDraft.readySnapshot(draftStore,provenance,aiId,initial,source);
+            if(approved!=null){draftId=approved.id;overrides.putAll(approved.overrides);autoPreview=true;draftSaved=true;}
         }
         LinearLayout body=new LinearLayout(this);body.setOrientation(LinearLayout.VERTICAL);body.setBackgroundColor(BG);
         int pad=(int)(16*getResources().getDisplayMetrics().density);body.setPadding(pad,pad,pad,pad);

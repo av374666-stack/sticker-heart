@@ -149,30 +149,37 @@ public final class CreativeInputActivity extends Activity {
             status.setText("請準備1,200字元內的構想或圖片／筆跡；原稿保留");return;
         }
         if(chosen!=null&&chosen.kind==CreativeAssetStore.Kind.VIDEO&&!multiple&&!words){status.setText("影片請先擷取畫格；不會自動擅取影片。");return;}
-        final String consent="僅用您同意的構想及參考素材，由 Gemini Nano 生成8句文案及一張透明幾何插畫，再用同一插畫製作8張貼圖。不是寫實生圖。不讀其它圖片、原音、影片、販售ZIP或帳密。兩項均完成才顯示核對；採用才保存，不自動送審。";
+        final String consent="僅用您同意的構想及參考素材，由 Gemini Nano 生成8句文案及透明幾何插畫；預設共用一張插畫，也可選8張各自構圖。不是寫實生圖。不讀其它圖片、原音、影片、販售ZIP或帳密。兩項均完成才顯示核對；採用才保存，不自動送審。";
         if(!multiple){
-            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("AI 一鍵創作8張貼圖").setMessage(consent).setNegativeButton("取消",null);
-            if(visual!=null&&words)dialog.setNeutralButton("同意只用文字",(d,w)->generateCombined(brief,null));
-            if(visual!=null)dialog.setPositiveButton("同意文字／圖片",(d,w)->generateCombined(brief,visual));
-            else dialog.setPositiveButton("同意本機創作",(d,w)->generateCombined(brief,null));
+            CheckBox series=seriesChoice();
+            AlertDialog.Builder dialog=new AlertDialog.Builder(this).setTitle("AI 一鍵創作8張貼圖").setMessage(consent).setView(series).setNegativeButton("取消",null);
+            if(visual!=null&&words)dialog.setNeutralButton("同意只用文字",(d,w)->generateCombined(brief,null,series.isChecked()));
+            if(visual!=null)dialog.setPositiveButton("同意文字／圖片",(d,w)->generateCombined(brief,visual,series.isChecked()));
+            else dialog.setPositiveButton("同意本機創作",(d,w)->generateCombined(brief,null,series.isChecked()));
             aiDialog=dialog.create();aiDialog.show();return;
         }
-        List<String> labels=new ArrayList<>();List<Runnable> actions=new ArrayList<>();
-        if(words){labels.add("使用文字構想");actions.add(()->generateCombined(brief,null));}
-        if(visual!=null){labels.add("使用目前圖片／筆跡與構想");actions.add(()->generateCombined(brief,visual));}
-        labels.add("選取2至4張參考素材（先預覽）");actions.add(()->chooseMultiDrawing(true));
+        List<String> labels=new ArrayList<>();List<CreativeAssetStore.Asset> inputs=new ArrayList<>();
+        if(words){labels.add("使用文字構想");inputs.add(null);}
+        if(visual!=null){labels.add("使用目前圖片／筆跡與構想");inputs.add(visual);}
+        labels.add("選取2至4張參考素材（先預覽）");
         aiDialog=new AlertDialog.Builder(this).setTitle("AI 一鍵創作8張貼圖")
             .setItems(labels.toArray(new String[0]),(d,i)->{
                 if(closed||busy||!resumed||openingPack||openingDocument)return;
-                if(i>=0&&i<actions.size()){
-                    if(i==actions.size()-1){actions.get(i).run();return;}
-                    final Runnable approved=actions.get(i);
-                    aiDialog=new AlertDialog.Builder(this).setTitle("同意本機 AI 創作").setMessage(consent)
-                        .setNegativeButton("取消",null).setPositiveButton("同意並創作",(confirm,w)->approved.run()).create();aiDialog.show();
+                if(i>=0&&i<labels.size()){
+                    if(i==labels.size()-1){chooseMultiDrawing(true);return;}
+                    final CreativeAssetStore.Asset approved=inputs.get(i);
+                    CheckBox series=seriesChoice();
+                    aiDialog=new AlertDialog.Builder(this).setTitle("同意本機 AI 創作").setMessage(consent).setView(series)
+                        .setNegativeButton("取消",null).setPositiveButton("同意並創作",(confirm,w)->generateCombined(brief,approved,series.isChecked())).create();aiDialog.show();
                 }
             }).setNegativeButton("取消",null).create();aiDialog.show();
     }
-    private void generateCombined(String brief,CreativeAssetStore.Asset visual){
+    private CheckBox seriesChoice(){
+        CheckBox box=new CheckBox(this);box.setTextSize(20);boolean room=assets.size()<=CreativeAssetStore.COUNT_LIMIT-CreativeAiSeries.COUNT;
+        box.setText(room?"8張各有不同AI插畫（較慢）":"8張不同插畫需要8個素材空位；保留原素材，目前可用共用插畫");
+        box.setEnabled(room);return box;
+    }
+    private void generateCombined(String brief,CreativeAssetStore.Asset visual,boolean series){
         if(busy||!resumed||openingPack)return;stopAudio();setBusy(true);status.setText("正由本機 AI 生成文案及插畫；兩項均成功才預覽…");
         worker.execute(()->{
             Bitmap reference=null,drawing=null;
@@ -183,6 +190,7 @@ public final class CreativeInputActivity extends Activity {
                     if(high>768){Bitmap resized=Bitmap.createScaledBitmap(reference,Math.max(1,reference.getWidth()*768/high),Math.max(1,reference.getHeight()*768/high),true);if(resized!=reference)reference.recycle();reference=resized;}
                 }
                 String captions=CreativeAiNano.generate(brief,reference);
+                if(series){generateSeriesPreview(brief,captions,reference,0);return;}
                 drawing=CreativeAiDrawingRenderer.render(CreativeAiNano.draw(brief,reference));
                 byte[] png=CreativeAiDrawingRenderer.png(drawing);Bitmap image=drawing;drawing=null;
                 runOnUiThread(()->{if(closed||!resumed){image.recycle();if(!closed)complete("離開創作預覽；未保存新草稿");return;}
@@ -202,13 +210,43 @@ public final class CreativeInputActivity extends Activity {
             .setNegativeButton("不採用",null).setPositiveButton("採用並製作8張",(d,w)->adoptCombined(text,png)).create();
         aiDialog.setOnDismissListener(d->{image.setImageDrawable(null);bitmap.recycle();});aiDialog.show();
     }
-    private void adoptCombined(String text,byte[] png){
+    private void generateSeriesPreview(String brief,String captions,Bitmap reference,int boardCount)throws Exception{
+        List<Bitmap> images=new ArrayList<>();List<byte[]> pngs=new ArrayList<>();boolean delivered=false;
+        try{
+            for(List<CreativeAiDrawingPlan.Shape> plan:CreativeAiNano.drawSeries(brief,captions,reference,boardCount)){
+                Bitmap image=CreativeAiDrawingRenderer.render(plan);images.add(image);pngs.add(CreativeAiDrawingRenderer.png(image));
+            }
+            CreativeAiCombinedDraft.validateSeries(pngs);
+            runOnUiThread(()->{
+                if(closed||!resumed){for(Bitmap image:images)image.recycle();if(!closed)complete("已離開系列預覽，沒有保存新草稿");return;}
+                complete("8張不同AI插畫與文案已通過核對；請一次採用");reviewSeries(captions,images,pngs);
+            });delivered=true;
+        }finally{if(!delivered)for(Bitmap image:images)image.recycle();}
+    }
+    private void reviewSeries(String captions,List<Bitmap> images,List<byte[]> pngs){
+        ScrollView scroll=new ScrollView(this);LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);scroll.addView(panel);
+        List<String> labels=CreativeStaticPack.captions(captions);List<ImageView> views=new ArrayList<>();
+        TextView note=new TextView(this);note.setTextSize(18);note.setText("逐張核對8幅原創透明幾何插畫及文案。採用才保存獨立素材和草稿，接續產生實際8張貼圖；不自動上傳或送審。");panel.addView(note);
+        for(int i=0;i<images.size();i++){
+            TextView label=new TextView(this);label.setTextSize(22);label.setText(labels.get(i));panel.addView(label);
+            ImageView view=new ImageView(this);view.setImageBitmap(images.get(i));view.setScaleType(ImageView.ScaleType.FIT_CENTER);view.setBackgroundColor(0xffdddddd);
+            panel.addView(view,new LinearLayout.LayoutParams(-1,(int)(180*getResources().getDisplayMetrics().density)));views.add(view);
+        }
+        aiDialog=new AlertDialog.Builder(this).setTitle("一次核對8張不同插畫").setView(scroll)
+            .setNegativeButton("不採用",null).setPositiveButton("採用並製作8張",(d,w)->adoptCombined(captions,pngs)).create();
+        aiDialog.setOnDismissListener(d->{for(ImageView view:views)view.setImageDrawable(null);for(Bitmap image:images)image.recycle();});aiDialog.show();
+    }
+    private void adoptCombined(String text,byte[] png){adoptCombined(text,Collections.singletonList(png));}
+    private void adoptCombined(String text,List<byte[]> pngs){
         if(busy||!resumed||openingPack)return;
         setBusy(true);status.setText("保存獨立 AI 素材與8句草稿…");
         worker.execute(()->{
             try{
                 CreativeStaticDraftStore draftStore=new CreativeStaticDraftStore(new File(getNoBackupFilesDir(),"creative-static-drafts-v1"));
-                CreativeStaticDraftCodec.Snapshot saved=CreativeAiCombinedDraft.adopt(assetStore,draftStore,provenance,UUID.randomUUID().toString(),text,png,System.currentTimeMillis());
+                String id=UUID.randomUUID().toString();long now=System.currentTimeMillis();
+                CreativeStaticDraftCodec.Snapshot saved=pngs.size()==1
+                    ?CreativeAiCombinedDraft.adopt(assetStore,draftStore,provenance,id,text,pngs.get(0),now)
+                    :CreativeAiCombinedDraft.adoptSeries(assetStore,draftStore,provenance,id,text,pngs,now);
                 CreativeAssetStore.Asset image=null;
                 for(CreativeAssetStore.Asset a:assetStore.list())if(a.name().equals(saved.source)){image=a;break;}
                 refreshAssets(image,"AI 組合草稿已保存；接續產生8張預覽");
@@ -360,25 +398,27 @@ public final class CreativeInputActivity extends Activity {
         image.setContentDescription("即將送入本機 AI 的確切參考板");
         panel.addView(image,new LinearLayout.LayoutParams(-1,(int)(300*getResources().getDisplayMetrics().density)));
         TextView explanation=new TextView(this);explanation.setTextSize(18);
-        explanation.setText("只將以上 "+count+" 張圖片／筆跡的參考板及本次文字構想交給本機 Gemini Nano；不讀取其它圖片、影片、原音或販售ZIP。生成的是幾何插畫，不是寫實擴散圖像。參考板不另存。"+(combined?" 同一確認參考板用於8句文案及一張共用插畫；兩項均成功才供採用並製作8張貼圖。":""));panel.addView(explanation);
+        explanation.setText("只將以上 "+count+" 張圖片／筆跡的參考板及本次文字構想交給本機 Gemini Nano；不讀取其它圖片、影片、原音或販售ZIP。生成的是幾何插畫，不是寫實擴散圖像。參考板不另存。"+(combined?" 同一確認參考板用於8句文案及幾何插畫；可選共用插畫或8張不同插畫。全部成功才供採用。":""));panel.addView(explanation);
         TextView request=new TextView(this);request.setTextSize(18);request.setText(brief.isEmpty()?"構想：未額外輸入文字":"本次構想：\n"+brief);panel.addView(request);
+        CheckBox series=seriesChoice();if(combined)panel.addView(series);
         ScrollView scroll=new ScrollView(this);scroll.addView(panel);
         final boolean[] transferred={false};
         aiDialog=new AlertDialog.Builder(this).setTitle(combined?"核對一鍵創作參考板":"核對多圖構圖參考板").setView(scroll).setNegativeButton("取消",null)
             .setPositiveButton(combined?"同意本機 AI 一鍵創作":"同意本機 AI 繪圖",(d,w)->{
                 if(busy||!resumed||closed)return;
                 image.setImageDrawable(null);transferred[0]=true;
-                if(combined)generateCombinedBoard(brief,board,count);else generateMultiDrawing(brief,board,count);
+                if(combined)generateCombinedBoard(brief,board,count,series.isChecked());else generateMultiDrawing(brief,board,count);
             }).create();
         aiDialog.setOnDismissListener(d->{image.setImageDrawable(null);if(!transferred[0])board.recycle();});aiDialog.show();
     }
-    private void generateCombinedBoard(String brief,Bitmap board,int count){
+    private void generateCombinedBoard(String brief,Bitmap board,int count,boolean series){
         if(busy||closed||!resumed||openingPack||openingDocument){board.recycle();return;}
         stopAudio();setBusy(true);status.setText("本機 AI 綜合已確認的參考板創作文案與插畫…");
         worker.execute(()->{
             Bitmap drawing=null;
             try{
                 String captions=CreativeAiNano.generateMulti(brief,board,count);
+                if(series){generateSeriesPreview(brief,captions,board,count);return;}
                 drawing=CreativeAiDrawingRenderer.render(CreativeAiNano.drawMulti(brief,board,count));
                 byte[] png=CreativeAiDrawingRenderer.png(drawing);Bitmap image=drawing;drawing=null;
                 runOnUiThread(()->{if(closed||!resumed){image.recycle();if(!closed)complete("離開創作預覽；未保存新草稿");return;}
