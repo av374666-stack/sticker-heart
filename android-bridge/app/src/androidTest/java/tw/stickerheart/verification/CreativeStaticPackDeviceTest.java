@@ -172,22 +172,34 @@ public final class CreativeStaticPackDeviceTest {
                     assertTrue("official handoff needs explicit action",dialog.isShowing());
                 }finally{dialog.dismiss();}
             });
-            // Persist explicit product details, then exercise exact quick continuation without launching Chrome.
+            // The dialog's onShow listener is dispatched on the main thread after show().
+            // Allow that dispatch before clicking; verify actual durable readback, not a default dismiss.
+            java.util.concurrent.atomic.AtomicReference<AlertDialog> product=new java.util.concurrent.atomic.AtomicReference<>();
             inst.runOnMainSync(()->{
-                AlertDialog dialog=((CreativeStaticPackActivity)opened).showProductDetails(false);assertNotNull(dialog);
+                AlertDialog dialog=((CreativeStaticPackActivity)opened).showProductDetails(false);assertNotNull(dialog);product.set(dialog);
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(()->{
+                AlertDialog dialog=product.get();
                 View root=dialog.getWindow().getDecorView();List<EditText> fields=new ArrayList<>();collectEdits(root,fields);
                 assertEquals(3,fields.size());fields.get(0).setText("本機測試商品");fields.get(1).setText("測試說明");fields.get(2).setText("測試版權");
-                ((RadioButton)find(root,"有使用 AI")).setChecked(true);
-                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertFalse(dialog.isShowing());
+                ((RadioButton)find(root,"有使用 AI")).performClick();
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
             });
+            inst.waitForIdleSync();
             CreativeProductStore products=new CreativeProductStore(new File(c.getNoBackupFilesDir(),"creative-product-details-v1"));
-            CreativeProductDetails savedProduct=products.read(id);assertNotNull(savedProduct);
+            CreativeProductDetails savedProduct=products.read(id);assertNotNull("native product save must persist exact metadata",savedProduct);
+            assertEquals("本機測試商品",savedProduct.title);assertEquals("測試說明",savedProduct.description);assertEquals("測試版權",savedProduct.copyright);
+            inst.runOnMainSync(()->assertFalse("successful local save dismisses the product dialog",product.get().isShowing()));
             assertTrue(CreativeProductQuickResume.matches(savedProduct,id,savedProduct.pack,8,true));
             assertFalse(CreativeProductQuickResume.matches(savedProduct,id,"pack-"+String.join("",Collections.nCopies(64,"e"))+".zip",8,true));
             java.util.concurrent.atomic.AtomicReference<AlertDialog> quick=new java.util.concurrent.atomic.AtomicReference<>();
             inst.runOnMainSync(()->{
                 AlertDialog dialog=((CreativeStaticPackActivity)opened).showQuickResume();assertNotNull(dialog);quick.set(dialog);
-                View root=dialog.getWindow().getDecorView();assertNotNull(find(root,"複製商品標題"));
+            });
+            inst.waitForIdleSync();
+            inst.runOnMainSync(()->{
+                AlertDialog dialog=quick.get();View root=dialog.getWindow().getDecorView();assertNotNull(find(root,"複製商品標題"));
                 CheckBox consent=(CheckBox)find(root,CreativeProductQuickResume.CONSENT);assertNotNull(consent);assertFalse(consent.isChecked());
                 dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertTrue("fresh rights confirmation required",dialog.isShowing());
             });
@@ -522,8 +534,13 @@ public final class CreativeStaticPackDeviceTest {
                 animatedProducts.save(new CreativeProductDetails(draftId,pack.getName(),8,"動態測試標題","動態測試說明","動態測試版權",CreativeProductDetails.AI_NOT_USED));
                 inst.runOnMainSync(()->assertNull("known AI must not resume older incompatible product",((CreativeAnimatedPackActivity)screen).showQuickResume()));
                 animatedProducts.save(new CreativeProductDetails(draftId,pack.getName(),8,"動態測試標題","動態測試說明","動態測試版權",CreativeProductDetails.AI_USED));
+                java.util.concurrent.atomic.AtomicReference<AlertDialog> animatedQuick=new java.util.concurrent.atomic.AtomicReference<>();
                 inst.runOnMainSync(()->{
-                    AlertDialog dialog=((CreativeAnimatedPackActivity)screen).showQuickResume();assertNotNull(dialog);
+                    AlertDialog dialog=((CreativeAnimatedPackActivity)screen).showQuickResume();assertNotNull(dialog);animatedQuick.set(dialog);
+                });
+                inst.waitForIdleSync();
+                inst.runOnMainSync(()->{
+                    AlertDialog dialog=animatedQuick.get();
                     try{
                         CheckBox consent=(CheckBox)find(dialog.getWindow().getDecorView(),CreativeProductQuickResume.CONSENT);
                         assertNotNull(consent);assertFalse(consent.isChecked());
