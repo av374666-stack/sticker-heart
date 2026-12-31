@@ -107,7 +107,7 @@ public final class CreativeStaticPackActivity extends Activity {
                 .putExtra(CreativeAnimatedPackActivity.DRAFT_ID,draftId));
         });
         productDetails.setOnClickListener(v->showProductDetails(false));
-        prepareSale.setOnClickListener(v->showProductDetails(true));
+        prepareSale.setOnClickListener(v->{if(showQuickResume()==null)showProductDetails(true);});
         revokeSale.setOnClickListener(v->{
             if(!resumed||busy||awaiting)return;
             new AlertDialog.Builder(this).setTitle("撤回新創作 ZIP 交接").setMessage("只撤回這次15分鐘的創作交接副本。原始素材、草稿、已另存ZIP及既有四套來源不變。已由其他應用程式讀取的資料無法收回。")
@@ -325,6 +325,25 @@ public final class CreativeStaticPackActivity extends Activity {
     }
     private void clearGallery(){gallery.removeAllViews();for(Bitmap b:thumbnails)if(!b.isRecycled())b.recycle();thumbnails=Collections.emptyList();}
     /** Product text is prepared locally, with no inferred AI declaration or website write. */
+    /** Resume only the exact saved product, without re-entering fields or reopening the manager. */
+    AlertDialog showQuickResume(){
+        if(!eligible()||productDialog!=null||LocalFormAssistService.consentActive())return null;
+        final CreativeProductDetails prior;
+        try{prior=productStore.read(draftId);}
+        catch(IOException|RuntimeException failure){return null;}
+        if(!quickCurrent(prior))return null;
+        AlertDialog dialog=CreativeProductQuickResume.create(this,prior,"靜態",
+            ()->quickCurrent(prior),()->{
+                if(!quickCurrent(prior)||!persistDraft(true)){status.setText("作品或本機資料未能核對；未交接。");return;}
+                prepareCreativeHandoff(prior,true);
+            },()->showProductDetails(true));
+        productDialog=dialog;dialog.setOnDismissListener(d->{if(productDialog==dialog)productDialog=null;});dialog.show();return dialog;
+    }
+    private boolean quickCurrent(CreativeProductDetails prior){
+        if(!eligible()||LocalFormAssistService.consentActive()||!CreativeProductQuickResume.matches(prior,draftId,previewName,previewCount,provenance.any(draftId,source,overrides)))return false;
+        try{return prior.equals(productStore.read(draftId));}
+        catch(IOException|RuntimeException e){return false;}
+    }
     AlertDialog showProductDetails(boolean sale){
         if(!eligible()||productDialog!=null)return null;
         if(sale&&LocalFormAssistService.consentActive()){
