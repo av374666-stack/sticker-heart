@@ -39,6 +39,10 @@ final class CreativeAiNano {
     static java.util.List<CreativeAiDrawingPlan.Shape> draw(String brief,Bitmap image)throws Exception{
         return CreativeAiDrawingPlan.parse(raw(CreativeAiDrawingPlan.prompt(brief,image!=null),image,1024));
     }
+    static CreativeAiImageEdit edit(String brief,Bitmap image)throws Exception{
+        if(image==null||image.isRecycled())throw new IllegalArgumentException("edit image");
+        return CreativeAiImageEdit.parse(raw(CreativeAiImageEdit.prompt(brief),image,160));
+    }
     static CreativeMotionPlan motion(String brief)throws Exception{
         return CreativeMotionPlan.parse(raw(CreativeMotionPlan.prompt(brief),null,160));
     }

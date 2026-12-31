@@ -71,6 +71,7 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(findButton(root,"匯入文字檔"));
                 assertNotNull(findButton(root,"AI 創作 8 句貼圖"));
                 assertNotNull(findButton(root,"AI 自主繪圖"));
+                assertNotNull(findButton(root,"AI 圖片再創作"));
                 assertNotNull(findButton(root,"加入影片素材"));assertNotNull(findButton(root,"擷取影片畫格"));
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
@@ -160,6 +161,31 @@ public final class CreativeInputDeviceTest {
             byte[] bytes=CreativeAiDrawingRenderer.png(drawn);Bitmap decoded=BitmapFactory.decodeByteArray(bytes,0,bytes.length);assertNotNull(decoded);
             try{assertEquals(0,Color.alpha(decoded.getPixel(0,0)));assertTrue(Color.alpha(decoded.getPixel(256,256))>128);}finally{decoded.recycle();}
         }finally{drawn.recycle();}
+        String rich="Q #FFAA00 100 100 350 350 50\nP #008899 600 100 850 100 850 350 600 350\nC #663399 100 600 200 500 250 700 350 600 30\nE #224466 600 600 850 850";
+        for(String invalid:new String[]{rich.replace("350 350 50","350 350 200"),rich.replace("850 100 850 350 600 350","600 100 850 350 600 350"),rich.replace("600 30","600 0")}){
+            try{CreativeAiDrawingPlan.parse(invalid);fail("bad curved drawing accepted");}catch(IllegalArgumentException expected){}
+        }
+        Bitmap detailed=CreativeAiDrawingRenderer.render(CreativeAiDrawingPlan.parse(rich));
+        try{assertEquals(Color.rgb(255,170,0),detailed.getPixel(115,115));assertEquals(Color.rgb(0,136,153),detailed.getPixel(370,115));
+            assertTrue(Color.alpha(detailed.getPixel(51,307))>128);assertEquals(0,Color.alpha(detailed.getPixel(0,0)));}
+        finally{detailed.recycle();}
+        // Actual crop, right-angle rotation, saturation and alpha preservation on private source pixels.
+        for(String invalid:new String[]{"0,0,1000,1000,0,100,100","0,0,199,1000,90,100,100","0,0,1000,1000,45,100,100","0,0,1000,1000,0,151,100","0,0,1000,1000,0,100,121","0,0,1001,1000,90,100,100"}){
+            try{CreativeAiImageEdit.parse(invalid);fail("bad edit data accepted");}catch(IllegalArgumentException expected){}
+        }
+        Bitmap original=Bitmap.createBitmap(80,60,Bitmap.Config.ARGB_8888);
+        try{
+            Canvas cv=new Canvas(original);Paint paint=new Paint();paint.setColor(Color.RED);cv.drawRect(0,0,40,30,paint);
+            paint.setColor(Color.GREEN);cv.drawRect(40,0,80,60,paint);
+            byte[] raw=CreativeAiDrawingRenderer.png(original);
+            Bitmap rotated=CreativeAiImageEdit.parse("0,0,500,1000,90,100,100").render(original);
+            try{assertEquals(60,rotated.getWidth());assertEquals(40,rotated.getHeight());assertEquals(0,Color.alpha(rotated.getPixel(10,20)));assertEquals(Color.RED,rotated.getPixel(50,20));}
+            finally{rotated.recycle();}
+            Bitmap gray=CreativeAiImageEdit.parse("0,0,1000,1000,0,0,100").render(original);
+            try{int pixel=gray.getPixel(10,10);assertEquals(Color.red(pixel),Color.green(pixel));assertEquals(Color.green(pixel),Color.blue(pixel));assertEquals(0,Color.alpha(gray.getPixel(10,50)));}
+            finally{gray.recycle();}
+            assertArrayEquals(raw,CreativeAiDrawingRenderer.png(original));
+        }finally{original.recycle();}
         Context context=InstrumentationRegistry.getInstrumentation().getTargetContext();
         File directory=new File(context.getCacheDir(),"ai-origin-"+UUID.randomUUID());String id=UUID.randomUUID().toString();
         String digest="image-"+String.format(Locale.ROOT,"%064d",7)+".asset";
