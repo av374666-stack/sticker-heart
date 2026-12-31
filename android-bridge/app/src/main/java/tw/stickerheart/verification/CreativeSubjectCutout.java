@@ -11,6 +11,8 @@ import com.google.mlkit.vision.segmentation.subject.SubjectSegmenter;
 import com.google.mlkit.vision.segmentation.subject.SubjectSegmenterOptions;
 import java.io.IOException;
 import java.nio.FloatBuffer;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /** Optional Google Play services on-device foreground model. Never silently downloads or fabricates a cutout. */
@@ -29,6 +31,22 @@ final class CreativeSubjectCutout {
             FloatBuffer mask=Tasks.await(segmenter.process(InputImage.fromBitmap(source,0)),45,TimeUnit.SECONDS).getForegroundConfidenceMask();
             return apply(source,mask);
         }finally{segmenter.close();}
+    }
+    /** Reuse one available model for all five selected frames. No partial result is returned. */
+    static List<Bitmap> runClip(Context context,List<Bitmap> source)throws Exception{
+        if(source==null||source.size()!=CreativeAnimatedPack.FRAMES)throw new IOException("cutout clip count");
+        for(Bitmap frame:source)checkSource(frame);
+        SubjectSegmenter segmenter=client();List<Bitmap> output=new ArrayList<>();boolean done=false;
+        try{
+            if(!Tasks.await(ModuleInstall.getClient(context).areModulesAvailable(segmenter),15,TimeUnit.SECONDS).areModulesAvailable())throw new ModelMissing();
+            for(Bitmap frame:source){
+                FloatBuffer mask=Tasks.await(segmenter.process(InputImage.fromBitmap(frame,0)),45,TimeUnit.SECONDS).getForegroundConfidenceMask();
+                output.add(apply(frame,mask));
+            }
+            done=true;return output;
+        }finally{
+            try{segmenter.close();}catch(RuntimeException ignored){}finally{if(!done)for(Bitmap frame:output)frame.recycle();}
+        }
     }
     /** Only after specific user consent; installation acknowledgement is not model readiness. */
     static void requestDownload(Context context)throws Exception{

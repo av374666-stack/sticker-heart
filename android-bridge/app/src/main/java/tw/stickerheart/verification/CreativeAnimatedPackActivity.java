@@ -187,7 +187,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
             clearFrames();busy=false;packName=name;
             if(index!=selected){for(Bitmap b:images)b.recycle();loadPreview();return;}
             frames=images;image.setImageBitmap(frames.get(0));
-            status.setText("已產生 "+count+" 張 APNG＋動態主圖／靜態標籤。"+(provenance.animated(name)?"此動畫採用AI編排。":"")+"逐格像素、透明邊、時長、檔案大小及ZIP完整性檢查通過。請逐張播放核對，官方審核仍待完成。");
+            status.setText("已產生 "+count+" 張 APNG＋動態主圖／靜態標籤。"+(provenance.animated(name)?"此動畫採用AI處理。":"")+"逐格像素、透明邊、時長、檔案大小及ZIP完整性檢查通過。請逐張播放核對，官方審核仍待完成。");
             controls();
         });
     }
@@ -312,28 +312,32 @@ public final class CreativeAnimatedPackActivity extends Activity {
         if(!ready()||!pack.equals(packName)||index!=selected)return;
         LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
         int pad=(int)(16*getResources().getDisplayMetrics().density);panel.setPadding(pad,pad,pad,pad);
-        TextView message=new TextView(this);message.setTextSize(20);message.setText(name+" → "+(index==count?"主要圖片":String.format(Locale.ROOT,"貼圖 %02d",index+1))+"\n擷取指定1秒內的5格真實影像；不使用原音、不修改其它張、不自動去背或上傳。周圍會留透明邊，影片本身的背景仍保留。請核對素材使用權與官方規格。");panel.addView(message);
+        TextView message=new TextView(this);message.setTextSize(20);message.setText(name+" → "+(index==count?"主要圖片":String.format(Locale.ROOT,"貼圖 %02d",index+1))+"\n擷取指定1秒內的5格真實影像；不使用原音、不修改其它張、不自動上傳。不勾選AI去背時，僅周圍透明，影片本身背景保留。請核對素材使用權與官方規格。");panel.addView(message);
         EditText seconds=new EditText(this);seconds.setTextSize(24);seconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);seconds.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3)});seconds.setHint("起始秒數（0–119）");seconds.setText("0");panel.addView(seconds);
+        CheckBox cutout=new CheckBox(this);cutout.setTextSize(21);cutout.setText("本機 AI 逐格主體去背");panel.addView(cutout);
+        TextView notice=new TextView(this);notice.setTextSize(18);notice.setText("勾選後，僅將指定片段五個畫格逐格交給已安裝的 Google ML Kit 本機主體分割模型。未安裝或任一格失敗均不產生新ZIP、不自動下載、不沿用未去背結果。");panel.addView(notice);
         motionDialog=new AlertDialog.Builder(this).setTitle("確認影片片段").setView(panel).setNegativeButton("取消",null).setPositiveButton("製作並預覽",null).create();motionDialog.show();
         motionDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             int start;
             try{start=Integer.parseInt(seconds.getText().toString());if(start<0||start>119)throw new NumberFormatException();}
             catch(NumberFormatException invalid){seconds.setError("請輸入0至119整數秒");return;}
-            motionDialog.dismiss();buildClip(pack,index,clip,start*1000);
+            boolean removeBackground=cutout.isChecked();motionDialog.dismiss();buildClip(pack,index,clip,start*1000,removeBackground);
         });
     }
-    private void buildClip(String pack,int index,CreativeAssetStore.Asset clip,int startMs){
+    private void buildClip(String pack,int index,CreativeAssetStore.Asset clip,int startMs,boolean removeBackground){
         if(!ready()||!pack.equals(packName)||index!=selected||clip.kind!=CreativeAssetStore.Kind.VIDEO)return;
         busy=true;controls();status.setText("正核對原影片並解碼5格，建立獨立動態ZIP…");
         worker.execute(()->{
-            List<Bitmap> samples=Collections.emptyList();
+            List<Bitmap> samples=Collections.emptyList(),masked=Collections.emptyList();
             try{
                 try(FileInputStream in=movieAssets.openVerified(clip)){samples=CreativeVideoFrames.clip(in,startMs);}
-                File updated=CreativeAnimatedPack.replaceFrames(CreativeAnimatedPack.exact(folder,pack),count,index,samples,folder);
-                if(provenance.animated(pack))provenance.markAnimated(updated.getName());
+                if(removeBackground)masked=CreativeSubjectCutout.runClip(getApplicationContext(),samples);
+                File updated=CreativeAnimatedPack.replaceFrames(CreativeAnimatedPack.exact(folder,pack),count,index,removeBackground?masked:samples,folder);
+                if(removeBackground||provenance.animated(pack))provenance.markAnimated(updated.getName());
                 present(updated.getName(),index,CreativeAnimatedPack.preview(updated,count,index));
-            }catch(IOException|RuntimeException failure){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("影片片段不符合本機動態檢查（時長、重複畫格、檔案大小或解碼），先前ZIP與原影片均保留。");}});}
-            finally{for(Bitmap sample:samples)sample.recycle();}
+            }catch(CreativeSubjectCutout.ModelMissing missing){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("本機去背模型尚未安裝，請由創作案件「AI 主體去背」明示準備模型。不以未去背作品替代，原始ZIP保留。");}});}
+            catch(Exception|LinkageError failure){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText(removeBackground?"逐格AI去背或動態檢查未完成；未產生替代作品，原影片與先前ZIP保留。":"影片片段不符合本機動態檢查（時長、重複畫格、檔案大小或解碼），先前ZIP與原影片均保留。");}});}
+            finally{for(Bitmap sample:samples)sample.recycle();for(Bitmap frame:masked)frame.recycle();}
         });
     }
     private void chooseMovieAudio(){
