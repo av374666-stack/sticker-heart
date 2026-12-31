@@ -73,6 +73,7 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(findButton(root,"AI 自主繪圖"));
                 assertNotNull(findButton(root,"AI 圖片再創作"));
                 assertNotNull(findButton(root,"AI 多圖構圖"));
+                assertNotNull(findButton(root,"AI 主體去背"));
                 assertNotNull(findButton(root,"加入影片素材"));assertNotNull(findButton(root,"擷取影片畫格"));
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
@@ -134,6 +135,31 @@ public final class CreativeInputDeviceTest {
         }
         byte[] tooLong=new byte[CreativeTextDraft.LIMIT+1];Arrays.fill(tooLong,(byte)'a');
         try{CreativeTextDraft.readImported(new ByteArrayInputStream(tooLong));fail("oversize text");}catch(IOException expected){}
+    }
+    @Test public void subjectMaskCreatesActualAlphaAndKeepsSource()throws Exception{
+        Bitmap source=Bitmap.createBitmap(20,20,Bitmap.Config.ARGB_8888);
+        try{
+            source.eraseColor(Color.RED);source.setPixel(10,10,0);source.setPixel(5,5,Color.argb(128,255,0,0));
+            float[] confidence=new float[400];
+            for(int y=4;y<16;y++)for(int x=4;x<16;x++)confidence[y*20+x]=1f;
+            confidence[4*20+4]=.5f;confidence[5*20+5]=.5f;
+            byte[] original=CreativeAiDrawingRenderer.png(source);
+            java.nio.FloatBuffer mask=java.nio.FloatBuffer.wrap(confidence);
+            Bitmap result=CreativeSubjectCutout.apply(source,mask);
+            assertEquals(0,mask.position());
+            try{
+                assertEquals(Color.RED,result.getPixel(8,8));assertEquals(0,Color.alpha(result.getPixel(1,1)));
+                assertEquals(128,Color.alpha(result.getPixel(4,4)));assertEquals(64,Color.alpha(result.getPixel(5,5)));assertEquals(0,result.getPixel(10,10));
+                assertArrayEquals(original,CreativeAiDrawingRenderer.png(source));
+                byte[] png=CreativeAiDrawingRenderer.png(result);Bitmap reopen=BitmapFactory.decodeByteArray(png,0,png.length);
+                assertNotNull(reopen);try{assertEquals(Color.RED,reopen.getPixel(8,8));assertEquals(0,reopen.getPixel(0,0));}finally{reopen.recycle();}
+            }finally{result.recycle();}
+            float[] whole=new float[400];Arrays.fill(whole,1f);
+            float[] invalid=confidence.clone();invalid[0]=Float.NaN;float[] negative=confidence.clone();negative[0]=-.01f;float[] above=confidence.clone();above[0]=1.01f;
+            for(java.nio.FloatBuffer bad:new java.nio.FloatBuffer[]{null,java.nio.FloatBuffer.wrap(new float[399]),java.nio.FloatBuffer.wrap(new float[400]),java.nio.FloatBuffer.wrap(whole),java.nio.FloatBuffer.wrap(invalid),java.nio.FloatBuffer.wrap(negative),java.nio.FloatBuffer.wrap(above)}){
+                try{Bitmap unexpected=CreativeSubjectCutout.apply(source,bad);unexpected.recycle();fail("invalid subject mask accepted");}catch(IOException expected){}
+            }
+        }finally{source.recycle();}
     }
     @Test public void actualAiIntegrationPolicyNeverFabricates() {
         String result="早安\n晚安\n謝謝\n辛苦了\n加油\n平安\n真棒\n祝福你";
@@ -243,4 +269,5 @@ public final class CreativeInputDeviceTest {
         return null;
     }
 }
+
 

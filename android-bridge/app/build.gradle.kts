@@ -61,4 +61,6 @@ dependencies {
     implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
     // Official on-device direct model API, no remote API key or app Internet permission.
     implementation("com.google.mlkit:genai-prompt:1.0.0")
+    implementation("com.google.android.gms:play-services-mlkit-subject-segmentation:16.0.0-beta1")
 }
+
