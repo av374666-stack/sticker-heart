@@ -254,11 +254,11 @@ public final class CreativeAnimatedPackActivity extends Activity {
                     if(!resumed||!ready()||!pack.equals(packName)||selected!=index)return;
                     if(audio.isEmpty()){status.setText("尚無原音。先由本機創作案件錄音，再製作影音。");return;}
                     String[] choices=new String[audio.size()];for(int i=0;i<audio.size();i++)choices[i]="原音 "+(i+1)+"｜"+String.format(Locale.TAIWAN,"%.2f MiB",audio.get(i).size/(1024.0*1024.0));
-                    movieDialog=new AlertDialog.Builder(this).setTitle("選擇原音｜本機錄音 WAV")
+                    movieDialog=new AlertDialog.Builder(this).setTitle("選擇原音｜本機音訊")
                         .setItems(choices,(d,i)->new AlertDialog.Builder(this).setTitle("確認製作2秒影音")
                             .setMessage("使用本張動畫及選取原音前2秒，短音補靜音。白底320×320 MP4，不改原音、不改APNG、不屬LINE有聲貼圖，也不代上傳。確認素材使用權後才製作。")
                             .setNegativeButton("取消",null).setPositiveButton("確認製作",(dd,w)->buildMovie(pack,index,audio.get(i))).show())
-                        .setNegativeButton("取消",null).create();movieDialog.show();status.setText("選定本機錄音 WAV；其他音訊格式暫未支援");
+                        .setNegativeButton("取消",null).create();movieDialog.show();status.setText("選定本機音訊；將安全解碼前2秒");
                 });
             }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("原音清單無法讀取；原始素材保留");}});}
         });
@@ -269,11 +269,11 @@ public final class CreativeAnimatedPackActivity extends Activity {
         worker.execute(()->{
             List<Bitmap> images=Collections.emptyList();
             try{
-                byte[] pcm;try(FileInputStream in=movieAssets.openVerified(audio)){pcm=CreativeMotionMovie.voice(in,audio.size);}
+                byte[] pcm;try(FileInputStream in=movieAssets.openVerified(audio)){pcm=CreativeAudioPcm.firstTwoSeconds(in,audio.size);}
                 images=CreativeAnimatedPack.preview(CreativeAnimatedPack.exact(folder,pack),count,index);
                 File movie=CreativeMotionMovie.build(images,pcm,movieFolder);
                 runOnUiThread(()->{if(!closed){busy=false;if(pack.equals(packName)&&selected==index){movieName=movie.getName();moviePack=pack;movieIndex=index;status.setText("已產生2秒 MP4 並核對影像／音訊兩軌，請播放確認。原音與APNG不變。");}controls();}});
-            }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("影音製作未完成：需要本機16kHz PCM16單聲道WAV及可用編碼器；原音和動態ZIP保留。");}});}
+            }catch(IOException|RuntimeException error){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("影音製作未完成：需要可解碼的本機純音訊及可用編碼器；原音和動態ZIP保留。");}});}
             finally{for(Bitmap image:images)image.recycle();}
         });
     }

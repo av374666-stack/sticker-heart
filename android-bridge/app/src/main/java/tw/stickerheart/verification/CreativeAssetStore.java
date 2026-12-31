@@ -6,10 +6,10 @@ import java.util.*;
 
 /** Original private bytes in a single native creative case. Never opens public paths or the sale vault. */
 final class CreativeAssetStore {
-    static final int IMAGE_LIMIT=16*1024*1024,AUDIO_LIMIT=32*1024*1024;
+    static final int IMAGE_LIMIT=16*1024*1024,AUDIO_LIMIT=32*1024*1024,VIDEO_LIMIT=32*1024*1024;
     static final long TOTAL_LIMIT=64L*1024*1024;
     static final int COUNT_LIMIT=12;
-    enum Kind { IMAGE("image",IMAGE_LIMIT), AUDIO("audio",AUDIO_LIMIT), INK("ink",CreativeInkDocument.MAX_BYTES);
+    enum Kind { IMAGE("image",IMAGE_LIMIT), AUDIO("audio",AUDIO_LIMIT), VIDEO("video",VIDEO_LIMIT), INK("ink",CreativeInkDocument.MAX_BYTES);
         final String prefix;final int limit;
         Kind(String prefix,int limit){this.prefix=prefix;this.limit=limit;}
     }
