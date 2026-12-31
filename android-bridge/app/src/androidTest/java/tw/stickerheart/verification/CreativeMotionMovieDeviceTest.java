@@ -63,6 +63,31 @@ public final class CreativeMotionMovieDeviceTest {
                         }
                     }
                 }
+                // Exercise the same alpha-mask transform used by the model, on real decoded clip frames.
+                // Deterministic test masks are not evidence of inference or model availability.
+                List<Bitmap> cutoutFrames=new ArrayList<>();
+                try{
+                    for(Bitmap frame:clipFrames){
+                        int w=frame.getWidth(),h=frame.getHeight();float[] mask=new float[w*h];
+                        for(int y=h/3;y<2*h/3;y++)for(int x=w/3;x<2*w/3;x++)mask[y*w+x]=1f;
+                        cutoutFrames.add(CreativeSubjectCutout.apply(frame,java.nio.FloatBuffer.wrap(mask)));
+                    }
+                    File cutout=CreativeAnimatedPack.replaceFrames(replaced,8,2,cutoutFrames,folder);
+                    assertNotEquals(replaced.getName(),cutout.getName());CreativeAnimatedPack.verify(cutout,8);
+                    List<Bitmap> preview=CreativeAnimatedPack.preview(cutout,8,2);
+                    try{
+                        for(int f=0;f<5;f++){
+                            assertEquals(clipFrames.get(f).getPixel(clipFrames.get(f).getWidth()/2,clipFrames.get(f).getHeight()/2),preview.get(f).getPixel(160,135));
+                            assertEquals(0,preview.get(f).getPixel(70,135));
+                        }
+                    }finally{for(Bitmap b:preview)b.recycle();}
+                    try(java.util.zip.ZipFile old=new java.util.zip.ZipFile(replaced);java.util.zip.ZipFile next=new java.util.zip.ZipFile(cutout)){
+                        for(int i=0;i<10;i++)if(i!=2){
+                            String name=i<8?String.format(Locale.ROOT,"%02d.png",i+1):i==8?"main.png":"tab.png";
+                            try(InputStream x=old.getInputStream(old.getEntry(name));InputStream y=next.getInputStream(next.getEntry(name))){assertArrayEquals(x.readAllBytes(),y.readAllBytes());}
+                        }
+                    }
+                }finally{for(Bitmap frame:cutoutFrames)frame.recycle();}
                 try{CreativeAnimatedPack.replaceFrames(base,8,9,clipFrames,folder);fail("invalid slot");}catch(IOException expected){}
                 List<Bitmap> same=Collections.nCopies(5,clipFrames.get(0));
                 try{CreativeAnimatedPack.replaceFrames(base,8,2,same,folder);fail("static clip");}catch(IOException expected){}
