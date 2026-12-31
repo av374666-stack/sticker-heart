@@ -30,7 +30,7 @@ final class CreativeSubjectCutout {
             if(!Tasks.await(ModuleInstall.getClient(context).areModulesAvailable(segmenter),15,TimeUnit.SECONDS).areModulesAvailable())throw new ModelMissing();
             FloatBuffer mask=Tasks.await(segmenter.process(InputImage.fromBitmap(source,0)),45,TimeUnit.SECONDS).getForegroundConfidenceMask();
             return apply(source,mask);
-        }finally{segmenter.close();}
+        }finally{close(segmenter);}
     }
     /** Reuse one available model for all five selected frames. No partial result is returned. */
     static List<Bitmap> runClip(Context context,List<Bitmap> source)throws Exception{
@@ -45,7 +45,7 @@ final class CreativeSubjectCutout {
             }
             done=true;return output;
         }finally{
-            try{segmenter.close();}catch(RuntimeException ignored){}finally{if(!done)for(Bitmap frame:output)frame.recycle();}
+            try{close(segmenter);}finally{if(!done)for(Bitmap frame:output)frame.recycle();}
         }
     }
     /** Only after specific user consent; installation acknowledgement is not model readiness. */
@@ -53,8 +53,9 @@ final class CreativeSubjectCutout {
         SubjectSegmenter segmenter=client();
         try{
             Tasks.await(ModuleInstall.getClient(context).installModules(ModuleInstallRequest.newBuilder().addApi(segmenter).build()),30,TimeUnit.SECONDS);
-        }finally{segmenter.close();}
+        }finally{close(segmenter);}
     }
+    private static void close(SubjectSegmenter segmenter){try{segmenter.close();}catch(RuntimeException ignored){}}
     private static void checkSource(Bitmap source)throws IOException{
         if(source==null||source.isRecycled()||source.getWidth()<2||source.getHeight()<2||source.getWidth()>SIDE||source.getHeight()>SIDE)throw new IOException("cutout bounds");
     }
