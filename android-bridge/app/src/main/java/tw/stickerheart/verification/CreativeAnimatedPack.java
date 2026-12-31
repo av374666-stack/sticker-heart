@@ -71,13 +71,34 @@ final class CreativeAnimatedPack {
     static byte[] animate(Bitmap source,int w,int h)throws IOException{return animate(source,w,h,CreativeMotionPlan.BOUNCE);}
     static byte[] animate(Bitmap source,int w,int h,CreativeMotionPlan plan)throws IOException{
         if(plan==null||source==null||source.isRecycled()||!dimensions(w,h))throw new IOException("animated source");
+        List<int[]> rendered=new ArrayList<>(FRAMES);
+        for(int i=0;i<FRAMES;i++)rendered.add(pixels(source,w,h,plan,i));
+        return encodeFrames(rendered,w,h);
+    }
+    /** Each original frame is fitted independently; no invented motion or background removal. */
+    static byte[] animateFrames(List<Bitmap> source,int w,int h)throws IOException{
+        if(source==null||source.size()!=FRAMES||!dimensions(w,h))throw new IOException("frame input");
+        List<int[]> rendered=new ArrayList<>(FRAMES);
+        for(Bitmap frame:source){
+            if(frame==null||frame.isRecycled()||frame.getWidth()<1||frame.getHeight()<1)throw new IOException("bad frame");
+            Bitmap fitted=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888);
+            try{
+                float scale=Math.min((w-24f)/frame.getWidth(),(h-24f)/frame.getHeight());
+                float sw=frame.getWidth()*scale,sh=frame.getHeight()*scale;
+                new Canvas(fitted).drawBitmap(frame,null,new RectF((w-sw)/2,(h-sh)/2,(w+sw)/2,(h+sh)/2),new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG));
+                int[] argb=new int[w*h];fitted.getPixels(argb,0,w,0,0,w,h);rendered.add(argb);
+            }finally{fitted.recycle();}
+        }
+        return encodeFrames(rendered,w,h);
+    }
+    private static byte[] encodeFrames(List<int[]> rendered,int w,int h)throws IOException{
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();int sequence=0;
         try(DataOutputStream d=new DataOutputStream(bytes)){
             d.write(MAGIC);chunk(d,"IHDR",header(w,h));chunk(d,"pHYs",new byte[]{0,0,14,(byte)196,0,0,14,(byte)196,1});
             chunk(d,"acTL",ints(FRAMES,LOOPS));
             for(int i=0;i<FRAMES;i++){
                 chunk(d,"fcTL",control(sequence++,w,h));
-                byte[] compressed=compress(pixels(source,w,h,plan,i),w,h);
+                byte[] compressed=compress(rendered.get(i),w,h);
                 if(i==0)chunk(d,"IDAT",compressed);
                 else{
                     ByteArrayOutputStream frame=new ByteArrayOutputStream();frame.write(ints(sequence++));frame.write(compressed);
@@ -185,6 +206,28 @@ final class CreativeAnimatedPack {
             verify(result,count);return result;
         }finally{if(stage.exists())stage.delete();}
     }
+    /** Replace just the explicit slot in a new digest-named ZIP; all other PNG bytes are unchanged. */
+    static File replaceFrames(File base,int count,int index,List<Bitmap> frames,File folder)throws IOException{
+        if(index<0||index>count)throw new IOException("frame slot");
+        verify(base,count);
+        byte[] replacement=animateFrames(frames,index<count?320:240,index<count?270:240);
+        if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("animated cache");
+        File stage=File.createTempFile("clip-",".part",folder);
+        try{
+            try(ZipFile original=new ZipFile(base);FileOutputStream out=new FileOutputStream(stage);ZipOutputStream zip=new ZipOutputStream(out)){
+                for(int i=0;i<=count;i++){
+                    String name=i<count?sticker(i+1):"main.png";
+                    write(zip,name,i==index?replacement:entry(original,name));
+                }
+                write(zip,"tab.png",entry(original,"tab.png"));zip.finish();zip.flush();out.getFD().sync();
+            }
+            validateContents(stage,count);
+            File result=exact(folder,"animated-"+CreativeStaticPack.digest(stage)+".zip");
+            if(result.exists()){verify(result,count);return result;}
+            if(!stage.renameTo(result))throw new IOException("clip commit");
+            verify(result,count);return result;
+        }finally{if(stage.exists())stage.delete();}
+    }
     private static void validateContents(File file,int count)throws IOException{
         if(!supported(count)||!file.isFile()||file.length()<=0||file.length()>=CreativeStaticPack.MAX_ZIP)throw new IOException("animated ZIP limit");
         Set<String> expected=new HashSet<>();for(int i=1;i<=count;i++)expected.add(sticker(i));
@@ -231,3 +274,4 @@ final class CreativeAnimatedPack {
         }catch(IOException|RuntimeException e){for(Bitmap b:images)b.recycle();throw e;}
     }
 }
+

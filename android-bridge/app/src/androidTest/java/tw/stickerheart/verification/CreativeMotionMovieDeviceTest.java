@@ -36,6 +36,39 @@ public final class CreativeMotionMovieDeviceTest {
                 Bitmap still=CreativeVideoFrames.frame(in,1);
                 try{assertTrue(still.getWidth()>0);png=CreativeVideoFrames.png(still);}finally{still.recycle();}
             }
+            // Use decoded video samples, not the original synthetic input bitmaps, for a new APNG ZIP.
+            File staticPack=CreativeStaticPack.build(folder,null,CreativeStaticPack.captions("一\n二\n三\n四\n五\n六\n七\n八"));
+            File base=CreativeAnimatedPack.build(staticPack,8,folder);String baseHash=CreativeStaticPack.digest(base);
+            List<Bitmap> clipFrames;
+            try(FileInputStream in=store.openVerified(clip)){clipFrames=CreativeVideoFrames.clip(in,0);}
+            try{
+                assertEquals(5,clipFrames.size());
+                File replaced=CreativeAnimatedPack.replaceFrames(base,8,2,clipFrames,folder);
+                assertNotEquals(base.getName(),replaced.getName());CreativeAnimatedPack.verify(replaced,8);
+                try(java.util.zip.ZipFile previous=new java.util.zip.ZipFile(base);java.util.zip.ZipFile next=new java.util.zip.ZipFile(replaced)){
+                    for(int i=0;i<10;i++){
+                        String name=i<8?String.format(Locale.ROOT,"%02d.png",i+1):i==8?"main.png":"tab.png";
+                        try(InputStream old=previous.getInputStream(previous.getEntry(name));InputStream current=next.getInputStream(next.getEntry(name))){
+                            byte[] x=old.readAllBytes(),y=current.readAllBytes();
+                            if(i!=2)assertArrayEquals(x,y);
+                            else{
+                                assertFalse(Arrays.equals(x,y));
+                                List<int[]> decoded=CreativeAnimatedPack.readFrames(y,320,270,true);
+                                assertEquals(5,decoded.size());
+                                for(int f=0;f<5;f++){
+                                    int actual=decoded.get(f)[135*320+160],source=clipFrames.get(f).getPixel(clipFrames.get(f).getWidth()/2,clipFrames.get(f).getHeight()/2);
+                                    assertEquals(source,actual);assertEquals(0,decoded.get(f)[0]);
+                                }
+                            }
+                        }
+                    }
+                }
+                try{CreativeAnimatedPack.replaceFrames(base,8,9,clipFrames,folder);fail("invalid slot");}catch(IOException expected){}
+                List<Bitmap> same=Collections.nCopies(5,clipFrames.get(0));
+                try{CreativeAnimatedPack.replaceFrames(base,8,2,same,folder);fail("static clip");}catch(IOException expected){}
+                assertEquals(baseHash,CreativeStaticPack.digest(base));assertEquals(movieHash,CreativeStaticPack.digest(movie));
+                try(FileInputStream in=store.openVerified(clip)){try{CreativeVideoFrames.clip(in,2000);fail("clip beyond duration");}catch(IOException expected){}}
+            }finally{for(Bitmap frame:clipFrames)frame.recycle();}
             CreativeAssetStore.Asset image=store.importOriginal(CreativeAssetStore.Kind.IMAGE,new ByteArrayInputStream(png),CreativeMedia::validateImage);
             Map<String,Bitmap> thumbs=CreativeSourcePreview.read(store,store.list());
             try{assertTrue(thumbs.containsKey(image.name()));assertFalse(thumbs.containsKey(clip.name()));}finally{CreativeSourcePreview.release(thumbs);}
@@ -65,3 +98,4 @@ public final class CreativeMotionMovieDeviceTest {
         }finally{if(mux!=null){if(started)try{mux.stop();}catch(RuntimeException ignored){}mux.release();}ex.release();}
     }
 }
+
