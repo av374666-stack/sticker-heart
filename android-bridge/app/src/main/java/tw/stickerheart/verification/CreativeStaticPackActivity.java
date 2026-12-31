@@ -271,7 +271,7 @@ public final class CreativeStaticPackActivity extends Activity {
         titles.add("純文字（不使用圖像）");ids.add("");
         int imageNumber=0,inkNumber=0,selected=0;String prior=names.get(index);
         for(CreativeAssetStore.Asset asset:assets){
-            if(asset.kind==CreativeAssetStore.Kind.AUDIO||!sourceImages.containsKey(asset.name()))continue;
+            if((asset.kind!=CreativeAssetStore.Kind.IMAGE&&asset.kind!=CreativeAssetStore.Kind.INK)||!sourceImages.containsKey(asset.name()))continue;
             String type=asset.kind==CreativeAssetStore.Kind.IMAGE?"圖片 "+(++imageNumber):"筆跡 "+(++inkNumber);
             ids.add(asset.name());titles.add(type+"｜"+asset.digest.substring(0,8));if(asset.name().equals(prior))selected=ids.size()-1;
         }

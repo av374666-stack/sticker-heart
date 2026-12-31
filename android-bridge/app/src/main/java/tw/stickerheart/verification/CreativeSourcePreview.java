@@ -13,7 +13,7 @@ final class CreativeSourcePreview {
         Map<String,Bitmap> result=new HashMap<>();
         try{
             for(CreativeAssetStore.Asset asset:assets){
-                if(asset.kind==CreativeAssetStore.Kind.AUDIO)continue;
+                if(asset.kind!=CreativeAssetStore.Kind.IMAGE&&asset.kind!=CreativeAssetStore.Kind.INK)continue;
                 Bitmap original=null,thumb=null;
                 try(FileInputStream in=store.openVerified(asset)){
                     original=asset.kind==CreativeAssetStore.Kind.IMAGE?LocalCreativeOcr.decode(in):
