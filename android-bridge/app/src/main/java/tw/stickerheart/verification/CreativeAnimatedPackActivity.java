@@ -145,18 +145,47 @@ public final class CreativeAnimatedPackActivity extends Activity {
         });
     }
     private void generateMotion(String brief){
-        if(!motionReady())return;handler.removeCallbacks(tick);busy=true;controls();status.setText("正在由本機 AI 編排動作…");
+        if(!motionReady())return;handler.removeCallbacks(tick);busy=true;controls();status.setText("正在由本機 AI 編排動作並製作實際預覽…");
+        final int index=selected;
         worker.execute(()->{
             try{
                 CreativeMotionPlan plan=CreativeAiNano.motion(brief);
-                runOnUiThread(()->{if(closed)return;busy=false;controls();if(!resumed)return;
-                    motionDialog=new AlertDialog.Builder(this).setTitle("核對 AI 五格動作").setMessage(plan.describe()+"\n\n採用後產生獨立動畫，會保存AI使用來源。原靜態作品保留。")
-                        .setNegativeButton("不採用",null).setPositiveButton("採用並製作動畫",(d,w)->build(plan,true)).create();motionDialog.show();
-                    status.setText("已取得本機 AI 動作指令，需核對後採用");
+                List<Bitmap> sample=CreativeAnimatedPack.previewMotion(CreativeStaticPack.exact(sourceFolder,sourceName),count,index,plan);
+                runOnUiThread(()->{
+                    if(closed||!resumed){for(Bitmap b:sample)b.recycle();if(!closed){busy=false;controls();status.setText("已離開預覽，沒有採用或保存新動畫。");}return;}
+                    busy=false;controls();reviewMotion(plan,index,sample);
+                    status.setText("已取得本機 AI 動作及實際五格預覽，需核對後採用");
                 });
             }catch(CreativeAiNano.NotReady error){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText(CreativeInputActivity.aiStateText(error.state));});}
-            catch(Exception|LinkageError error){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText("未取得有效 AI 動作；不以固定動畫冒充 AI，先前作品保留。");});}
+            catch(Exception|LinkageError error){runOnUiThread(()->{if(closed)return;busy=false;controls();status.setText("未取得有效 AI 動作及實際預覽；不以固定動畫冒充 AI，先前作品保留。");});}
         });
+    }
+    private void reviewMotion(CreativeMotionPlan plan,int index,List<Bitmap> sample){
+        if(!motionReady()||sample.size()!=CreativeAnimatedPack.FRAMES){for(Bitmap b:sample)b.recycle();return;}
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(12*getResources().getDisplayMetrics().density);box.setPadding(pad,pad,pad,pad);
+        ImageView preview=new ImageView(this);preview.setBackgroundColor(0xffcccccc);preview.setScaleType(ImageView.ScaleType.FIT_CENTER);
+        preview.setContentDescription("實際AI動作預覽畫格");
+        box.addView(preview,new LinearLayout.LayoutParams(-1,(int)(240*getResources().getDisplayMetrics().density)));
+        TextView note=new TextView(this);note.setTextSize(20);
+        note.setText("實際預覽："+(index<count?String.format(Locale.ROOT,"貼圖 %02d",index+1):"主要圖片")+"。五格、1秒、播放2次；同一動作套用整套。採用前不寫入新ZIP或AI來源。");
+        box.addView(note);
+        Button replay=new Button(this);replay.setText("重播實際動畫");replay.setTextSize(22);box.addView(replay);
+        TextView coordinates=new TextView(this);coordinates.setTextSize(16);coordinates.setText(plan.describe());box.addView(coordinates);
+        ScrollView scroll=new ScrollView(this);scroll.addView(box);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("核對 AI 實際動畫").setView(scroll)
+            .setNegativeButton("不採用",null).setPositiveButton("採用並製作動畫",(d,w)->build(plan,true)).create();
+        final int[] position={0};
+        final Runnable animation=new Runnable(){
+            @Override public void run(){
+                if(closed||!resumed||!dialog.isShowing())return;
+                if(position[0]>=CreativeAnimatedPack.FRAMES*CreativeAnimatedPack.LOOPS){preview.setImageBitmap(sample.get(0));return;}
+                preview.setImageBitmap(sample.get(position[0]++%sample.size()));handler.postDelayed(this,CreativeAnimatedPack.DELAY_MS);
+            }
+        };
+        replay.setOnClickListener(v->{handler.removeCallbacks(animation);position[0]=0;animation.run();});
+        dialog.setOnDismissListener(d->{handler.removeCallbacks(animation);preview.setImageDrawable(null);for(Bitmap b:sample)b.recycle();});
+        motionDialog=dialog;dialog.show();animation.run();
     }
     private void build(){build(CreativeMotionPlan.BOUNCE,false);}
     private void build(CreativeMotionPlan plan,boolean ai){
