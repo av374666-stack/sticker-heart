@@ -12,6 +12,7 @@ final class CreativeAiProvenance {
     private File marker(String type,String name){
         if("draft".equals(type)&&CreativeStaticDraftCodec.validId(name))return new File(directory,type+"-"+name+".marker");
         if("asset".equals(type)&&name!=null&&name.matches("image-[0-9a-f]{64}\\.asset"))return new File(directory,type+"-"+name+".marker");
+        if("animated".equals(type)&&name!=null&&name.matches("animated-[0-9a-f]{64}\\.zip"))return new File(directory,type+"-"+name+".marker");
         throw new IllegalArgumentException("marker identity");
     }
     private boolean known(String type,String name){try{File f=marker(type,name);return f.exists()||new File(f.getPath()+".bak").exists()||new File(f.getPath()+".new").exists();}catch(IllegalArgumentException invalid){return false;}}
@@ -21,6 +22,8 @@ final class CreativeAiProvenance {
         try{out=f.startWrite();out.write(data);f.finishWrite(out);out=null;try(FileInputStream in=f.openRead()){for(byte b:data)if(in.read()!=(b&255))throw new IOException("marker verification");if(in.read()!=-1)throw new IOException("marker trailing");}}
         catch(IOException|RuntimeException e){if(out!=null)f.failWrite(out);throw e;}
     }
+    void markAnimated(String n)throws IOException{mark("animated",n);}
+    boolean animated(String n){return known("animated",n);}
     void markAsset(String n)throws IOException{mark("asset",n);}
     void markDraft(String n)throws IOException{mark("draft",n);}
     boolean asset(String n){return known("asset",n);}
