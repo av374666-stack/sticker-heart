@@ -24,7 +24,7 @@ final class CreativeAiCombinedDraft {
         drafts.saveNew(snapshot);
         return drafts.read(id);
     }
-    private static void validatePng(byte[] png)throws IOException{
+    static void validatePng(byte[] png)throws IOException{
         if(png==null||png.length<8||png.length>CreativeAssetStore.IMAGE_LIMIT)throw new IOException("illustration bounds");
         // Enforce actual transparent illustration pixels, not an arbitrary or empty model response.
         byte[] signature={(byte)137,80,78,71,13,10,26,10};
