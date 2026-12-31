@@ -16,7 +16,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
     private static final int EXPORT=87,MOVIE_EXPORT=88;
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private final Handler handler=new Handler(Looper.getMainLooper());
-    private Button generate,chooseMotion,aiMotion,play,export,product,sale,revoke,makeMovie,playMovie,exportMovie;
+    private Button generate,chooseMotion,aiMotion,clipMotion,play,export,product,sale,revoke,makeMovie,playMovie,exportMovie;
     private AlertDialog motionDialog;
     private AlertDialog movieDialog;
     private VideoView movieVideo;
@@ -73,7 +73,9 @@ public final class CreativeAnimatedPackActivity extends Activity {
         select.setSelection(selected);select.setContentDescription("選擇要實際播放的動態貼圖");body.addView(select);
         image=new ImageView(this);image.setBackgroundColor(0xffcccccc);image.setScaleType(ImageView.ScaleType.FIT_CENTER);
         image.setContentDescription("動態APNG實際畫格");body.addView(image,new LinearLayout.LayoutParams(-1,(int)(270*getResources().getDisplayMetrics().density)));
-        play=button("播放本張動畫");body.addView(play);export=button("另存動態 ZIP");body.addView(export);
+        play=button("播放本張動畫");body.addView(play);
+        clipMotion=button("原影片轉本張動態貼圖");body.addView(clipMotion);
+        export=button("另存動態 ZIP");body.addView(export);
         makeMovie=button("製作原音影音 MP4");body.addView(makeMovie);
         playMovie=button("播放影音成品");body.addView(playMovie);
         exportMovie=button("另存影音 MP4");body.addView(exportMovie);
@@ -82,6 +84,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         revoke=button("撤回動態 ZIP 交接");body.addView(revoke);
         status=label("尚未產生。原始素材、靜態草稿及四套官方貼圖不變。",20);body.addView(status);setContentView(scroll);
         generate.setOnClickListener(v->build());chooseMotion.setOnClickListener(v->pickMotion());aiMotion.setOnClickListener(v->askMotion());play.setOnClickListener(v->startPlayback());
+        clipMotion.setOnClickListener(v->chooseClip());
         makeMovie.setOnClickListener(v->chooseMovieAudio());playMovie.setOnClickListener(v->showMovie());exportMovie.setOnClickListener(v->chooseMovieDestination());
         product.setOnClickListener(v->showAnimatedProduct(false));sale.setOnClickListener(v->showAnimatedProduct(true));
         revoke.setOnClickListener(v->{
@@ -114,7 +117,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         boolean canBuild=idle&&CreativeAnimatedPack.supported(count)&&sourceName!=null;
         generate.setEnabled(canBuild);chooseMotion.setEnabled(canBuild);aiMotion.setEnabled(canBuild);
         select.setEnabled(idle&&packName!=null);play.setEnabled(ready());export.setEnabled(ready());
-        makeMovie.setEnabled(ready());playMovie.setEnabled(movieReady());exportMovie.setEnabled(movieReady());
+        clipMotion.setEnabled(ready());makeMovie.setEnabled(ready());playMovie.setEnabled(movieReady());exportMovie.setEnabled(movieReady());
         product.setEnabled(productReady());sale.setEnabled(productReady());
         revoke.setEnabled(idle&&CreativeAnimatedDraftZipProvider.activeFiles(this,System.currentTimeMillis()).length>0);
     }
@@ -284,6 +287,55 @@ public final class CreativeAnimatedPackActivity extends Activity {
         });
     }
     private boolean movieReady(){return ready()&&movieName!=null&&packName.equals(moviePack)&&selected==movieIndex;}
+    /** Explicit original video and one-second position, then a new verified ZIP. */
+    private void chooseClip(){
+        if(!ready())return;handler.removeCallbacks(tick);busy=true;controls();status.setText("讀取本機原影片清單…");
+        final String pack=packName;final int index=selected;
+        worker.execute(()->{
+            try{
+                List<CreativeAssetStore.Asset> clips=new ArrayList<>();
+                for(CreativeAssetStore.Asset a:movieAssets.list())if(a.kind==CreativeAssetStore.Kind.VIDEO)clips.add(a);
+                runOnUiThread(()->{
+                    if(closed)return;busy=false;controls();
+                    if(!ready()||!pack.equals(packName)||selected!=index)return;
+                    if(clips.isEmpty()){status.setText("尚無原影片。請先在本機創作案件加入影片。");return;}
+                    String[] choices=new String[clips.size()];
+                    for(int i=0;i<clips.size();i++)choices[i]="影片 "+(i+1)+"｜"+String.format(Locale.TAIWAN,"%.2f MiB",clips.get(i).size/(1024.0*1024.0))+"｜"+clips.get(i).digest.substring(0,8);
+                    motionDialog=new AlertDialog.Builder(this).setTitle("選取本機原影片")
+                        .setItems(choices,(d,i)->confirmClip(pack,index,clips.get(i),choices[i]))
+                        .setNegativeButton("取消",null).create();motionDialog.show();
+                });
+            }catch(IOException|RuntimeException failure){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("原影片清單無法核對，原始作品保留。");}});}
+        });
+    }
+    private void confirmClip(String pack,int index,CreativeAssetStore.Asset clip,String name){
+        if(!ready()||!pack.equals(packName)||index!=selected)return;
+        LinearLayout panel=new LinearLayout(this);panel.setOrientation(LinearLayout.VERTICAL);
+        int pad=(int)(16*getResources().getDisplayMetrics().density);panel.setPadding(pad,pad,pad,pad);
+        TextView message=new TextView(this);message.setTextSize(20);message.setText(name+" → "+(index==count?"主要圖片":String.format(Locale.ROOT,"貼圖 %02d",index+1))+"\n擷取指定1秒內的5格真實影像；不使用原音、不修改其它張、不自動去背或上傳。周圍會留透明邊，影片本身的背景仍保留。請核對素材使用權與官方規格。");panel.addView(message);
+        EditText seconds=new EditText(this);seconds.setTextSize(24);seconds.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);seconds.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(3)});seconds.setHint("起始秒數（0–119）");seconds.setText("0");panel.addView(seconds);
+        motionDialog=new AlertDialog.Builder(this).setTitle("確認影片片段").setView(panel).setNegativeButton("取消",null).setPositiveButton("製作並預覽",null).create();motionDialog.show();
+        motionDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            int start;
+            try{start=Integer.parseInt(seconds.getText().toString());if(start<0||start>119)throw new NumberFormatException();}
+            catch(NumberFormatException invalid){seconds.setError("請輸入0至119整數秒");return;}
+            motionDialog.dismiss();buildClip(pack,index,clip,start*1000);
+        });
+    }
+    private void buildClip(String pack,int index,CreativeAssetStore.Asset clip,int startMs){
+        if(!ready()||!pack.equals(packName)||index!=selected||clip.kind!=CreativeAssetStore.Kind.VIDEO)return;
+        busy=true;controls();status.setText("正核對原影片並解碼5格，建立獨立動態ZIP…");
+        worker.execute(()->{
+            List<Bitmap> samples=Collections.emptyList();
+            try{
+                try(FileInputStream in=movieAssets.openVerified(clip)){samples=CreativeVideoFrames.clip(in,startMs);}
+                File updated=CreativeAnimatedPack.replaceFrames(CreativeAnimatedPack.exact(folder,pack),count,index,samples,folder);
+                if(provenance.animated(pack))provenance.markAnimated(updated.getName());
+                present(updated.getName(),index,CreativeAnimatedPack.preview(updated,count,index));
+            }catch(IOException|RuntimeException failure){runOnUiThread(()->{if(!closed){busy=false;controls();status.setText("影片片段不符合本機動態檢查（時長、重複畫格、檔案大小或解碼），先前ZIP與原影片均保留。");}});}
+            finally{for(Bitmap sample:samples)sample.recycle();}
+        });
+    }
     private void chooseMovieAudio(){
         if(!ready())return;handler.removeCallbacks(tick);busy=true;controls();status.setText("讀取私人原音清單…");
         final String pack=packName;final int index=selected;
@@ -390,3 +442,4 @@ public final class CreativeAnimatedPackActivity extends Activity {
     @Override public void onBackPressed(){if(busy||awaiting){status.setText("正在處理，請等候；原始素材保留。");return;}finish();}
     @Override protected void onDestroy(){closed=true;if(productDialog!=null)productDialog.dismiss();if(movieDialog!=null)movieDialog.dismiss();if(motionDialog!=null)motionDialog.dismiss();clearFrames();worker.shutdown();super.onDestroy();}
 }
+
