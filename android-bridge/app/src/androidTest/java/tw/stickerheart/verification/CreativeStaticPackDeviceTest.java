@@ -450,10 +450,27 @@ public final class CreativeStaticPackDeviceTest {
                 assertEquals(Color.RED,sample.getPixel(50,40));
             }
         }finally{sample.recycle();}
-        File customPack=CreativeAnimatedPack.build(source,8,output,custom);
-        assertNotEquals(pack.getName(),customPack.getName());CreativeAnimatedPack.verify(customPack,8);
-        List<Bitmap> alternateFrames=CreativeAnimatedPack.preview(customPack,8,0);
-        try{assertEquals(5,alternateFrames.size());}finally{for(Bitmap frame:alternateFrames)frame.recycle();}
+        Set<String> beforeMotionPreview=new HashSet<>(Arrays.asList(output.list()));
+        List<Bitmap> motionPreview=CreativeAnimatedPack.previewMotion(source,8,0,custom);
+        List<Bitmap> mainPreview=Collections.emptyList();
+        File customPack;
+        try{
+            mainPreview=CreativeAnimatedPack.previewMotion(source,8,8,custom);
+            assertEquals(beforeMotionPreview,new HashSet<>(Arrays.asList(output.list())));
+            assertEquals(sourceHash,CreativeStaticPack.digest(source));
+            customPack=CreativeAnimatedPack.build(source,8,output,custom);
+            assertNotEquals(pack.getName(),customPack.getName());CreativeAnimatedPack.verify(customPack,8);
+            for(int index:new int[]{0,8}){
+                List<Bitmap> alternateFrames=CreativeAnimatedPack.preview(customPack,8,index);
+                List<Bitmap> before=index==0?motionPreview:mainPreview;
+                try{
+                    assertEquals(5,alternateFrames.size());assertEquals(5,before.size());
+                    for(int i=0;i<5;i++)assertTrue("preview must equal the adopted APNG pixels",before.get(i).sameAs(alternateFrames.get(i)));
+                }finally{for(Bitmap frame:alternateFrames)frame.recycle();}
+            }
+        }finally{for(Bitmap frame:motionPreview)frame.recycle();for(Bitmap frame:mainPreview)frame.recycle();}
+        try{CreativeAnimatedPack.previewMotion(source,8,9,custom);fail("invalid preview slot");}catch(IOException expected){}
+        try{CreativeAnimatedPack.previewMotion(source,8,0,null);fail("missing motion plan");}catch(IOException expected){}
         assertEquals(sourceHash,CreativeStaticPack.digest(source));
         try{CreativeAnimatedPack.build(source,32,output);fail("unsupported count");}catch(IOException expected){}
         // Distinct animated SAF root exposes only verified APNG copies, never the static or original four-pack root.
