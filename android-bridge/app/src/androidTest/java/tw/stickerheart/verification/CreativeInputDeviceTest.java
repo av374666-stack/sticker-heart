@@ -168,6 +168,13 @@ public final class CreativeInputDeviceTest {
         assertTrue(CreativeAiCaptionPolicy.prompt("生活祝福",false).contains("生活祝福"));
         assertTrue(CreativeAiCaptionPolicy.prompt("",true).contains("圖片"));
         try{CreativeAiCaptionPolicy.prompt("",false);fail("empty prompt accepted");}catch(IllegalArgumentException expected){}
+        assertTrue(CreativeAiCaptionPolicy.multiPrompt("",2).contains("2 個編號分區"));
+        assertTrue(CreativeAiCaptionPolicy.multiPrompt("生活",4).contains("4 個編號分區"));
+        for(int invalid:new int[]{0,1,5}){
+            try{CreativeAiCaptionPolicy.multiPrompt("生活",invalid);fail("invalid reference count accepted");}catch(IllegalArgumentException expected){}
+        }
+        try{CreativeAiCaptionPolicy.multiPrompt(new String(new char[1201]),2);fail("oversize brief accepted");}catch(IllegalArgumentException expected){}
+
         for(String invalid:new String[]{"",result+"\n多一行",result.replace("晚安","早安"),result.replace("晚安","2. 晚安"),result.replace("晚安","https://example.invalid")}){
             try{CreativeAiCaptionPolicy.verify(invalid);fail("invalid model output accepted");}catch(IllegalArgumentException expected){}
         }
@@ -239,10 +246,13 @@ public final class CreativeInputDeviceTest {
                 assertEquals(768,board.getWidth());assertEquals(384,board.getHeight());
                 assertEquals(Color.RED,board.getPixel(192,208));assertEquals(Color.BLUE,board.getPixel(576,208));
                 assertTrue(CreativeAiDrawingPlan.multiPrompt("賀年",2).contains("2 個編號分區"));
+                CreativeAiNano.requireMultiBoard(board,2);
+                try{CreativeAiNano.requireMultiBoard(board,3);fail("mismatched reference board accepted");}catch(IllegalArgumentException expected){}
+
             }finally{board.recycle();}
             Bitmap three=CreativeAiReferenceBoard.build(referenceStore,Arrays.asList(b,g,r));
             try{assertEquals(768,three.getHeight());assertEquals(Color.BLUE,three.getPixel(192,208));assertEquals(Color.GREEN,three.getPixel(576,208));
-                assertEquals(Color.RED,three.getPixel(192,592));assertEquals(0xffe9e9e9,three.getPixel(576,592));}finally{three.recycle();}
+                assertEquals(Color.RED,three.getPixel(192,592));assertEquals(0xffe9e9e9,three.getPixel(576,592));CreativeAiNano.requireMultiBoard(three,3);}finally{three.recycle();}
             for(List<CreativeAssetStore.Asset> invalid:Arrays.asList(Collections.singletonList(r),Arrays.asList(r,r),
                 Arrays.asList(r,b,g,r,b),Arrays.asList(r,new CreativeAssetStore.Asset(CreativeAssetStore.Kind.VIDEO,b.digest,1)))){
                 try{CreativeAiReferenceBoard.checked(invalid);fail("bad reference selection accepted");}catch(IllegalArgumentException expected){}
