@@ -86,7 +86,7 @@ public final class CreativeAnimatedPackActivity extends Activity {
         generate.setOnClickListener(v->build());chooseMotion.setOnClickListener(v->pickMotion());aiMotion.setOnClickListener(v->askMotion());play.setOnClickListener(v->startPlayback());
         clipMotion.setOnClickListener(v->chooseClip());
         makeMovie.setOnClickListener(v->chooseMovieAudio());playMovie.setOnClickListener(v->showMovie());exportMovie.setOnClickListener(v->chooseMovieDestination());
-        product.setOnClickListener(v->showAnimatedProduct(false));sale.setOnClickListener(v->showAnimatedProduct(true));
+        product.setOnClickListener(v->showAnimatedProduct(false));sale.setOnClickListener(v->{if(showQuickResume()==null)showAnimatedProduct(true);});
         revoke.setOnClickListener(v->{
             if(!resumed||busy||awaiting)return;
             new AlertDialog.Builder(this).setTitle("撤回動態貼圖 ZIP 交接")
@@ -193,6 +193,27 @@ public final class CreativeAnimatedPackActivity extends Activity {
     }
     private void failed(String message){runOnUiThread(()->{if(!closed){clearFrames();busy=false;packName=null;status.setText(message);controls();}});}
     private boolean productReady(){return ready()&&CreativeStaticDraftCodec.validId(draftId);}
+    AlertDialog showQuickResume(){
+        if(!productReady()||productDialog!=null||LocalFormAssistService.consentActive())return null;
+        final CreativeProductDetails prior;
+        try{prior=productStore.read(draftId);}
+        catch(IOException|RuntimeException failure){return null;}
+        if(!quickCurrent(prior))return null;
+        handler.removeCallbacks(tick);
+        AlertDialog dialog=CreativeProductQuickResume.create(this,prior,"動態",()->quickCurrent(prior),()->{
+            if(!quickCurrent(prior)){status.setText("動態作品或資料已改變；未交接。");return;}
+            prepareAnimatedHandoff(prior,true);
+        },()->showAnimatedProduct(true));
+        productDialog=dialog;dialog.setOnDismissListener(d->{if(productDialog==dialog)productDialog=null;});dialog.show();return dialog;
+    }
+    private boolean quickCurrent(CreativeProductDetails prior){
+        if(!productReady()||LocalFormAssistService.consentActive())return false;
+        try{
+            CreativeStaticDraftCodec.Snapshot snapshot=draftStore.read(draftId);
+            boolean knownAi=provenance.any(draftId,snapshot.source,snapshot.overrides)||provenance.animated(packName);
+            return CreativeProductQuickResume.matches(prior,draftId,packName,count,knownAi)&&prior.equals(productStore.read(draftId));
+        }catch(IOException|RuntimeException e){return false;}
+    }
     /** Save a distinct animated product record, never overwrite static metadata or source files. */
     AlertDialog showAnimatedProduct(boolean handoff){
         if(!productReady()||productDialog!=null)return null;

@@ -1,6 +1,7 @@
 package tw.stickerheart.verification;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.*;
 import android.graphics.*;
 import android.view.*;
@@ -171,8 +172,34 @@ public final class CreativeStaticPackDeviceTest {
                     assertTrue("official handoff needs explicit action",dialog.isShowing());
                 }finally{dialog.dismiss();}
             });
+            // Persist explicit product details, then exercise exact quick continuation without launching Chrome.
+            inst.runOnMainSync(()->{
+                AlertDialog dialog=((CreativeStaticPackActivity)opened).showProductDetails(false);assertNotNull(dialog);
+                View root=dialog.getWindow().getDecorView();List<EditText> fields=new ArrayList<>();collectEdits(root,fields);
+                assertEquals(3,fields.size());fields.get(0).setText("本機測試商品");fields.get(1).setText("測試說明");fields.get(2).setText("測試版權");
+                ((RadioButton)find(root,"有使用 AI")).setChecked(true);
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertFalse(dialog.isShowing());
+            });
+            CreativeProductStore products=new CreativeProductStore(new File(c.getNoBackupFilesDir(),"creative-product-details-v1"));
+            CreativeProductDetails savedProduct=products.read(id);assertNotNull(savedProduct);
+            assertTrue(CreativeProductQuickResume.matches(savedProduct,id,savedProduct.pack,8,true));
+            assertFalse(CreativeProductQuickResume.matches(savedProduct,id,"pack-"+String.join("",Collections.nCopies(64,"e"))+".zip",8,true));
+            java.util.concurrent.atomic.AtomicReference<AlertDialog> quick=new java.util.concurrent.atomic.AtomicReference<>();
+            inst.runOnMainSync(()->{
+                AlertDialog dialog=((CreativeStaticPackActivity)opened).showQuickResume();assertNotNull(dialog);quick.set(dialog);
+                View root=dialog.getWindow().getDecorView();assertNotNull(find(root,"複製商品標題"));
+                CheckBox consent=(CheckBox)find(root,CreativeProductQuickResume.CONSENT);assertNotNull(consent);assertFalse(consent.isChecked());
+                dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertTrue("fresh rights confirmation required",dialog.isShowing());
+            });
+            products.save(new CreativeProductDetails(id,savedProduct.pack,8,"已改變的標題",savedProduct.description,savedProduct.copyright,CreativeProductDetails.AI_USED));
+            inst.runOnMainSync(()->{
+                AlertDialog dialog=quick.get();CheckBox consent=(CheckBox)find(dialog.getWindow().getDecorView(),CreativeProductQuickResume.CONSENT);
+                consent.setChecked(true);dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+                assertTrue("changed exact product must block even after consent",dialog.isShowing());dialog.dismiss();
+            });
             assertEquals(before,CreativeDraftZipProvider.activeFiles(c,System.currentTimeMillis()).length);
         }finally{
+            new File(new File(c.getNoBackupFilesDir(),"creative-product-details-v1"),"product-"+id+".bin").delete();
             if(unapproved!=null){final Activity a=unapproved;inst.runOnMainSync(a::finish);}
             if(screen!=null){final Activity a=screen;inst.runOnMainSync(a::finish);inst.waitForIdleSync();}
             new File(draftRoot,"draft-"+id+".bin").delete();new File(originRoot,"draft-"+id+".marker").delete();
@@ -223,6 +250,10 @@ public final class CreativeStaticPackDeviceTest {
         }finally{inst.runOnMainSync(screen::finish);}
     }
 
+    private static void collectEdits(View view,List<EditText> result){
+        if(view instanceof EditText)result.add((EditText)view);
+        else if(view instanceof ViewGroup){ViewGroup g=(ViewGroup)view;for(int i=0;i<g.getChildCount();i++)collectEdits(g.getChildAt(i),result);}
+    }
     private static EditText findEdit(View view){
         if(view instanceof EditText)return (EditText)view;
         if(view instanceof ViewGroup){ViewGroup g=(ViewGroup)view;for(int i=0;i<g.getChildCount();i++){EditText e=findEdit(g.getChildAt(i));if(e!=null)return e;}}
@@ -487,10 +518,24 @@ public final class CreativeStaticPackDeviceTest {
                         assertNotNull(no);assertFalse("AI animation must require honest disclosure",no.isEnabled());
                     }finally{dialog.dismiss();}
                 });
+                CreativeProductStore animatedProducts=new CreativeProductStore(new File(c.getNoBackupFilesDir(),"creative-animated-product-details-v1"));
+                animatedProducts.save(new CreativeProductDetails(draftId,pack.getName(),8,"動態測試標題","動態測試說明","動態測試版權",CreativeProductDetails.AI_NOT_USED));
+                inst.runOnMainSync(()->assertNull("known AI must not resume older incompatible product",((CreativeAnimatedPackActivity)screen).showQuickResume()));
+                animatedProducts.save(new CreativeProductDetails(draftId,pack.getName(),8,"動態測試標題","動態測試說明","動態測試版權",CreativeProductDetails.AI_USED));
+                inst.runOnMainSync(()->{
+                    AlertDialog dialog=((CreativeAnimatedPackActivity)screen).showQuickResume();assertNotNull(dialog);
+                    try{
+                        CheckBox consent=(CheckBox)find(dialog.getWindow().getDecorView(),CreativeProductQuickResume.CONSENT);
+                        assertNotNull(consent);assertFalse(consent.isChecked());
+                        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();assertTrue(dialog.isShowing());
+                    }finally{dialog.dismiss();}
+                });
                 assertFalse("animation AI must not mark original static draft",origin.draft(draftId));
             }finally{if(!priorMarker)marker.delete();}
             assertEquals(sourceHash,CreativeStaticPack.digest(source));
-        }finally{inst.runOnMainSync(screen::finish);new File(draftRoot,"draft-"+draftId+".bin").delete();}
+        }finally{inst.runOnMainSync(screen::finish);new File(draftRoot,"draft-"+draftId+".bin").delete();
+            new File(new File(c.getNoBackupFilesDir(),"creative-animated-product-details-v1"),"product-"+draftId+".bin").delete();}
+
     }
 }
 
