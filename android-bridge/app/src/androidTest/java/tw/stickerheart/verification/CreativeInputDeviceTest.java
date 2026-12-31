@@ -74,6 +74,7 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(findButton(root,"AI 圖片再創作"));
                 assertNotNull(findButton(root,"AI 多圖構圖"));
                 assertNotNull(findButton(root,"AI 主體去背"));
+                assertNotNull(findButton(root,"AI 一鍵創作8張貼圖"));
                 assertNotNull(findButton(root,"加入影片素材"));assertNotNull(findButton(root,"擷取影片畫格"));
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
