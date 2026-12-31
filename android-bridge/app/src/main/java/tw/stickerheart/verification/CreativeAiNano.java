@@ -39,6 +39,11 @@ final class CreativeAiNano {
     static java.util.List<CreativeAiDrawingPlan.Shape> draw(String brief,Bitmap image)throws Exception{
         return CreativeAiDrawingPlan.parse(raw(CreativeAiDrawingPlan.prompt(brief,image!=null),image,1024));
     }
+    static java.util.List<CreativeAiDrawingPlan.Shape> drawMulti(String brief,Bitmap board,int count)throws Exception{
+        if(count<2||count>4||board==null||board.isRecycled()||board.getWidth()!=2*CreativeAiReferenceBoard.TILE||
+            board.getHeight()!=((count+1)/2)*CreativeAiReferenceBoard.TILE)throw new IllegalArgumentException("reference board");
+        return CreativeAiDrawingPlan.parse(raw(CreativeAiDrawingPlan.multiPrompt(brief,count),board,1024));
+    }
     static CreativeAiImageEdit edit(String brief,Bitmap image)throws Exception{
         if(image==null||image.isRecycled())throw new IllegalArgumentException("edit image");
         return CreativeAiImageEdit.parse(raw(CreativeAiImageEdit.prompt(brief),image,160));
@@ -68,3 +73,4 @@ final class CreativeAiNano {
         return classify(await(nano.checkStatus(),20));
     }
 }
+

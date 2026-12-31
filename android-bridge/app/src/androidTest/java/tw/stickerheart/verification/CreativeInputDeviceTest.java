@@ -72,6 +72,7 @@ public final class CreativeInputDeviceTest {
                 assertNotNull(findButton(root,"AI 創作 8 句貼圖"));
                 assertNotNull(findButton(root,"AI 自主繪圖"));
                 assertNotNull(findButton(root,"AI 圖片再創作"));
+                assertNotNull(findButton(root,"AI 多圖構圖"));
                 assertNotNull(findButton(root,"加入影片素材"));assertNotNull(findButton(root,"擷取影片畫格"));
                 assertNotNull(findButton(root,"加入原音檔"));
                 assertNotNull(findButton(root,"直接錄音"));
@@ -197,6 +198,33 @@ public final class CreativeInputDeviceTest {
             origin.markDraft(id);assertTrue(new CreativeAiProvenance(directory).any(id,"",Collections.emptyMap()));
             assertFalse(origin.draft(UUID.randomUUID().toString()));
         }finally{File[] list=directory.listFiles();if(list!=null)for(File item:list)item.delete();directory.delete();}
+        // Real private source hashes, exact ordered board pixels, and damage/selection rejection.
+        File references=new File(context.getCacheDir(),"ai-references-"+UUID.randomUUID());
+        CreativeAssetStore referenceStore=new CreativeAssetStore(references);
+        byte[] red=png(Color.RED),blue=png(Color.BLUE),green=png(Color.GREEN);
+        CreativeAssetStore.Asset r=referenceStore.importOriginal(CreativeAssetStore.Kind.IMAGE,new ByteArrayInputStream(red),CreativeMedia::validateImage);
+        CreativeAssetStore.Asset b=referenceStore.importOriginal(CreativeAssetStore.Kind.IMAGE,new ByteArrayInputStream(blue),CreativeMedia::validateImage);
+        CreativeAssetStore.Asset g=referenceStore.importOriginal(CreativeAssetStore.Kind.IMAGE,new ByteArrayInputStream(green),CreativeMedia::validateImage);
+        try{
+            List<CreativeAssetStore.Asset> chosen=Arrays.asList(r,b);
+            Bitmap board=CreativeAiReferenceBoard.build(referenceStore,chosen);
+            try{
+                assertEquals(768,board.getWidth());assertEquals(384,board.getHeight());
+                assertEquals(Color.RED,board.getPixel(192,208));assertEquals(Color.BLUE,board.getPixel(576,208));
+                assertTrue(CreativeAiDrawingPlan.multiPrompt("賀年",2).contains("2 個編號分區"));
+            }finally{board.recycle();}
+            Bitmap three=CreativeAiReferenceBoard.build(referenceStore,Arrays.asList(b,g,r));
+            try{assertEquals(768,three.getHeight());assertEquals(Color.BLUE,three.getPixel(192,208));assertEquals(Color.GREEN,three.getPixel(576,208));
+                assertEquals(Color.RED,three.getPixel(192,592));assertEquals(0xffe9e9e9,three.getPixel(576,592));}finally{three.recycle();}
+            for(List<CreativeAssetStore.Asset> invalid:Arrays.asList(Collections.singletonList(r),Arrays.asList(r,r),
+                Arrays.asList(r,b,g,r,b),Arrays.asList(r,new CreativeAssetStore.Asset(CreativeAssetStore.Kind.VIDEO,b.digest,1)))){
+                try{CreativeAiReferenceBoard.checked(invalid);fail("bad reference selection accepted");}catch(IllegalArgumentException expected){}
+            }
+            try(FileInputStream in=referenceStore.openVerified(r)){ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] block=new byte[1024];int n;
+                while((n=in.read(block))!=-1)bytes.write(block,0,n);assertArrayEquals(red,bytes.toByteArray());}
+            try(FileOutputStream out=new FileOutputStream(new File(references,b.name()),true)){out.write(1);}
+            try{CreativeAiReferenceBoard.build(referenceStore,chosen);fail("damaged reference accepted");}catch(IOException expected){}
+        }finally{File[] list=references.listFiles();if(list!=null)for(File item:list)item.delete();references.delete();}
         // Synthetic plan checks real pixels and provenance, not actual AICore inference.
     }
     private static byte[] png(int color){
@@ -215,3 +243,4 @@ public final class CreativeInputDeviceTest {
         return null;
     }
 }
+
