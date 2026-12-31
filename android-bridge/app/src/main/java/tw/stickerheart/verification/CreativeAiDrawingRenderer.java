@@ -15,6 +15,9 @@ final class CreativeAiDrawingRenderer {
                 switch(s.kind){
                 case "E":canvas.drawOval(p[0],p[1],p[2],p[3],paint);break;
                 case "R":canvas.drawRect(p[0],p[1],p[2],p[3],paint);break;
+                case "Q":canvas.drawRoundRect(p[0],p[1],p[2],p[3],p[4],p[4],paint);break;
+                case "P":Path polygon=new Path();polygon.moveTo(p[0],p[1]);for(int i=2;i<p.length;i+=2)polygon.lineTo(p[i],p[i+1]);polygon.close();canvas.drawPath(polygon,paint);break;
+                case "C":Path curve=new Path();curve.moveTo(p[0],p[1]);curve.cubicTo(p[2],p[3],p[4],p[5],p[6],p[7]);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(p[8]);paint.setStrokeCap(Paint.Cap.ROUND);canvas.drawPath(curve,paint);break;
                 case "T":Path path=new Path();path.moveTo(p[0],p[1]);path.lineTo(p[2],p[3]);path.lineTo(p[4],p[5]);path.close();canvas.drawPath(path,paint);break;
                 case "L":paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(p[4]);paint.setStrokeCap(Paint.Cap.ROUND);canvas.drawLine(p[0],p[1],p[2],p[3],paint);break;
                 default:throw new IllegalArgumentException("shape");
